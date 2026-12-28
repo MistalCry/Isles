@@ -3843,6 +3843,10 @@
     "reasoning_effort（OpenAI / 云端推理模型）",
     "reasoning_effort (OpenAI / cloud reasoning models)"
   ],
+  "admin.models.thinkingEnableThinking": [
+    "enable_thinking（阿里云百炼 / DashScope）",
+    "enable_thinking (Alibaba Cloud Bailian / DashScope)"
+  ],
   "admin.models.thinkingBoth": [
     "两者都发（兼容性最好）",
     "Send both (most compatible)"

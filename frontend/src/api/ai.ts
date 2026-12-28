@@ -31,7 +31,7 @@ export interface AiModel {
   reasoningEnabled: boolean
   /** 是否允许模型调用检索工具（function calling） */
   toolCallEnabled: boolean
-  thinkingMode?: 'REASONING_EFFORT' | 'CHAT_TEMPLATE' | 'BOTH' | 'NONE'
+  thinkingMode?: 'REASONING_EFFORT' | 'CHAT_TEMPLATE' | 'ENABLE_THINKING' | 'BOTH' | 'NONE'
   isDefault: boolean
   enabled: boolean
   timeoutSeconds?: number | null

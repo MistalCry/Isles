@@ -12,9 +12,10 @@ import java.util.List;
  * @param maxTokens        最大输出 token（&lt;=0 时不下发）
  * @param timeoutSeconds   覆盖默认超时（null 用配置值）
  * @param reasoningCapable 模型是否具备推理能力（来自配置 {@code reasoningEnabled}）
- * @param thinkingMode     思考参数下发方式（REASONING_EFFORT / CHAT_TEMPLATE / BOTH / NONE）。
+ * @param thinkingMode     思考参数下发方式（REASONING_EFFORT / CHAT_TEMPLATE / ENABLE_THINKING / BOTH / NONE）。
  *                         不同后端开关思考的方式不同：OpenAI 系用 {@code reasoning_effort}，
- *                         LM Studio/vLLM + Qwen3 用 {@code chat_template_kwargs.enable_thinking}；
+ *                         LM Studio/vLLM + Qwen3 用 {@code chat_template_kwargs.enable_thinking}，
+ *                         阿里云百炼用顶层 {@code enable_thinking}；
  *                         关闭时必须显式下发，否则模型沿用默认继续思考。
  * @param tools            可用工具列表；空列表表示本轮不提供工具（不再请求模型调用工具）
  */

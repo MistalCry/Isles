@@ -1299,6 +1299,7 @@ admin: {
     reasoning: "Supports deep thinking",
     thinkingMode: "Thinking parameter mode",
     thinkingEffort: "reasoning_effort (OpenAI / cloud reasoning models)",
+    thinkingEnableThinking: "enable_thinking (Alibaba Cloud Bailian / DashScope)",
     thinkingBoth: "Send both (most compatible)",
     thinkingNone: "Send none (model controls it itself)",
     connectOk: "Connected ({ms}ms)",

@@ -1299,6 +1299,7 @@ admin: {
     reasoning: "支持深度思考",
     thinkingMode: "思考参数下发方式",
     thinkingEffort: "reasoning_effort（OpenAI / 云端推理模型）",
+    thinkingEnableThinking: "enable_thinking（阿里云百炼 / DashScope）",
     thinkingBoth: "两者都发（兼容性最好）",
     thinkingNone: "不发送（模型自带开关，无法通过参数控制）",
     connectOk: "连接成功（{ms}ms）",

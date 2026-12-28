@@ -357,7 +357,7 @@ export interface ConnectionTestResult {
   message: string
 }
 
-export type ThinkingMode = 'REASONING_EFFORT' | 'CHAT_TEMPLATE' | 'BOTH' | 'NONE'
+export type ThinkingMode = 'REASONING_EFFORT' | 'CHAT_TEMPLATE' | 'ENABLE_THINKING' | 'BOTH' | 'NONE'
 
 export interface ModelConfigPayload {
   name: string
@@ -371,7 +371,7 @@ export interface ModelConfigPayload {
    * 后端缺省 false，因此保存时必须显式回传，否则编辑一次就会把已开启的模型关掉。
    */
   toolCallEnabled: boolean
-  /** 思考参数下发方式：REASONING_EFFORT / CHAT_TEMPLATE / BOTH / NONE */
+  /** 思考参数下发方式：REASONING_EFFORT / CHAT_TEMPLATE / ENABLE_THINKING / BOTH / NONE */
   thinkingMode?: ThinkingMode
   isDefault: boolean
   enabled: boolean

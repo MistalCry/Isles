@@ -9,6 +9,9 @@
 
 ### Added
 
+- **阿里云百炼 / DashScope 思考参数**：模型配置的「思考参数下发方式」新增 `ENABLE_THINKING`，
+  在请求体顶层发送 `enable_thinking`（百炼 OpenAI 兼容接口的扩展参数，非 OpenAI 标准字段）；
+  与 LM Studio 的 `chat_template_kwargs`、OpenAI 的 `reasoning_effort` 区分开。
 - **前端请求序号工具 `useRequestSeq`**：统一解决「旧响应覆盖新状态」，接入 8 处
   （频道主数据与 4 个副 loader、AI 对话消息、搜索联想、6 个后台分页列表、语音房双通道刷新）。
 - **代理间隔配置化**：新增 `agent.minPostIntervalMinutes`（默认 120）与

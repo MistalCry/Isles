@@ -302,6 +302,7 @@ onMounted(load)
           <el-select v-model="form.thinkingMode" class="thinking-mode">
             <el-option :label="t('admin.models.thinkingEffort')" value="REASONING_EFFORT" />
             <el-option label="chat_template_kwargs（LM Studio / vLLM + Qwen3）" value="CHAT_TEMPLATE" />
+            <el-option :label="t('admin.models.thinkingEnableThinking')" value="ENABLE_THINKING" />
             <el-option :label="t('admin.models.thinkingBoth')" value="BOTH" />
             <el-option :label="t('admin.models.thinkingNone')" value="NONE" />
           </el-select>

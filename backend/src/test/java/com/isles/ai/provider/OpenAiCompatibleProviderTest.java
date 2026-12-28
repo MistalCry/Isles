@@ -289,6 +289,31 @@ class OpenAiCompatibleProviderTest {
         assertThat(capturedBody.get()).doesNotContain("reasoning_effort");
     }
 
+    /**
+     * 思考模式 = ENABLE_THINKING 时，顶层下发 enable_thinking（阿里云百炼 / DashScope 的扩展参数）。
+     */
+    @Test
+    void should_send_top_level_enable_thinking_for_dashscope() throws IOException {
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        start(exchange -> {
+            capturedBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            writeJson(exchange, 200, """
+                    {"choices":[{"message":{"content":"ok"}}]}
+                    """);
+        });
+        OpenAiCompatibleProvider provider = provider("http://127.0.0.1:" + port() + "/v1", 0);
+
+        provider.chat(AiChatRequest.of("qwen-plus", List.of(AiChatMessage.user("hi")),
+                false, true, 128, true, "ENABLE_THINKING"));
+        assertThat(capturedBody.get()).contains("\"enable_thinking\":true");
+        assertThat(capturedBody.get()).doesNotContain("reasoning_effort");
+        assertThat(capturedBody.get()).doesNotContain("chat_template_kwargs");
+
+        provider.chat(AiChatRequest.of("qwen-plus", List.of(AiChatMessage.user("hi")),
+                false, false, 128, true, "ENABLE_THINKING"));
+        assertThat(capturedBody.get()).contains("\"enable_thinking\":false");
+    }
+
 
     @Test
     void should_parse_tool_calls_from_non_stream_response() throws IOException {

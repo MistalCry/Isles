@@ -51,6 +51,8 @@ public class OpenAiCompatibleProvider implements AiProvider {
     private static final String CHAT_TEMPLATE_PARAM = "chat_template_kwargs";
     private static final String THINKING_REASONING_EFFORT = "REASONING_EFFORT";
     private static final String THINKING_CHAT_TEMPLATE = "CHAT_TEMPLATE";
+    /** 阿里云百炼 / DashScope OpenAI 兼容接口：顶层 enable_thinking（非 OpenAI 标准字段）。 */
+    private static final String THINKING_ENABLE_THINKING = "ENABLE_THINKING";
     private static final String THINKING_BOTH = "BOTH";
 
     private final String baseUrl;
@@ -237,11 +239,16 @@ public class OpenAiCompatibleProvider implements AiProvider {
             String mode = request.thinkingMode() == null ? THINKING_REASONING_EFFORT : request.thinkingMode();
             boolean useEffort = THINKING_REASONING_EFFORT.equals(mode) || THINKING_BOTH.equals(mode);
             boolean useChatTemplate = THINKING_CHAT_TEMPLATE.equals(mode) || THINKING_BOTH.equals(mode);
+            boolean useEnableThinking = THINKING_ENABLE_THINKING.equals(mode);
             if (useEffort) {
                 body.put(REASONING_PARAM, request.deepThinking() ? REASONING_HIGH : REASONING_NONE);
             }
             if (useChatTemplate) {
                 body.put(CHAT_TEMPLATE_PARAM, Map.of("enable_thinking", request.deepThinking()));
+            }
+            if (useEnableThinking) {
+                // 百炼文档：enable_thinking 是扩展参数，HTTP 直接调用时放在请求体顶层
+                body.put("enable_thinking", request.deepThinking());
             }
         }
         try {
