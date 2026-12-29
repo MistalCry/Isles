@@ -134,3 +134,13 @@ SQL 复核摘要：
 - **updated_at 时区提示**：回填的 `created_at` 等均为 UTC；但种子完成后，后端记录浏览等写操作会触发 MySQL `ON UPDATE CURRENT_TIMESTAMP`，使 `posts.updated_at` 按 MySQL 会话时区（本机为 Asia/Shanghai）刷新（例如 AI 法主帖的 `updated_at` 为本地时间 14:52，而 `created_at` 仍为 UTC 01:12）。排序与时间线均以 `created_at` 为准，属既有后端/DB 时区行为。
 - **热词前后端路径已对齐**：前端 `frontend/src/api/search.ts` 的 `getHotKeywords` 原先请求 `/search/hot-keywords`，而后端实际提供 `GET /api/v1/search/hot`；已修正前端路径并新增 `frontend/src/api/__tests__/searchHot.spec.ts` 回归测试。热词已通过 SQL upsert 写入 `hot_keywords`，接口 `/search/hot` 返回 16 个热词。
 - **演示密码**：`IslesDemo!2026` 仅用于演示；正式环境请勿复用，并只向信任的人发放体验账号。
+
+## 8. 测试残留清理记录（2026-12-29 18:40）
+
+- 清理前备份：`.run/backup-before-test-clean-20261229-183513.sql`。
+- 清理后保留：3 个真实账号（`MistalCry`、`wuli123`、`wuli233`/雾黎）、8 个演示账号、5 个演示频道、2 个真实频道（`MistalCry` 的两个已解散频道）、42 条演示帖、1 条真实帖（MistalCry 私人频道欢迎帖）。
+- 清理内容：218 个测试用户、130 个测试频道、270 条测试帖、46 条测试评论、9 个测试帖赞、8 行测试好友关系、240 行测试成员关系、532 个测试频道角色、142 个测试板块、141 条测试通知、883 条测试频道审计、9 条测试浏览日志、70 行测试频道统计、9 条测试频道 AI 设置、10 条测试邀请、10 条测试加入申请、55 条测试举报、12 条测试敏感词命中、30 条测试媒体记录及 52 个媒体文件（含缩略图）、32 条旧测试搜索日志、37 个测试 AI 会话及 72 条消息、21 个测试私信会话及 15 条消息、170 个测试用户 refresh token、22 条测试/悬空平台审计、485 条测试/悬空配置历史。
+- 说明：雾黎在测试频道 `Audit PUBLIC mwjk6pdu795` 的 1 条测试帖（《今天在 VRChat 遇到的有趣 NPC》）随测试频道一并删除；雾黎账号、AI 人设与历史 `agent_runs` 保留。
+- 清理后当前数据：users 11、channels 7、posts 43、comments 107、post_likes 203、comment_likes 128、friend_relations 14、channel_members 21、notifications 322、hot_keywords 16、ai_model_configs 2、platform_admin_grants 1。
+- 清理后验证：`node tools/demo/verify.mjs` 52 项 0 失败；公网首页 200、演示账号登录 200、feed/hot/search 正常。
+- 未触碰：`tools/demo/expansion/` 等并行 AI 的新增文件、`ai_model_configs`/API Key、`platform_settings`。
