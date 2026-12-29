@@ -125,14 +125,17 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
 
 | 命令 | 说明 |
 | --- | --- |
-| `isles.bat start` | 启动后端 8080 + 前端 5173，健康检查通过后打开浏览器 |
+| `isles.bat start` | 启动本地后端 8081 + 前端 5173，健康检查通过后打开浏览器 |
 | `isles.bat start 8082 5174` | 指定端口启动 |
-| `isles.bat stop` | 停止前后端（按 PID + 端口清理进程树） |
-| `isles.bat restart` | 重启 |
-| `isles.bat status` | 查看 MySQL / LM Studio / 前后端状态、后台入口与管理员白名单 |
+| `isles.bat public` | 启动公网体验：后端 8081 + 前端生产预览 4173 + Cloudflare Tunnel，自动构建前端 |
+| `isles.bat stop` | 停止后端、前端/生产预览与 Cloudflare 隧道（按 PID + 端口清理进程树） |
+| `isles.bat restart` | 重启；若当前是 public 模式，会继续按 public 模式重启 |
+| `isles.bat status` | 查看 MySQL / 本机模型 / 前后端 / 预览 / Cloudflare 状态、后台入口与管理员白名单 |
 | `isles.bat admin 你的用户名` | 将账号设为平台管理员（后台入口 `/admin`） |
 
 脚本会读取根目录 `.env.local`，按本次前端端口注入 `CORS_ALLOWED_ORIGINS`（同时放行 `localhost` 与 `127.0.0.1`）。
+
+`public` 模式需要本机已有 Cloudflare Tunnel 配置（`.run\cloudflared.exe` 与 `.run\cloudflared-config.yml`，配置方法见 [docs/09 §11](docs/09-部署与运维.md)）。启动后终端会打印公网地址；公网期间请保持本机开机，停止用 `isles.bat stop`。可用 `.env.local` 覆盖 `ISLES_PUBLIC_HOST`、`ISLES_PUBLIC_ORIGIN`、`ISLES_PREVIEW_PORT`、`ISLES_TUNNEL_NAME`。
 
 ### 7. 首个平台管理员
 

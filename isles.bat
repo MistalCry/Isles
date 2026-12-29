@@ -3,11 +3,12 @@ rem ============================================================================
 rem  群岛（Isles）一键启动 / 停止脚本
 rem  用法：
 rem    isles.bat                 打开菜单
-rem    isles.bat start           启动后端 + 前端（默认 8080 / 5173）
+rem    isles.bat start           启动后端 + 前端（默认 8081 / 5173）
 rem    isles.bat start 8082 5174 指定端口启动
 rem    isles.bat stop            停止（默认端口）
 rem    isles.bat stop 8082 5174 停止指定端口
 rem    isles.bat lan             以局域网模式启动（手机连热点/同一 WiFi 时用）
+rem    isles.bat public          启动公网体验（后端 + 生产预览 + Cloudflare Tunnel）
 rem    isles.bat restart         重启
 rem    isles.bat status          查看状态
 rem    isles.bat admin <用户名>  将账号设为平台管理员（平台后台入口 /admin）
@@ -16,7 +17,8 @@ rem    - 自动读取项目根目录 .env.local（DB/JWT 等），无需手动设环境变量
 rem    - 日志写入 .run\backend.log、.run\frontend.log
 rem    - 进程 PID 写入 .run\*.pid，停止时按 PID + 端口双重清理
 rem    - 设 ISLES_NO_BROWSER=1 可禁止启动后自动打开浏览器
-rem    - 注意：stop 会结束占用指定端口的进程（默认 8080/5173），请确认端口归属
+rem    - 注意：stop 会结束占用指定端口的进程（默认 8081/5173），请确认端口归属
+rem    - 公网模式：自动构建前端、启动 vite preview 与 cloudflared（配置在 .run\cloudflared-config.yml）
 rem    - 平台后台入口：http://127.0.0.1:5173/admin（需平台管理员账号）
 rem ============================================================================
 chcp 936 >nul
@@ -30,7 +32,7 @@ if not exist "%RUNDIR%" mkdir "%RUNDIR%" >nul 2>&1
 set "ACTION=%~1"
 set "BACKEND_PORT=%~2"
 set "FRONTEND_PORT=%~3"
-if "%BACKEND_PORT%"=="" set "BACKEND_PORT=8080"
+if "%BACKEND_PORT%"=="" set "BACKEND_PORT=8081"
 if "%FRONTEND_PORT%"=="" set "FRONTEND_PORT=5173"
 
 rem ---- 读取 .env.local（KEY=VALUE，# 开头为注释）----
@@ -42,7 +44,14 @@ if exist "%ROOT%\.env.local" (
 
 setlocal EnableDelayedExpansion
 
+rem ---- 公网体验默认配置（可在 .env.local 覆盖）----
+if not defined ISLES_PREVIEW_PORT set "ISLES_PREVIEW_PORT=4173"
+if not defined ISLES_PUBLIC_HOST set "ISLES_PUBLIC_HOST=isles.mistalcry.dpdns.org"
+if not defined ISLES_PUBLIC_ORIGIN set "ISLES_PUBLIC_ORIGIN=https://%ISLES_PUBLIC_HOST%"
+if not defined ISLES_TUNNEL_NAME set "ISLES_TUNNEL_NAME=isles-demo"
+
 if /i "%ACTION%"=="lan" goto run_lan
+if /i "%ACTION%"=="public" goto run_public
 if /i "%ACTION%"=="start" goto run_start
 if /i "%ACTION%"=="stop" goto run_stop
 if /i "%ACTION%"=="restart" goto run_restart
@@ -58,6 +67,11 @@ set "ISLES_LAN=1"
 echo [提示] 局域网模式：请用本机 IP 访问（ipconfig 查看），手机不要用 localhost
 goto run_start
 
+:run_public
+set "ISLES_PUBLIC=1"
+set "FRONTEND_PORT=%ISLES_PREVIEW_PORT%"
+goto run_start
+
 rem ============================================================================
 rem  菜单
 rem ============================================================================
@@ -66,11 +80,12 @@ echo.
 echo ==========================================
 echo   群岛 Isles - 一键启动 / 停止
 echo ==========================================
-echo   1. 启动（后端 %BACKEND_PORT% / 前端 %FRONTEND_PORT%）
+echo   1. 启动本地（后端 %BACKEND_PORT% / 前端 %FRONTEND_PORT%）
 echo   2. 停止
 echo   3. 重启
 echo   4. 查看状态
 echo   5. 设为平台管理员（后台 /admin）
+echo   6. 启动公网体验（含 Cloudflare Tunnel）
 echo   0. 退出
 echo.
 set "CHOICE="
@@ -80,6 +95,7 @@ if "%CHOICE%"=="2" goto run_stop
 if "%CHOICE%"=="3" goto run_restart
 if "%CHOICE%"=="4" goto run_status
 if "%CHOICE%"=="5" goto admin_prompt
+if "%CHOICE%"=="6" goto run_public
 if "%CHOICE%"=="0" goto done
 echo 无效选择，请重试。
 goto menu
@@ -91,7 +107,7 @@ rem ============================================================================
 call :start_stack
 if errorlevel 1 (
   echo.
-  echo [失败] 启动未完成，请查看 .run\backend.log / .run\frontend.log
+  echo [失败] 启动未完成，请查看 .run\backend.log / .run\frontend.log / .run\frontend-build.log / .run\frontend-preview.log
 )
 goto pause_end
 
@@ -118,16 +134,22 @@ if errorlevel 1 (
 )
 call :port_listening 1234
 if errorlevel 1 (
-  echo [提示] LM Studio 1234 未监听：AI 功能会提示"未配置/不可用"，不影响其他功能。
+  echo [提示] 本机模型端口 1234 未监听；如已使用阿里云百炼 API 可忽略，本地 LM Studio 才需要。
 )
 
-echo.
-echo [1/3] 启动后端（端口 %BACKEND_PORT%）...
-set "SERVER__PORT=%BACKEND_PORT%"
+if defined ISLES_PUBLIC (
+  echo.
+  echo [1/4] 启动后端（端口 %BACKEND_PORT%）...
+) else (
+  echo.
+  echo [1/3] 启动后端（端口 %BACKEND_PORT%）...
+)
+set "SERVER_PORT=%BACKEND_PORT%"
 set "VITE_API_TARGET=http://127.0.0.1:%BACKEND_PORT%"
 rem 浏览器用 localhost 或 127.0.0.1 访问属不同 Origin，必须同时放行，否则后端 CORS 返回 403
-set "CORS_ALLOWED_ORIGINS=http://localhost:%FRONTEND_PORT%,http://127.0.0.1:%FRONTEND_PORT%,http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*"
-start "isles-backend" /min "%ROOT%\tools\dev\run-backend.cmd"
+rem 公网模式还需要放行 Cloudflare 域名；隧道经本机代理转发，WebSocket 握手同样校验 Origin
+set "CORS_ALLOWED_ORIGINS=http://localhost:%FRONTEND_PORT%,http://127.0.0.1:%FRONTEND_PORT%,http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*,%ISLES_PUBLIC_ORIGIN%"
+start "isles-backend" /min cmd /c "%ROOT%\tools\dev\run-backend.cmd"
 echo       等待健康检查 http://127.0.0.1:%BACKEND_PORT%/actuator/health ...
 call :wait_http "http://127.0.0.1:%BACKEND_PORT%/actuator/health" 150
 if errorlevel 1 (
@@ -138,6 +160,8 @@ if errorlevel 1 (
 call :capture_pid %BACKEND_PORT% "%RUNDIR%\backend.pid"
 echo       后端已就绪。
 
+if defined ISLES_PUBLIC goto start_public_frontend
+
 echo.
 echo [2/3] 启动前端（端口 %FRONTEND_PORT%）...
 if not exist "%ROOT%\frontend\node_modules" (
@@ -146,7 +170,7 @@ if not exist "%ROOT%\frontend\node_modules" (
   call pnpm install
   popd
 )
-start "isles-frontend" /min "%ROOT%\tools\dev\run-frontend.cmd" %FRONTEND_PORT%
+start "isles-frontend" /min cmd /c "%ROOT%\tools\dev\run-frontend.cmd" %FRONTEND_PORT%
 echo       等待前端 http://127.0.0.1:%FRONTEND_PORT%/ ...
 call :wait_http "http://127.0.0.1:%FRONTEND_PORT%/" 90
 if errorlevel 1 (
@@ -162,13 +186,73 @@ echo [3/3] 打开浏览器 ...
 if not defined ISLES_NO_BROWSER start "" "http://127.0.0.1:%FRONTEND_PORT%"
 echo.
 echo ==========================================
-echo   启动完成
+echo   启动完成（本地开发）
 echo   前端：http://127.0.0.1:%FRONTEND_PORT%
 echo   后端：http://127.0.0.1:%BACKEND_PORT%/actuator/health
 echo   后台：http://127.0.0.1:%FRONTEND_PORT%/admin
 if not defined PLATFORM_ADMIN_USERNAMES echo   提示：未配置平台管理员，执行 isles.bat admin 你的用户名
 echo   日志：.run\backend.log / .run\frontend.log
 echo   停止：isles.bat stop %BACKEND_PORT% %FRONTEND_PORT%
+echo ==========================================
+exit /b 0
+
+:start_public_frontend
+echo.
+echo [2/4] 构建并启动生产预览（端口 %FRONTEND_PORT%）...
+if not exist "%ROOT%\frontend\node_modules" (
+  echo       首次运行，安装前端依赖（pnpm install）...
+  pushd "%ROOT%\frontend"
+  call pnpm install
+  popd
+)
+pushd "%ROOT%\frontend"
+call pnpm build > "%RUNDIR%\frontend-build.log" 2>&1
+if errorlevel 1 (
+  popd
+  echo [错误] 前端构建失败，日志末尾：
+  powershell -NoProfile -Command "if (Test-Path '.run\frontend-build.log') { Get-Content '.run\frontend-build.log' -Tail 25 }"
+  exit /b 1
+)
+popd
+set "ISLES_PREVIEW_ALLOWED_HOSTS=%ISLES_PUBLIC_HOST%"
+start "isles-frontend-preview" /min cmd /c "%ROOT%\tools\dev\run-frontend-preview.cmd" %FRONTEND_PORT%
+echo       等待前端预览 http://127.0.0.1:%FRONTEND_PORT%/ ...
+call :wait_http "http://127.0.0.1:%FRONTEND_PORT%/" 120
+if errorlevel 1 (
+  echo [错误] 前端预览 240 秒内未就绪，日志末尾：
+  powershell -NoProfile -Command "if (Test-Path '.run\frontend-preview.log') { Get-Content '.run\frontend-preview.log' -Tail 25 }"
+  exit /b 1
+)
+call :capture_pid %FRONTEND_PORT% "%RUNDIR%\frontend-preview.pid"
+echo       前端预览已就绪。
+
+echo.
+echo [3/4] 启动 Cloudflare 隧道 ...
+set "ISLES_TUNNEL_FAILED="
+call :start_public_tunnel
+if errorlevel 1 (
+  set "ISLES_TUNNEL_FAILED=1"
+  echo [警告] Cloudflare 隧道未启动，公网地址暂不可用；本地预览仍可使用。
+)
+
+echo.
+echo [4/4] 打开浏览器 ...
+if not defined ISLES_NO_BROWSER start "" "http://127.0.0.1:%FRONTEND_PORT%"
+echo.
+echo ==========================================
+echo   启动完成（公网体验）
+echo   本地：http://127.0.0.1:%FRONTEND_PORT%
+echo   后端：http://127.0.0.1:%BACKEND_PORT%/actuator/health
+echo   后台：http://127.0.0.1:%FRONTEND_PORT%/admin
+if not defined ISLES_TUNNEL_FAILED (
+  echo   公网：%ISLES_PUBLIC_ORIGIN%
+) else (
+  echo   公网：未启动（查看 .run\cloudflared.log）
+)
+if not defined PLATFORM_ADMIN_USERNAMES echo   提示：未配置平台管理员，执行 isles.bat admin 你的用户名
+echo   日志：.run\backend.log / .run\frontend-preview.log / .run\cloudflared.log
+echo   停止：isles.bat stop
+echo   提示：公网体验期间请保持本机开机、后端/预览/隧道不要关闭
 echo ==========================================
 exit /b 0
 
@@ -188,6 +272,17 @@ echo 正在停止前端（端口 %FRONTEND_PORT%）...
 call :kill_pid_file "%RUNDIR%\frontend.pid"
 call :kill_port %FRONTEND_PORT%
 
+set "HAD_PREVIEW="
+if exist "%RUNDIR%\frontend-preview.pid" set "HAD_PREVIEW=1"
+if defined HAD_PREVIEW (
+  echo 正在停止前端预览（端口 %ISLES_PREVIEW_PORT%）...
+  call :kill_pid_file "%RUNDIR%\frontend-preview.pid"
+  call :kill_port %ISLES_PREVIEW_PORT%
+)
+echo 正在停止 Cloudflare 隧道...
+call :kill_pid_file "%RUNDIR%\cloudflared.pid"
+taskkill /FI "WINDOWTITLE eq isles-cloudflared*" /T /F >nul 2>&1
+
 rem 兜底：按启动时的窗口标题清理残留进程树
 taskkill /FI "WINDOWTITLE eq isles-backend*" /T /F >nul 2>&1
 taskkill /FI "WINDOWTITLE eq isles-frontend*" /T /F >nul 2>&1
@@ -196,6 +291,12 @@ call :port_listening %BACKEND_PORT%
 if errorlevel 1 (echo       后端已停止。) else (echo [警告] 端口 %BACKEND_PORT% 仍在监听。)
 call :port_listening %FRONTEND_PORT%
 if errorlevel 1 (echo       前端已停止。) else (echo [警告] 端口 %FRONTEND_PORT% 仍在监听。)
+if defined HAD_PREVIEW (
+  call :port_listening %ISLES_PREVIEW_PORT%
+  if errorlevel 1 (echo       前端预览已停止。) else (echo [警告] 前端预览端口 %ISLES_PREVIEW_PORT% 仍在监听。)
+)
+tasklist /FI "IMAGENAME eq cloudflared.exe" 2>nul | find /I "cloudflared.exe" >nul
+if errorlevel 1 (echo       Cloudflare 隧道已停止。) else (echo [警告] 仍有 cloudflared.exe 在运行。)
 exit /b 0
 
 rem ============================================================================
@@ -226,7 +327,11 @@ rem ============================================================================
 rem  重启 / 状态
 rem ============================================================================
 :run_restart
+set "WAS_PUBLIC="
+if exist "%RUNDIR%\cloudflared.pid" set "WAS_PUBLIC=1"
 call :stop_stack
+if defined WAS_PUBLIC set "ISLES_PUBLIC=1"
+if defined WAS_PUBLIC set "FRONTEND_PORT=%ISLES_PREVIEW_PORT%"
 call :start_stack
 if errorlevel 1 (
   echo [失败] 重启未完成，请查看日志。
@@ -239,14 +344,20 @@ echo ---- 服务状态 ----
 call :port_listening 3306
 if errorlevel 1 (echo   MySQL       : 未监听 3306) else (echo   MySQL       : 正常 3306)
 call :port_listening 1234
-if errorlevel 1 (echo   LM Studio   : 未监听 1234) else (echo   LM Studio   : 正常 1234)
+if errorlevel 1 (echo   本机模型    : 未监听 1234) else (echo   本机模型    : 正常 1234)
 call :port_listening %BACKEND_PORT%
 if errorlevel 1 (echo   后端        : 未启动 %BACKEND_PORT%) else (echo   后端        : 监听中 %BACKEND_PORT%)
 curl -s -f -m 3 "http://127.0.0.1:%BACKEND_PORT%/actuator/health" >nul 2>&1
 if errorlevel 1 (echo   后端健康    : 不可用) else (echo   后端健康    : UP)
 call :port_listening %FRONTEND_PORT%
 if errorlevel 1 (echo   前端        : 未启动 %FRONTEND_PORT%) else (echo   前端        : 监听中 %FRONTEND_PORT%)
+call :port_listening %ISLES_PREVIEW_PORT%
+if errorlevel 1 (echo   前端预览    : 未启动 %ISLES_PREVIEW_PORT%) else (echo   前端预览    : 监听中 %ISLES_PREVIEW_PORT%)
+tasklist /FI "IMAGENAME eq cloudflared.exe" 2>nul | find /I "cloudflared.exe" >nul
+if errorlevel 1 (echo   Cloudflare  : 未运行) else (echo   Cloudflare  : 运行中)
+if exist "%RUNDIR%\cloudflared-config.yml" echo   公网地址    : %ISLES_PUBLIC_ORIGIN%
 echo   后台入口    : http://127.0.0.1:%FRONTEND_PORT%/admin
+if not "%FRONTEND_PORT%"=="%ISLES_PREVIEW_PORT%" echo   后台入口(预览): http://127.0.0.1:%ISLES_PREVIEW_PORT%/admin
 if defined PLATFORM_ADMIN_USERNAMES (echo   管理员白名单: %PLATFORM_ADMIN_USERNAMES%) else (echo   管理员白名单: 未配置（isles.bat admin 用户名）)
 echo ------------------
 goto pause_end
@@ -362,11 +473,71 @@ for /f "tokens=5" %%P in ('netstat -ano ^| findstr /R /C:":%~1 .*LISTENING"') do
 )
 exit /b 0
 
+rem 查找 cloudflared：优先项目 .run、PATH、用户目录
+:find_cloudflared
+set "CLOUDFLARED_EXE="
+if exist "%ROOT%\.run\cloudflared.exe" set "CLOUDFLARED_EXE=%ROOT%\.run\cloudflared.exe"
+if not defined CLOUDFLARED_EXE (
+  for /f "delims=" %%C in ('where cloudflared 2^>nul') do if not defined CLOUDFLARED_EXE set "CLOUDFLARED_EXE=%%C"
+)
+if not defined CLOUDFLARED_EXE if exist "%USERPROFILE%\.cloudflared\cloudflared.exe" set "CLOUDFLARED_EXE=%USERPROFILE%\.cloudflared\cloudflared.exe"
+exit /b 0
+
+rem 记录当前 cloudflared 进程 PID
+:capture_cloudflared_pid
+powershell -NoProfile -Command "Get-Process cloudflared -ErrorAction SilentlyContinue | Sort-Object StartTime -Descending | Select-Object -First 1 -ExpandProperty Id" > "%RUNDIR%\cloudflared.pid" 2>nul
+exit /b 0
+
+rem 等待隧道连接成功（最多约 30 秒）
+:wait_tunnel
+for /l %%I in (1,1,30) do (
+  if exist "%RUNDIR%\cloudflared.log" (
+    findstr /C:"Registered tunnel connection" "%RUNDIR%\cloudflared.log" >nul 2>&1
+    if not errorlevel 1 exit /b 0
+  )
+  ping -n 2 127.0.0.1 >nul
+)
+exit /b 1
+
+rem 启动公网 Cloudflare 隧道
+:start_public_tunnel
+call :find_cloudflared
+if not defined CLOUDFLARED_EXE (
+  echo [错误] 未找到 cloudflared.exe；请放到 .run\cloudflared.exe 或加入 PATH。
+  exit /b 1
+)
+if not exist "%RUNDIR%\cloudflared-config.yml" (
+  echo [错误] 缺少 .run\cloudflared-config.yml；请先按 docs/09 §11 配置隧道。
+  exit /b 1
+)
+tasklist /FI "IMAGENAME eq cloudflared.exe" 2>nul | find /I "cloudflared.exe" >nul
+if not errorlevel 1 (
+  echo [提示] Cloudflare 隧道已在运行，跳过启动。
+  call :capture_cloudflared_pid
+  exit /b 0
+)
+if not exist "%ROOT%\tools\dev\run-tunnel.cmd" (
+  echo [错误] 缺少 tools\dev\run-tunnel.cmd，请检查仓库完整性。
+  exit /b 1
+)
+if exist "%RUNDIR%\cloudflared.log" del /q "%RUNDIR%\cloudflared.log" >nul 2>&1
+start "isles-cloudflared" /min cmd /c "%ROOT%\tools\dev\run-tunnel.cmd"
+echo       等待隧道连接（最长约 30 秒）...
+call :wait_tunnel
+if errorlevel 1 (
+  echo [警告] 30 秒内未看到隧道连接成功日志，稍后可能自动连上。
+  powershell -NoProfile -Command "if (Test-Path '.run\cloudflared.log') { Get-Content '.run\cloudflared.log' -Tail 10 }"
+)
+call :capture_cloudflared_pid
+echo       隧道进程已启动；公网地址：%ISLES_PUBLIC_ORIGIN%
+exit /b 0
+
 rem ============================================================================
 :usage
 echo.
-echo 用法：isles.bat [start^|stop^|restart^|status^|lan^|admin] [参数]
+echo 用法：isles.bat [start^|stop^|restart^|status^|lan^|public^|admin] [参数]
 echo   start/stop/restart/status 可带 [后端端口] [前端端口]
+echo   public          启动公网体验（后端 + 生产预览 4173 + Cloudflare Tunnel）
 echo   admin ^<用户名^>  将账号设为平台管理员（后台入口 /admin）
 goto pause_end
 
