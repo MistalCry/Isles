@@ -18,6 +18,15 @@ const lanMode = process.env.ISLES_LAN === '1'
 const devHost = lanMode ? true : '127.0.0.1'
 
 /**
+ * `vite preview` 默认只接受 localhost/IP 访问；经 Cloudflare Tunnel 等反向代理暴露时，
+ * 用 ISLES_PREVIEW_ALLOWED_HOSTS 显式加入公网域名（逗号分隔），避免 Host 被 Vite 拦截。
+ */
+const previewAllowedHosts = (process.env.ISLES_PREVIEW_ALLOWED_HOSTS || '')
+  .split(',')
+  .map((host) => host.trim())
+  .filter(Boolean)
+
+/**
  * 预构建 Element Plus 的按需样式入口。
  *
  * <p>ElementPlusResolver 在转换阶段才注入 `element-plus/es/components/*\/style/css`，
@@ -85,6 +94,7 @@ export default defineConfig({
   preview: {
     port: 4173,
     host: devHost,
+    allowedHosts: previewAllowedHosts,
     proxy: {
       '/api': { target: apiTarget, changeOrigin: true, configure: rewriteOrigin },
       '/uploads': { target: apiTarget, changeOrigin: true, configure: rewriteOrigin },

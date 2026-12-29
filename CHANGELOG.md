@@ -12,6 +12,8 @@
 - **阿里云百炼 / DashScope 思考参数**：模型配置的「思考参数下发方式」新增 `ENABLE_THINKING`，
   在请求体顶层发送 `enable_thinking`（百炼 OpenAI 兼容接口的扩展参数，非 OpenAI 标准字段）；
   与 LM Studio 的 `chat_template_kwargs`、OpenAI 的 `reasoning_effort` 区分开。
+- **`vite preview` 公网 Host 白名单**：新增 `ISLES_PREVIEW_ALLOWED_HOSTS`（逗号分隔），
+  经 Cloudflare Tunnel 等反向代理预览生产包时，显式允许公网域名，避免 Vite 返回 403。
 - **前端请求序号工具 `useRequestSeq`**：统一解决「旧响应覆盖新状态」，接入 8 处
   （频道主数据与 4 个副 loader、AI 对话消息、搜索联想、6 个后台分页列表、语音房双通道刷新）。
 - **代理间隔配置化**：新增 `agent.minPostIntervalMinutes`（默认 120）与
@@ -191,6 +193,8 @@
 - 修复**低权限角色点封禁/删热词必 403**：按钮按 `CONTENT_TAKEDOWN` / `CONFIG_WRITE` 门控。
 - 修复**参数校验错误没有字段信息**：枚举/类型解析失败时 `details` 为空，前端无法定位。
   现在从最内层异常提取「哪个字段、什么值」。
+- 修复**百炼 `ENABLE_THINKING` 保存被 400 拦截**：`ModelConfigRequest.thinkingMode` 的
+  校验白名单漏了新值；已补全并增加 Bean Validation 回归测试。
 - 修复**代理输出 token 预算被硬编码为 800**：此前完全忽略模型配置里的 `max_tokens`（默认 2048），
   且思考型模型的 reasoning 与 content 共用输出预算，800 会被推理吃光、`content` 返回空。
   现在顺序为 配置中心 `agent.plannerMaxTokens`（0 = 跟随模型配置）→ 模型 `max_tokens` → 兜底 2048，

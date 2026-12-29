@@ -96,7 +96,7 @@ public final class AiRequests {
 
             boolean reasoningEnabled,
 
-            @Pattern(regexp = "REASONING_EFFORT|CHAT_TEMPLATE|BOTH|NONE", message = "思考模式取值非法")
+            @Pattern(regexp = "REASONING_EFFORT|CHAT_TEMPLATE|ENABLE_THINKING|BOTH|NONE", message = "思考模式取值非法")
             String thinkingMode,
 
             boolean isDefault,
