@@ -76,7 +76,7 @@ export async function getSearchSuggestion(q: string): Promise<SearchSuggestion> 
 /** 搜索热词（WP3）：后端未提供时返回空数组，页面展示“暂无热词”。 */
 export async function getHotKeywords(limit = 10): Promise<HotKeyword[]> {
   try {
-    const { data } = await http.get('/search/hot-keywords', { params: { limit }, silent: true })
+    const { data } = await http.get('/search/hot', { params: { limit }, silent: true })
     const record = (data ?? {}) as Record<string, unknown>
     const source = Array.isArray(data) ? data : (record.keywords ?? record.items ?? [])
     return extractItems<unknown>(source).map(toHotKeyword).filter((item) => item.keyword)
