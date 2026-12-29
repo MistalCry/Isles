@@ -92,6 +92,6 @@ node tools/demo/verify.mjs
 ## 已知说明
 
 - 图片 URL 来自 `docs/demo-personas.md`（randomuser.me / dicebear.com），仅作为 URL 写入；脚本不下载图片，访客网络不可达时前端会回退默认头像/封面。
-- 后端 `GET /posts/{id}` 会记录一次浏览（`view_count +1`），因此 `seed.mjs` 的 API 自检和 `verify.mjs` 会让被检查帖子的浏览量 +1（仍在 40–900 范围内）。
+- 后端 `GET /posts/{id}` 会记录一次浏览（`view_count +1`），因此 `seed.mjs` 的 API 自检和 `verify.mjs` 会让被检查帖子的浏览量 +1；种子初始范围是 40–900，上线后真实浏览会继续增长，`verify.mjs` 只校验不低于 40。
 - 热词已写入 `hot_keywords`，公开接口 `GET /api/v1/search/hot` 可读到 16 个热词；前端 `getHotKeywords` 的路径已从 `/search/hot-keywords` 修正为 `/search/hot`，并补了 `frontend/src/api/__tests__/searchHot.spec.ts` 回归测试。
 - 诉讼条目（AI 研究员作证）在正文中明确写有「诉讼指控、公司否认、法院未裁决」；MStand 收购、GTA 6 数据、VRChat 同时在线、机器人奶茶「全球首家」等均按调研文档标注了信源口径与限制。

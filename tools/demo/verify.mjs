@@ -93,7 +93,8 @@ results.push(check('点赞晚于帖子且早于现在', one(`SELECT COUNT(*) FRO
 results.push(check('评论点赞晚于评论', one(`SELECT COUNT(*) FROM comment_likes l JOIN comments c ON c.id=l.comment_id WHERE l.comment_id IN (${commentIds}) AND l.user_id IN (${userIds}) AND l.created_at <= c.created_at`), 0));
 results.push(check('每帖 3–7 个非作者点赞', one(`SELECT COUNT(*) FROM (SELECT p.id, COUNT(l.user_id) c, SUM(l.user_id=p.author_id) self FROM posts p LEFT JOIN post_likes l ON l.post_id=p.id AND l.user_id IN (${userIds}) WHERE p.id IN (${postIds}) GROUP BY p.id HAVING c < 3 OR c > 7 OR self > 0) t`), 0));
 results.push(check('每帖 2–5 条评论', one(`SELECT COUNT(*) FROM (SELECT p.id, COUNT(c.id) c FROM posts p LEFT JOIN comments c ON c.post_id=p.id AND c.id IN (${commentIds}) WHERE p.id IN (${postIds}) GROUP BY p.id HAVING c < 2 OR c > 5) t`), 0));
-results.push(check('浏览量 40–900', one(`SELECT COUNT(*) FROM posts WHERE id IN (${postIds}) AND (view_count < 40 OR view_count > 900)`), 0));
+// 种子初始浏览量在 40–900；上线后真实浏览会继续增长，自检只要求不低于初始下限。
+results.push(check('浏览量 >= 40', one(`SELECT COUNT(*) FROM posts WHERE id IN (${postIds}) AND view_count < 40`), 0));
 results.push(check('热词 search_count 20–180', one(`SELECT COUNT(*) FROM hot_keywords WHERE keyword IN (${keywords}) AND (search_count < 20 OR search_count > 180)`), 0));
 results.push(check('热词 last_searched_at 在 12-28/29', one(`SELECT COUNT(*) FROM hot_keywords WHERE keyword IN (${keywords}) AND (last_searched_at < '2026-12-28 00:00:00' OR last_searched_at >= '2026-12-30 00:00:00')`), 0));
 results.push(check('引用完整性：评论→帖子', one(`SELECT COUNT(*) FROM comments c LEFT JOIN posts p ON p.id=c.post_id WHERE c.id IN (${commentIds}) AND p.id IS NULL`), 0));
