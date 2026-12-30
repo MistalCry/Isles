@@ -78,6 +78,8 @@ declare module 'vue' {
     MentionPicker: typeof import('./components/MentionPicker.vue')['default']
     PostCard: typeof import('./components/PostCard.vue')['default']
     PostComposer: typeof import('./components/PostComposer.vue')['default']
+    PostReferencePicker: typeof import('./components/PostReferencePicker.vue')['default']
+    PostReferences: typeof import('./components/PostReferences.vue')['default']
     ProfileEditDialog: typeof import('./components/ProfileEditDialog.vue')['default']
     QuickCommentSheet: typeof import('./components/QuickCommentSheet.vue')['default']
     ReportDialog: typeof import('./components/ReportDialog.vue')['default']
