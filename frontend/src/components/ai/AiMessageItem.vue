@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { RefreshRight, EditPen, ArrowDown, ArrowRight } from '@element-plus/icons-vue'
 import type { AiMessage } from '@/api/ai'
 import { formatRelativeTime } from '@/utils/format'
@@ -9,6 +10,7 @@ import AiSourceList from './AiSourceList.vue'
 import { renderAnswer } from './markdown'
 
 const { t } = useI18n()
+const router = useRouter()
 
 const props = withDefaults(
   defineProps<{
@@ -35,6 +37,9 @@ const emit = defineEmits<{ regenerate: []; edit: [content: string] }>()
 const editing = ref(false)
 const draft = ref('')
 const reasoningOpen = ref(false)
+const reasoningRef = ref<HTMLElement | null>(null)
+/** 思考尾随：默认贴着最新三行，用户上滚查看后暂停，滚回底部恢复 */
+const reasoningFollow = ref(true)
 
 const isUser = computed(() => props.message.role === 'USER')
 const isFailed = computed(() => props.message.status === 'FAILED')
@@ -44,9 +49,60 @@ const showTyping = computed(
 )
 const reasoning = computed(() => props.message.reasoningContent?.trim() ?? '')
 const hasContent = computed(() => Boolean(props.message.content?.trim()))
-const answerHtml = computed(() => renderAnswer(props.message.content))
+const answerHtml = computed(() =>
+  renderAnswer(props.message.content, props.message.sources ?? [], {
+    sourceFallback: (n) => t('ai.citationSource', { n }),
+    internalHint: t('ai.citationInternal'),
+    externalHint: t('ai.citationExternal'),
+  }),
+)
+/** 流式思考中且未手动展开：只露最新三行，避免等待空窗 */
+const reasoningTail = computed(() => props.streaming && !reasoningOpen.value)
 /** 后端提示（如切换无视觉模型后忽略历史图片），仅助手消息展示 */
 const notice = computed(() => (isUser.value ? '' : (props.message.notice ?? '').trim()))
+
+function scrollReasoningToBottom(): void {
+  const element = reasoningRef.value
+  if (element) element.scrollTop = element.scrollHeight
+}
+
+watch(
+  () => props.message.reasoningContent,
+  () => {
+    if (reasoningFollow.value) void nextTick(scrollReasoningToBottom)
+  },
+)
+
+watch(
+  () => props.streaming,
+  (streaming) => {
+    if (streaming) {
+      reasoningFollow.value = true
+      void nextTick(scrollReasoningToBottom)
+    }
+  },
+)
+
+function toggleReasoning(): void {
+  reasoningOpen.value = !reasoningOpen.value
+  if (reasoningOpen.value && reasoningFollow.value) void nextTick(scrollReasoningToBottom)
+}
+
+function onReasoningScroll(): void {
+  const element = reasoningRef.value
+  if (!element) return
+  reasoningFollow.value = element.scrollHeight - element.scrollTop - element.clientHeight < 24
+}
+
+/** 站内链接走路由跳转不整页刷新；外部链接由 target=_blank 新窗口打开 */
+function onContentClick(event: MouseEvent): void {
+  const anchor = (event.target as HTMLElement).closest('a')
+  const href = anchor?.getAttribute('href')
+  if (!href || !/^\/[^/\\]/.test(href)) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  void router.push(href)
+}
 
 function beginEdit(): void {
   if (!props.editable || props.streaming) return
@@ -90,9 +146,15 @@ function submitEdit(): void {
       <p v-if="notice" class="ai-message__notice">{{ notice }}</p>
 
       <div v-if="!isUser && reasoning" class="ai-message__reasoning">
-        <button type="button" class="reasoning-toggle" @click="reasoningOpen = !reasoningOpen">
+        <button type="button" class="reasoning-toggle" :aria-expanded="reasoningOpen" @click="toggleReasoning">
           <el-icon :size="12"><ArrowDown v-if="reasoningOpen" /><ArrowRight v-else /></el-icon>{{ t('ai.thinkingProcess') }}</button>
-        <pre v-if="reasoningOpen" class="reasoning-content">{{ reasoning }}</pre>
+        <pre
+          v-if="reasoningOpen || reasoningTail"
+          ref="reasoningRef"
+          class="reasoning-content"
+          :class="{ 'reasoning-content--tail': reasoningTail }"
+          @scroll="onReasoningScroll"
+        >{{ reasoning }}</pre>
       </div>
 
       <div v-if="editing" class="ai-message__editor">
@@ -109,6 +171,7 @@ function submitEdit(): void {
         <div
           v-else-if="hasContent && message.role === 'ASSISTANT'"
           class="ai-message__content ai-message__markdown"
+          @click="onContentClick"
           v-html="answerHtml"
         />
         <p v-else-if="hasContent" class="ai-message__content">{{ message.content }}</p>
@@ -237,6 +300,26 @@ function submitEdit(): void {
     color: var(--isles-primary);
   }
 
+  :deep(a.ai-citation) {
+    padding: 0 2px;
+    font-size: 0.92em;
+    text-decoration: none;
+    background: var(--isles-primary-soft);
+    border-radius: var(--isles-radius-sm);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+
+  :deep(.ai-citation__index) {
+    margin-inline-start: 2px;
+    color: var(--isles-text-muted);
+    font-size: 0.75em;
+  }
+
   :deep(td), :deep(th) {
     border: 1px solid var(--isles-border);
     padding: var(--isles-space-1) var(--isles-space-2);
@@ -337,13 +420,20 @@ function submitEdit(): void {
 }
 
 .reasoning-content {
+  max-height: 320px;
   margin-top: var(--isles-space-2);
+  overflow-y: auto;
   color: var(--isles-text-secondary);
   font-family: inherit;
   font-size: var(--isles-font-xs);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 流式思考默认只露最新三行（3 × 1.6em 行高），内容尾随滚动 */
+.reasoning-content--tail {
+  max-height: calc(3 * 1.6em);
 }
 
 .ai-message__editor {

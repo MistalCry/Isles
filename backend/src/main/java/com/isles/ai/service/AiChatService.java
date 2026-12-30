@@ -129,6 +129,7 @@ public class AiChatService {
         List<AiMessage> history;
         String question;
         List<String> images;
+        String userMessageId;
         if (request.regenerate()) {
             AiMessage lastUserMessage = conversationService.findLastUserMessage(conversationId);
             if (lastUserMessage == null) {
@@ -138,14 +139,16 @@ public class AiChatService {
             history = historyBefore(conversationId, lastUserMessage.getId());
             question = lastUserMessage.getContent();
             images = conversationService.parseImages(lastUserMessage.getImages());
+            userMessageId = lastUserMessage.getId();
         } else {
             history = conversationService.recentHistory(conversationId, properties.historyMaxMessages());
             question = request.content().trim();
             images = request.imageUrls() == null ? List.of() : request.imageUrls();
             enforceQuota(userId);
-            conversationService.appendUserMessage(conversationId, userId, question, images);
+            AiMessage appended = conversationService.appendUserMessage(conversationId, userId, question, images);
+            userMessageId = appended == null ? null : appended.getId();
         }
-        return startStream(conversation, userId, model, question, images, history, request.deepThinking());
+        return startStream(conversation, userId, model, question, images, history, request.deepThinking(), userMessageId);
     }
 
     /**
@@ -167,7 +170,8 @@ public class AiChatService {
         conversationService.deleteMessagesAfter(conversationId, lastUserMessage.getId());
         List<AiMessage> history = historyBefore(conversationId, lastUserMessage.getId());
         return startStream(conversation, userId, model, lastUserMessage.getContent(),
-                conversationService.parseImages(lastUserMessage.getImages()), history, request.deepThinking());
+                conversationService.parseImages(lastUserMessage.getImages()), history, request.deepThinking(),
+                lastUserMessage.getId());
     }
 
     /**
@@ -186,7 +190,7 @@ public class AiChatService {
         conversationService.editUserMessage(messageId, userId, request.content());
         List<AiMessage> history = historyBefore(conversation.getId(), messageId);
         return startStream(conversation, userId, model, request.content().trim(),
-                conversationService.parseImages(message.getImages()), history, request.deepThinking());
+                conversationService.parseImages(message.getImages()), history, request.deepThinking(), messageId);
     }
 
     /**
@@ -201,7 +205,8 @@ public class AiChatService {
     // ---------------------------------------------------------------------
 
     private SseEmitter startStream(AiConversation conversation, String userId, AiModelConfig selected, String question,
-                                   List<String> images, List<AiMessage> history, boolean deepThinking) {
+                                   List<String> images, List<AiMessage> history, boolean deepThinking,
+                                   String userMessageId) {
         List<String> resolvedImages = imageResolver.resolveAll(images);
         AiModelConfig model = modelConfigService.routeImages(selected, !resolvedImages.isEmpty());
         deepThinking = deepThinking && Boolean.TRUE.equals(model.getReasoningEnabled());
@@ -260,7 +265,7 @@ public class AiChatService {
 
         SseEmitter emitter = new SseEmitter(Math.max(10, properties.streamTimeoutSeconds()) * 1000L);
         StreamTask task = new StreamTask(conversation.getId(), userId, model, prompt, sourcesJson,
-                placeholder.getId(), deepThinking, promptRequest, toolMode, channelScoped(conversation),
+                placeholder.getId(), userMessageId, deepThinking, promptRequest, toolMode, channelScoped(conversation),
                 conversation.getChannelId(), initialSources, notice, !images.isEmpty());
         emitter.onTimeout(() -> streamRegistry.cancel(placeholder.getId(), userId));
         emitter.onError(ex -> streamRegistry.cancel(placeholder.getId(), userId));
@@ -294,7 +299,8 @@ public class AiChatService {
     private StreamResult generate(SseEmitter emitter, StreamTask task, StringBuilder content,
                                   StringBuilder reasoning, long deadline, List<SearchResult> items) {
         sendEvent(emitter, EVENT_META, new AiResponses.StreamMeta(task.conversationId(), task.messageId(),
-                task.model().getModel(), task.initialSources(), task.deepThinking(), task.notice()));
+                task.userMessageId(), task.model().getModel(), task.initialSources(), task.deepThinking(),
+                task.notice()));
         AiProvider provider = modelConfigService.providerFor(task.model());
         AiChatRequest baseRequest = AiChatRequest.of(task.model().getModel(), enriched(task.prompt().messages(), items),
                 true, task.deepThinking(), task.model().getMaxTokens() == null ? 0 : task.model().getMaxTokens(),
@@ -351,7 +357,7 @@ public class AiChatService {
                 if (backup == null) throw ex;
                 var prompt = contextService.buildPrompt(task.promptRequest());
                 task = new StreamTask(task.conversationId(), task.userId(), backup, prompt,
-                        conversationService.toSourcesJson(prompt.sources()), task.messageId(),
+                        conversationService.toSourcesJson(prompt.sources()), task.messageId(), task.userMessageId(),
                         task.deepThinking() && Boolean.TRUE.equals(backup.getReasoningEnabled()),
                         task.promptRequest(), false, task.channelScope(), task.channelId(), prompt.sources(),
                         "原视觉模型未返回内容，已切换到 " + backup.getName(), task.hadImages());
@@ -623,6 +629,7 @@ public class AiChatService {
                               AiContextService.AiPrompt prompt,
                               String sourcesJson,
                               String messageId,
+                              String userMessageId,
                               boolean deepThinking,
                               AiContextService.AiPromptRequest promptRequest,
                               boolean toolMode,

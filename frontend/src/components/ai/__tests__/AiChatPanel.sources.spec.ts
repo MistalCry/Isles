@@ -41,7 +41,7 @@ const TOOL_SOURCES = [{ postId: '01POSTTOOL0000000000000000', title: '工具真�
 const AiMessageItemStub = defineComponent({
   name: 'AiMessageItem',
   props: { message: Object, streaming: Boolean },
-  template: `<div class="msg-stub" :data-role="message.role">
+  template: `<div class="msg-stub" :data-role="message.role" :data-id="message.id">
     <span class="msg-stub__content">{{ message.content }}</span>
     <span class="msg-stub__sources">{{ (message.sources || []).map((s) => s.title).join('|') }}</span>
   </div>`,
@@ -249,5 +249,35 @@ describe('AiChatPanel 来源引用', () => {
     await ask(wrapper, '没有命中任何帖子的提问')
 
     expect(sourcesText(wrapper)).not.toContain('关键词兜底来源')
+  })
+})
+
+
+describe('AiChatPanel 编辑重发回归', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    setActivePinia(createPinia())
+    localStorage.clear()
+    baseMocks()
+  })
+
+  it('meta 回填真实提问 id 后，乐观消息不再是 local- 临时 id', async () => {
+    mocks.streamChat.mockImplementation(async (_id, _payload, handlers) => {
+      handlers.onMeta({
+        conversationId: '01CONV0000000000000000000',
+        messageId: '01MSG0000000000000000009',
+        userMessageId: '01USER0000000000000000009',
+        model: 'mock-chat',
+        sources: [],
+        deepThinking: false,
+      })
+      handlers.onDelta('回答正文')
+      handlers.onDone({ messageId: '01MSG0000000000000000009', aborted: false, status: 'COMPLETED' })
+    })
+    const wrapper = await mountPanel()
+    await ask(wrapper, '刚发送就编辑的问题')
+    const userStub = wrapper.findAll('.msg-stub').find((node) => node.attributes('data-role') === 'USER')
+    expect(userStub?.attributes('data-id')).toBe('01USER0000000000000000009')
+    wrapper.unmount()
   })
 })

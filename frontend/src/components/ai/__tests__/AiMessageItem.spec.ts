@@ -56,3 +56,65 @@ describe('AI 回复渲染', () => {
     wrapper.unmount()
   })
 })
+
+describe('内联引用与来源折叠', () => {
+  const sources = [
+    { id: 's1', title: 'Steam 在线人数创新高', channelName: '游戏频道', url: '/posts/p1' },
+    { id: 's2', title: '外部报道标题', channelName: null, url: 'https://example.org/news' },
+    { id: 's3', title: '第三条来源', channelName: null, url: '/posts/p3' },
+    { id: 's4', title: '第四条来源', channelName: null, url: '/posts/p4' },
+    { id: 's5', title: '第五条来源', channelName: null, url: '/posts/p5' },
+  ]
+
+  it('[n] 渲染为显示来源标题的链接并带序号角标，站内同窗、外部新窗', () => {
+    const wrapper = mountItem('在线冲到新高 [1]，外部也报道了 [2]。', 'ASSISTANT', { sources })
+    const citations = wrapper.findAll('a.ai-citation')
+    expect(citations).toHaveLength(2)
+    expect(citations[0].attributes('href')).toBe('/posts/p1')
+    expect(citations[0].attributes('target')).toBeUndefined()
+    expect(citations[0].text()).toContain('Steam 在线人数创新高')
+    expect(citations[0].get('sup').text()).toBe('1')
+    expect(citations[0].attributes('title')).toContain('Steam 在线人数创新高')
+    expect(citations[1].attributes('href')).toBe('https://example.org/news')
+    expect(citations[1].attributes('target')).toBe('_blank')
+    expect(wrapper.text()).not.toContain('[1]')
+    wrapper.unmount()
+  })
+
+  it('代码块、行内代码、[1,2] 与无对应来源的 [9] 不误转', () => {
+    const wrapper = mountItem(
+      ['正文 [9] 与列表 [1,2] 不变', '', '`code [1]`', '', '```', 'block [1]', '```'].join('\n'),
+      'ASSISTANT',
+      { sources },
+    )
+    expect(wrapper.findAll('a.ai-citation')).toHaveLength(0)
+    expect(wrapper.text()).toContain('[9]')
+    expect(wrapper.text()).toContain('[1,2]')
+    wrapper.unmount()
+  })
+
+  it('来源默认只显示三条，点开全部再收起', async () => {
+    const wrapper = mountItem('回答 [1]', 'ASSISTANT', { sources })
+    expect(wrapper.findAll('.ai-source')).toHaveLength(3)
+    const toggle = wrapper.get('.ai-sources__toggle')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('.ai-source')).toHaveLength(5)
+    await wrapper.get('.ai-sources__toggle').trigger('click')
+    expect(wrapper.findAll('.ai-source')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('流式思考默认露最新三行尾随区，展开后全显', async () => {
+    const wrapper = mountItem('', 'ASSISTANT', {
+      status: 'STREAMING',
+      reasoningContent: '第一行\n第二行\n第三行\n第四行',
+    })
+    await wrapper.setProps({ streaming: true })
+    const tail = wrapper.get('.reasoning-content')
+    expect(tail.classes()).toContain('reasoning-content--tail')
+    expect(tail.text()).toContain('第四行')
+    await wrapper.get('.reasoning-toggle').trigger('click')
+    expect(wrapper.get('.reasoning-content').classes()).not.toContain('reasoning-content--tail')
+    wrapper.unmount()
+  })
+})

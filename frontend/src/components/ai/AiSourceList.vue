@@ -1,10 +1,19 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowRight } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, ArrowUp } from '@element-plus/icons-vue'
 import type { AiSource } from '@/api/ai'
 
-withDefaults(defineProps<{ sources: AiSource[]; compact?: boolean }>(), { compact: false })
+const props = withDefaults(defineProps<{ sources: AiSource[]; compact?: boolean }>(), { compact: false })
+
+/** 来源默认只露前三条，其余点开再看，避免引用区把回答顶走 */
+const SOURCE_PREVIEW_COUNT = 3
+const expanded = ref(false)
+const visibleSources = computed(() =>
+  expanded.value ? props.sources : props.sources.slice(0, SOURCE_PREVIEW_COUNT),
+)
+const hiddenCount = computed(() => Math.max(0, props.sources.length - SOURCE_PREVIEW_COUNT))
 
 const router = useRouter()
 const { t } = useI18n()
@@ -23,7 +32,7 @@ function openSource(source: AiSource): void {
   <section v-if="sources.length > 0" class="ai-sources" :class="{ 'ai-sources--compact': compact }">
     <p class="ai-sources__title">{{ t('ai.sources', { n: sources.length }) }}</p>
     <ol class="ai-sources__list">
-      <li v-for="(source, index) in sources" :key="source.id" class="ai-source" @click="openSource(source)">
+      <li v-for="(source, index) in visibleSources" :key="source.id" class="ai-source" :title="source.title" @click="openSource(source)">
         <span class="ai-source__index">{{ index + 1 }}</span>
         <div class="ai-source__body">
           <p class="ai-source__name line-clamp-1">{{ source.title }}</p>
@@ -33,6 +42,16 @@ function openSource(source: AiSource): void {
         <el-icon class="ai-source__arrow" :size="12"><ArrowRight /></el-icon>
       </li>
     </ol>
+    <button
+      v-if="hiddenCount > 0"
+      type="button"
+      class="ai-sources__toggle"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <el-icon :size="12"><ArrowUp v-if="expanded" /><ArrowDown v-else /></el-icon>
+      {{ expanded ? t('ai.sourcesCollapse') : t('ai.sourcesExpandAll', { n: sources.length }) }}
+    </button>
   </section>
 </template>
 
@@ -115,6 +134,20 @@ function openSource(source: AiSource): void {
   margin-top: 4px;
   color: var(--isles-primary);
   font-size: var(--isles-font-xs);
+}
+
+.ai-sources__toggle {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 0;
+  margin-top: var(--isles-space-2);
+  color: var(--isles-primary);
+  font-size: var(--isles-font-xs);
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  cursor: pointer;
 }
 
 .ai-source__arrow {

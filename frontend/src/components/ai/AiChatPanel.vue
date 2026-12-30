@@ -341,18 +341,20 @@ async function send(): Promise<void> {
   pendingImages.value = []
   scrollToBottom()
 
-  await runStream((handlers, signal) =>
-    streamChat(
-      conversation.id,
-      {
-        content,
-        imageUrls,
-        modelConfigId: selectedModelId.value,
-        deepThinking: deepThinking.value,
-      },
-      handlers,
-      signal,
-    ),
+  await runStream(
+    (handlers, signal) =>
+      streamChat(
+        conversation.id,
+        {
+          content,
+          imageUrls,
+          modelConfigId: selectedModelId.value,
+          deepThinking: deepThinking.value,
+        },
+        handlers,
+        signal,
+      ),
+    optimistic.id,
   )
 }
 
@@ -397,6 +399,12 @@ async function regenerate(): Promise<void> {
 
 async function handleEdit(message: AiMessage, content: string): Promise<void> {
   if (streaming.value || !activeConversation.value) return
+  if (message.id.startsWith('local-')) {
+    // 临时 id 未落库（发送在 meta 前失败）：先刷新会话拿到真实 id，避免后端报不存在
+    await selectConversation(activeConversation.value.id)
+    ElMessage.warning(t('ai.chat.messagesFailed'))
+    return
+  }
   const index = messages.value.findIndex((item) => item.id === message.id)
   if (index < 0) return
   const updated: AiMessage = { ...message, content }
@@ -413,7 +421,7 @@ async function handleEdit(message: AiMessage, content: string): Promise<void> {
 
 type StreamStarter = (handlers: StreamHandlers, signal: AbortSignal) => Promise<void>
 
-async function runStream(start: StreamStarter): Promise<void> {
+async function runStream(start: StreamStarter, optimisticUserId?: string): Promise<void> {
   if (streaming.value) return
   streaming.value = true
   streamError.value = null
@@ -434,6 +442,11 @@ async function runStream(start: StreamStarter): Promise<void> {
     onMeta: (meta) => {
       if (controller.signal.aborted) return
       metaSources = meta.sources ?? []
+      // 乐观提问的临时 id 换成后端落库 id，否则之后编辑重发会报「提问消息不存在」
+      if (meta.userMessageId && optimisticUserId) {
+        const optimistic = findMessage(optimisticUserId)
+        if (optimistic) optimistic.id = meta.userMessageId
+      }
       currentAssistantId.value = meta.messageId
       // 视觉首轮未输出而重试时沿用原来的消息，不追加空白气泡。
       const existing = findMessage(meta.messageId)

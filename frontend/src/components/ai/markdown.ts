@@ -5,6 +5,10 @@ function escapeText(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
+function escapeAttr(text: string): string {
+  return escapeText(text).replaceAll('"', '&quot;')
+}
+
 const safeHref = /^(?:https?:\/\/|\/(?![/\\]))/i
 
 // 独立解析器。模型输出的 HTML 只作为文字显示，禁止加载模型指定的远程图片。
@@ -18,27 +22,124 @@ const parser = new Marked({
     link({ href, tokens }) {
       const label = this.parser.parseInline(tokens)
       if (!safeHref.test(href) || /[\s\\]/.test(href)) return label
-      const url = escapeText(href).replaceAll('"', '&quot;')
-      return '<a href="' + url + '" rel="noopener noreferrer">' + label + '</a>'
+      const url = escapeAttr(href)
+      const external = /^https?:\/\//i.test(href)
+      const target = external ? ' target="_blank"' : ''
+      return '<a href="' + url + '"' + target + ' rel="noopener noreferrer">' + label + '</a>'
     },
   },
 })
 
+/** 内联引用可用的来源（与 AiSource 结构兼容，避免循环依赖只取需要的字段） */
+export interface CitationSource {
+  title?: string | null
+  channelName?: string | null
+  url?: string | null
+}
+
+export interface CitationLabels {
+  /** 无标题/频道/域名时的兜底名，如「来源 1」 */
+  sourceFallback: (n: number) => string
+  /** 悬停提示：站内去向 */
+  internalHint: string
+  /** 悬停提示：外部去向 */
+  externalHint: string
+}
+
+const DEFAULT_LABELS: CitationLabels = {
+  sourceFallback: (n) => `Source ${n}`,
+  internalHint: 'Island post',
+  externalHint: 'External link',
+}
+
+const CITATION_TITLE_MAX = 24
+
+function citationLabel(source: CitationSource, n: number, labels: CitationLabels): string {
+  const title = source.title?.trim()
+  if (title) return title
+  const channel = source.channelName?.trim()
+  if (channel) return channel
+  if (source.url && /^https?:\/\//i.test(source.url)) {
+    try {
+      const host = new URL(source.url).hostname.replace(/^www\./i, '')
+      if (host) return host
+    } catch {
+      // URL 解析失败走兜底名
+    }
+  }
+  return labels.sourceFallback(n)
+}
+
+function truncateLabel(label: string): string {
+  const chars = Array.from(label)
+  return chars.length > CITATION_TITLE_MAX ? chars.slice(0, CITATION_TITLE_MAX).join('') + '…' : label
+}
+
+function citationLink(n: number, sources: CitationSource[], labels: CitationLabels): string | null {
+  const source = sources[n - 1]
+  if (!source?.url || !safeHref.test(source.url) || /[\s\\]/.test(source.url)) return null
+  const external = /^https?:\/\//i.test(source.url)
+  const fullLabel = citationLabel(source, n, labels)
+  const hint = external ? labels.externalHint : labels.internalHint
+  const title = escapeAttr(`${fullLabel} · ${hint}`)
+  const target = external ? ' target="_blank"' : ''
+  return (
+    `<a class="ai-citation" href="${escapeAttr(source.url)}"${target} rel="noopener noreferrer" title="${title}">` +
+    `${escapeText(truncateLabel(fullLabel))}<sup class="ai-citation__index">${n}</sup></a>`
+  )
+}
+
+/**
+ * 把正文里的 [n] 内联引用替换为显示来源标题的可点击链接。
+ * 只处理净化后 HTML 的文本节点：代码块/行内代码/已有链接内部不替换，
+ * [1,2]、arr[1]、[1](url) 这类非引用写法不误转，无对应来源保持原文。
+ * 插入的链接全部由本函数构造：href 过白名单、标题与属性全转义。
+ */
+function linkifyCitations(html: string, sources: CitationSource[], labels: CitationLabels): string {
+  if (sources.length === 0) return html
+  const parts = html.split(/(<[^>]+>)/g)
+  let skipDepth = 0
+  return parts
+    .map((part) => {
+      if (part.startsWith('<')) {
+        const match = /^<\s*(\/?)\s*(code|pre|a)\b/i.exec(part)
+        if (match) skipDepth = Math.max(0, skipDepth + (match[1] ? -1 : 1))
+        return part
+      }
+      if (skipDepth > 0 || !part.includes('[')) return part
+      return part.replace(
+        /(^|[^\w![\]])((?:\[\d{1,3}\]){1,})(?![(:]|\[)/g,
+        (whole, prefix: string, group: string) => {
+          const replaced = group.replace(/\[(\d{1,3})\]/g, (token, num: string) => {
+            return citationLink(Number(num), sources, labels) ?? token
+          })
+          return replaced === group ? whole : prefix + replaced
+        },
+      )
+    })
+    .join('')
+}
+
 /** 每次用当前完整文本解析，分段到达的标记可以在下一次增量中正常闭合。 */
-export function renderAnswer(content: string): string {
+export function renderAnswer(
+  content: string,
+  sources: CitationSource[] = [],
+  labels: CitationLabels = DEFAULT_LABELS,
+): string {
   try {
     const html = parser.parse(content, { async: false })
-    return DOMPurify.sanitize(html, {
+    const clean = DOMPurify.sanitize(html, {
       ALLOWED_TAGS: [
         'p', 'br', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'a', 'hr',
         'ol', 'ul', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
         'table', 'thead', 'tbody', 'tr', 'th', 'td',
       ],
-      ALLOWED_ATTR: ['href', 'rel', 'start'],
+      ALLOWED_ATTR: ['href', 'rel', 'start', 'target'],
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
       ALLOWED_URI_REGEXP: safeHref,
     })
+    return linkifyCitations(clean, sources, labels)
   } catch {
     return escapeText(content)
   }

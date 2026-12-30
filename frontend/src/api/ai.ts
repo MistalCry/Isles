@@ -94,6 +94,8 @@ export interface AiMessage {
 export interface StreamMeta {
   conversationId: string
   messageId: string
+  /** 本轮提问落库后的真实 id，前端用它替换乐观消息的临时 id */
+  userMessageId?: string | null
   model: string
   sources: AiSource[]
   deepThinking: boolean

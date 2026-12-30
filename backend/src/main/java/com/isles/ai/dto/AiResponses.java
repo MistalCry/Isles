@@ -155,10 +155,15 @@ public final class AiResponses {
     public record TaskLogPage(List<TaskLogResponse> items, long total, int page, int size) {
     }
 
-    /** SSE meta 事件：连接建立后先下发回答消息 id、模型与来源引用。 */
+    /**
+     * SSE meta 事件：连接建立后先下发回答消息 id、模型与来源引用。
+     * {@code userMessageId} 是本轮提问落库后的真实 id，前端据此替换乐观消息的临时 id，
+     * 否则编辑刚发送的提问会因临时 id 查不到消息而报「提问消息不存在」。
+     */
     public record StreamMeta(
             String conversationId,
             String messageId,
+            String userMessageId,
             String model,
             List<SourceResponse> sources,
             boolean deepThinking,
