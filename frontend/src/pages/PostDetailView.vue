@@ -9,6 +9,8 @@ import { channelsApi, postsApi } from '@/api'
 import { AppError, resolveErrorMessage } from '@/api/client'
 import { useRequireLogin } from '@/composables/useRequireLogin'
 import { useAuthStore } from '@/stores/auth'
+import { useAdminAccess } from '@/composables/useAdminAccess'
+import type { PostEditHistoryEntry } from '@/api/posts'
 import { formatCount, formatDateTime, formatReportedCount, sortMedia, viewCountHint } from '@/utils/format'
 import { renderContent } from '@/utils/sanitize'
 import type { Comment, MediaItem, Post, PostReference, UpdatePostPayload } from '@/types/models'
@@ -49,7 +51,12 @@ const editConflict = ref(false)
 const conflictLoading = ref(false)
 const conflictError = ref('')
 const latestPost = ref<Post | null>(null)
+const historyOpen = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+const editHistory = ref<PostEditHistoryEntry[]>([])
 const auth = useAuthStore()
+const adminAccess = useAdminAccess()
 const editForm = reactive({
   title: '',
   content: '',
@@ -127,6 +134,55 @@ async function loadMembership(channelId: string): Promise<void> {
 const canComment = computed(() => joined.value !== false)
 const isAuthor = computed(() => Boolean(post.value && auth.currentUser?.id === post.value.author.id))
 const isRichText = computed(() => post.value?.contentFormat === 'HTML')
+/** 编辑历史仅作者本人或平台管理员可看（后端同样校验，前端只控制入口显隐） */
+const canViewEditHistory = computed(() => isAuthor.value || adminAccess.isAdmin.value)
+
+// 非作者的登录用户需要探测一次平台管理员身份，决定是否显示历史入口；
+// 作者本人无需探测，游客不探测（useAdminAccess 内部有缓存，重复调用无副作用）
+watch(
+  [post, isAuthor, () => auth.isAuthenticated],
+  () => {
+    if (post.value && auth.isAuthenticated && !isAuthor.value) void adminAccess.ensure()
+  },
+  { immediate: true },
+)
+
+function editTypeLabel(editType: PostEditHistoryEntry['editType']): string {
+  if (editType === 'AI_FOLLOW_UP') return t('post.detail.editTypeAiFollowUp')
+  if (editType === 'ADMIN') return t('post.detail.editTypeAdmin')
+  return t('post.detail.editTypeAuthor')
+}
+
+function editTypeTagType(editType: PostEditHistoryEntry['editType']): 'info' | 'warning' | 'danger' {
+  if (editType === 'AI_FOLLOW_UP') return 'warning'
+  if (editType === 'ADMIN') return 'danger'
+  return 'info'
+}
+
+/** 历史正文按快照自己的 contentFormat 渲染（可能与现帖不同，缺失时回退现帖格式），走同一 renderContent 净化管线（DOMPurify 白名单） */
+function historyContentHtml(entry: PostEditHistoryEntry): string {
+  return renderContent(entry.content, entry.contentFormat ?? post.value?.contentFormat)
+}
+
+async function openEditHistory(): Promise<void> {
+  if (!post.value || !canViewEditHistory.value || historyLoading.value) return
+  historyOpen.value = true
+  historyLoading.value = true
+  historyError.value = ''
+  try {
+    editHistory.value = await postsApi.getEditHistory(post.value.id)
+  } catch (err) {
+    // 403/404 按无历史降级展示，不弹全局错误；其余错误在抽屉内联提示
+    const status = err instanceof AppError ? err.status : 0
+    if (status === 403 || status === 404) {
+      editHistory.value = []
+    } else {
+      historyError.value = t('post.detail.editHistoryLoadFailed')
+    }
+  } finally {
+    historyLoading.value = false
+  }
+}
 
 function openEdit(): void {
   if (!post.value) return
@@ -270,6 +326,9 @@ async function loadPost(): Promise<void> {
   loading.value = true
   errorMessage.value = ''
   errorStatus.value = 0
+  historyOpen.value = false
+  editHistory.value = []
+  historyError.value = ''
   try {
     const data = await postsApi.getPost(id)
     post.value = data
@@ -408,24 +467,33 @@ function goBack(): void {
     <template v-else-if="post">
       <article class="post-detail isles-card">
         <header class="post-detail__head">
-          <UserCardPopover :user="post.author" :channel-id="post.channelId">
-            <button type="button" class="post-detail__author" :aria-label="t('post.userCardOf', { name: authorName })">
-              <UserAvatar :src="post.author.avatarUrl" :name="authorName" :size="42" />
-              <span class="post-detail__author-meta">
+          <div class="post-detail__author-wrap">
+            <UserCardPopover :user="post.author" :channel-id="post.channelId">
+              <button type="button" class="post-detail__author" :aria-label="t('post.userCardOf', { name: authorName })">
+                <UserAvatar :src="post.author.avatarUrl" :name="authorName" :size="42" />
                 <span class="post-detail__author-name">
                   <strong>{{ authorName }}</strong>
                   <AiBadge v-if="post.author.isAgent" kind="agent" size="md" />
                 </span>
-                <small>
-                  <time :datetime="post.createdAt">{{ formatDateTime(post.createdAt) }}</time>
-                  <span v-if="editedAtLabel" class="post-detail__edited">
-                    · {{ editedAtLabel }}
-                  </span>
-                  <span v-if="post.channel"> · {{ channelName }}</span>
-                </small>
-              </span>
-            </button>
-          </UserCardPopover>
+              </button>
+            </UserCardPopover>
+            <small class="post-detail__author-sub">
+              <time :datetime="post.createdAt">{{ formatDateTime(post.createdAt) }}</time>
+              <template v-if="editedAtLabel">
+                ·
+                <button
+                  v-if="canViewEditHistory"
+                  type="button"
+                  class="post-detail__edited post-detail__edited--link"
+                  @click="openEditHistory"
+                >
+                  {{ editedAtLabel }}
+                </button>
+                <span v-else class="post-detail__edited">{{ editedAtLabel }}</span>
+              </template>
+              <span v-if="post.channel"> · {{ channelName }}</span>
+            </small>
+          </div>
 
           <el-tag v-if="roleName" size="small" effect="plain" type="info">{{ roleName }}</el-tag>
           <el-tag v-if="post.isPinned" size="small" type="danger" effect="plain">{{ t('post.pinned') }}</el-tag>
@@ -654,6 +722,45 @@ function goBack(): void {
         </template>
       </el-dialog>
 
+      <el-drawer
+        v-model="historyOpen"
+        destroy-on-close
+        :title="t('post.detail.editHistory')"
+        size="min(560px, 96vw)"
+        append-to-body
+        class="post-history-drawer"
+      >
+        <div v-if="historyOpen" v-loading="historyLoading" class="post-detail__history">
+          <el-alert
+            v-if="historyError"
+            :title="historyError"
+            type="error"
+            :closable="false"
+            show-icon
+          />
+          <p v-else-if="!historyLoading && editHistory.length === 0" class="muted">
+            {{ t('post.detail.editHistoryEmpty') }}
+          </p>
+          <article
+            v-for="entry in editHistory"
+            :key="`${entry.version}-${entry.createdAt}`"
+            class="post-detail__history-item"
+          >
+            <header class="post-detail__history-head">
+              <el-tag size="small" effect="plain" :type="editTypeTagType(entry.editType)">
+                {{ editTypeLabel(entry.editType) }}
+              </el-tag>
+              <span>{{ t('post.detail.editHistoryVersion', { n: entry.version }) }}</span>
+              <span>{{ entry.editorName }}</span>
+              <time :datetime="entry.createdAt">{{ formatDateTime(entry.createdAt) }}</time>
+            </header>
+            <h4 v-if="entry.title" class="post-detail__history-title">{{ entry.title }}</h4>
+            <!-- 历史正文按快照 contentFormat 渲染：renderContent 内部已通过 DOMPurify 白名单净化 -->
+            <div class="post-detail__history-body" v-html="historyContentHtml(entry)" />
+          </article>
+        </div>
+      </el-drawer>
+
       <ReportDialog v-model="reportOpen" target-type="post" :target-id="post.id" />
       <ShareToDmDialog v-model="shareOpen" :post="post" />
     </template>
@@ -687,7 +794,7 @@ function goBack(): void {
   cursor: pointer;
 }
 
-.post-detail__author-meta {
+.post-detail__author-wrap {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -696,11 +803,12 @@ function goBack(): void {
   strong {
     font-size: var(--isles-font-sm);
   }
+}
 
-  small {
-    color: var(--isles-text-muted);
-    font-size: var(--isles-font-xs);
-  }
+.post-detail__author-sub {
+  padding-left: calc(42px + var(--isles-space-3));
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
 }
 
 .post-detail__head-actions {
@@ -709,6 +817,65 @@ function goBack(): void {
 
 .post-detail__edited {
   color: var(--isles-text-muted);
+}
+
+.post-detail__edited--link {
+  padding: 0;
+  font: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--isles-text-secondary);
+    text-decoration: underline;
+  }
+}
+
+.post-detail__history {
+  min-height: 120px;
+}
+
+.post-detail__history-item {
+  padding: var(--isles-space-4) 0;
+  border-bottom: 1px solid var(--isles-border);
+
+  &:first-child {
+    padding-top: 0;
+  }
+}
+
+.post-detail__history-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.post-detail__history-title {
+  margin: var(--isles-space-2) 0 0;
+  font-size: var(--isles-font-base);
+  font-weight: 600;
+}
+
+.post-detail__history-body {
+  margin-top: var(--isles-space-2);
+  color: var(--isles-text);
+  font-size: var(--isles-font-sm);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+
+  :deep(p) {
+    margin-bottom: var(--isles-space-2);
+  }
+
+  :deep(img) {
+    max-width: 100%;
+    border-radius: var(--isles-radius-md);
+  }
 }
 
 .post-detail__title-row {
@@ -988,7 +1155,7 @@ function goBack(): void {
   }
 
   &.is-active {
-    color: var(--isles-accent);
+    color: var(--isles-accent-strong);
   }
 
   &:disabled {

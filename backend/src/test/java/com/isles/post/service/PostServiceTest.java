@@ -94,7 +94,7 @@ class PostServiceTest {
         postService = new PostService(mock(com.isles.common.ratelimit.RateLimitService.class), postMapper, postMediaMapper, commentMapper,
                 channelMapper, boardMapper, userMapper,
                 accessService, interactionService, channelViewService, auditLogService, mock(MentionService.class),
-                sensitiveWordService, referenceService);
+                sensitiveWordService, referenceService, mock(PostEditHistoryService.class));
     }
 
     @Test

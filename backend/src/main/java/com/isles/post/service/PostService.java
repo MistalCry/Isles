@@ -31,6 +31,7 @@ import com.isles.post.dto.PostReferenceResponse;
 import com.isles.post.dto.UserPostPage;
 import com.isles.post.dto.TopCommentResponse;
 import com.isles.post.entity.Post;
+import com.isles.post.entity.PostEditHistory;
 import com.isles.post.entity.PostMedia;
 import com.isles.post.mapper.PostMapper;
 import com.isles.post.mapper.PostMediaMapper;
@@ -101,6 +102,7 @@ public class PostService {
     private final com.isles.channel.service.MentionService mentionService;
     private final com.isles.platform.wordfilter.SensitiveWordService sensitiveWordService;
     private final PostReferenceService referenceService;
+    private final PostEditHistoryService editHistoryService;
 
     /**
      * 发帖：校验成员身份、禁言状态、板块归属与媒体合法性；事务内写帖子、媒体与计数。
@@ -217,6 +219,8 @@ public class PostService {
             throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请刷新后重试");
         }
         int expectedVersion = requestedVersion == null ? loadedVersion : requestedVersion;
+        // 编辑前状态（V25 历史快照）：先捕获，条件更新成功后在同一事务落快照
+        Post beforeEdit = snapshotOf(post);
 
         String contentFormat = request.contentFormat() == null ? post.getContentFormat() : request.contentFormat();
         String content = request.content() == null ? post.getContent() : request.content();
@@ -291,6 +295,10 @@ public class PostService {
         if (detail.isEmpty()) {
             return getPostDetail(postId, userId);
         }
+        // 只改引用/媒体/封面不动标题正文时不存快照（文字内容未变）
+        boolean textChanged = !Objects.equals(beforeEdit.getTitle(), post.getTitle())
+                || !Objects.equals(beforeEdit.getContent(), post.getContent())
+                || !Objects.equals(beforeEdit.getContentFormat(), post.getContentFormat());
         post.setContentVersion(expectedVersion);
         post.setEditedAt(now);
         post.setUpdatedAt(now);
@@ -301,6 +309,9 @@ public class PostService {
                 throw new AppException(ErrorCode.POST_NOT_FOUND);
             }
             throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请刷新后重试");
+        }
+        if (textChanged) {
+            editHistoryService.recordSnapshot(beforeEdit, userId, PostEditHistory.EditType.AUTHOR, now);
         }
         if (inspection != null) {
             sensitiveWordService.recordHits("POST", postId, userId, inspection);
@@ -354,6 +365,8 @@ public class PostService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "正文不能为空");
         }
         referenceService.addFollowUpReferenceIfAbsent(postId, followPostId, authorId, now);
+        // 回填前状态（V25 历史快照）：追加进展块前的标题/正文/版本
+        Post beforeEdit = snapshotOf(post);
         int currentVersion = post.getContentVersion() == null ? 0 : post.getContentVersion();
         post.setContent(newContent);
         post.setContentFormat(format);
@@ -363,6 +376,7 @@ public class PostService {
         if (postMapper.updateAuthorContent(post) == 0) {
             throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请重试");
         }
+        editHistoryService.recordSnapshot(beforeEdit, authorId, PostEditHistory.EditType.AI_FOLLOW_UP, now);
         if (inspection != null) {
             sensitiveWordService.recordHits("POST", postId, authorId, inspection);
         }
@@ -372,6 +386,17 @@ public class PostService {
         auditLogService.record(post.getChannelId(), authorId, ChannelAuditLog.Action.POST_UPDATE, "POST", postId,
                 detail);
         return true;
+    }
+
+    /** 捕获编辑前状态供历史快照使用（只拷贝快照需要的字段，不共享可变对象）。 */
+    private Post snapshotOf(Post post) {
+        Post before = new Post();
+        before.setId(post.getId());
+        before.setTitle(post.getTitle());
+        before.setContent(post.getContent());
+        before.setContentFormat(post.getContentFormat());
+        before.setContentVersion(post.getContentVersion());
+        return before;
     }
 
     private String appendBlock(String original, String format, String block) {

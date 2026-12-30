@@ -155,7 +155,7 @@ class PostEditVersionH2Test {
         postService = new PostService(mock(RateLimitService.class), postMapper, postMediaMapper,
                 commentMapper, channelMapper, boardMapper, userMapper, accessService, interactionService,
                 mock(ChannelViewService.class), mock(AuditLogService.class), mock(MentionService.class),
-                sensitiveWordService, referenceService);
+                sensitiveWordService, referenceService, mock(PostEditHistoryService.class));
     }
 
     @AfterEach

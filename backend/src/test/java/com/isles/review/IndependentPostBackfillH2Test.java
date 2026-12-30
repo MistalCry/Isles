@@ -111,7 +111,7 @@ class IndependentPostBackfillH2Test {
                 mock(CommentMapper.class), channelMapper, mock(BoardMapper.class),
                 mock(UserMapper.class), channelAccess, mock(InteractionService.class),
                 mock(ChannelViewService.class), mock(AuditLogService.class), mock(MentionService.class),
-                sensitiveWordService, referenceService);
+                sensitiveWordService, referenceService, mock(com.isles.post.service.PostEditHistoryService.class));
     }
 
     @AfterEach

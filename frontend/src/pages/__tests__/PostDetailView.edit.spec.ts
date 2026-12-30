@@ -62,6 +62,9 @@ vi.mock('@/api', () => ({
 vi.mock('@/api/channels', () => ({ getChannelPosts: api.getChannelPosts }))
 vi.mock('@/api/search', () => ({ searchPosts: api.searchPosts }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => authState }))
+vi.mock('@/composables/useAdminAccess', () => ({
+  useAdminAccess: () => ({ isAdmin: { value: false }, ensure: vi.fn().mockResolvedValue(undefined) }),
+}))
 
 import PostDetailView from '@/pages/PostDetailView.vue'
 

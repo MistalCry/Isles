@@ -7,10 +7,14 @@ import com.isles.common.security.CurrentUserProvider;
 import com.isles.interaction.dto.LikeStateResponse;
 import com.isles.interaction.service.InteractionService;
 import com.isles.post.dto.CreatePostRequest;
+import com.isles.post.dto.PostEditHistoryResponse;
 import com.isles.post.dto.UpdatePostRequest;
 import com.isles.post.dto.PostResponse;
 import com.isles.post.dto.ShareResponse;
+import com.isles.post.service.PostEditHistoryService;
 import com.isles.post.service.PostService;
+
+import java.util.List;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -34,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PostController {
 
     private final PostService postService;
+    private final PostEditHistoryService editHistoryService;
     private final InteractionService interactionService;
     private final CurrentUserProvider currentUserProvider;
 
@@ -74,6 +79,15 @@ public class PostController {
     @PatchMapping("/posts/{id}")
     public PostResponse updatePost(@PathVariable String id, @Valid @RequestBody UpdatePostRequest request) {
         return postService.updatePost(id, request, currentUserProvider.requireUserId());
+    }
+
+    /**
+     * 帖子编辑历史（V25）：编辑前版本快照，按版本号倒序；仅作者本人或平台管理员可看，
+     * 其他人统一 404（不存在或不可见）。
+     */
+    @GetMapping("/posts/{id}/edit-history")
+    public List<PostEditHistoryResponse> listEditHistory(@PathVariable String id) {
+        return editHistoryService.listHistory(id, currentUserProvider.requireUserId());
     }
 
     @PostMapping("/posts/{id}/like")

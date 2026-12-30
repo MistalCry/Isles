@@ -631,6 +631,23 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '409': {$ref: '#/components/responses/Conflict'}
         '422': {$ref: '#/components/responses/BusinessRule'}
+  /posts/{id}/edit-history:
+    get:
+      tags: [post]
+      summary: 帖子编辑历史（编辑前版本快照）
+      description: 按编辑前版本号倒序返回快照（每帖最多保留 50 条，无历史时为空数组）；仅作者本人或平台管理员可看，其他人统一返回 404（不泄露帖子是否存在），未登录返回 401
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 编辑历史快照列表
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/PostEditHistory'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /posts/{id}/like:
     post:
       tags: [post]
@@ -4150,6 +4167,17 @@ components:
           anyOf:
             - {$ref: '#/components/schemas/TopCommentResponse'}
             - {type: 'null'}
+    PostEditHistory:
+      type: object
+      description: 帖子编辑前版本快照；仅作者本人或平台管理员可见
+      properties:
+        version: {type: integer, format: int32, description: '编辑前 contentVersion'}
+        editorName: {type: [string, 'null'], description: '编辑者昵称（无昵称时为用户名，账号不存在时为 null）'}
+        editType: {type: string, enum: [AUTHOR, AI_FOLLOW_UP, ADMIN], description: '编辑类型：作者编辑/AI 后续回填/管理员编辑（预留）'}
+        createdAt: {type: string, format: date-time, description: '快照时间（本次编辑发生时间）'}
+        title: {type: [string, 'null'], description: '编辑前标题'}
+        content: {type: string, description: '编辑前正文'}
+        contentFormat: {type: string, enum: [PLAIN, HTML], description: '快照时正文格式，渲染快照以此为准，不要用当前帖子的格式'}
     PostPage:
       type: object
       properties:

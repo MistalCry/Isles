@@ -1,6 +1,18 @@
-import type { LikeResult, Post, UpdatePostPayload } from '@/types/models'
+import type { ContentFormat, LikeResult, Post, UpdatePostPayload } from '@/types/models'
 import { http } from './client'
 import { toLikeResult, toPost } from './adapters'
+
+/** 编辑历史条目（后端契约：version 倒序，仅作者本人或平台管理员可看）。 */
+export interface PostEditHistoryEntry {
+  version: number
+  editorName: string
+  editType: 'AUTHOR' | 'AI_FOLLOW_UP' | 'ADMIN'
+  createdAt: string
+  title: string | null
+  content: string
+  /** 快照时正文格式（PLAIN/HTML），可能与现帖不同；旧数据缺失时回退现帖格式渲染。 */
+  contentFormat?: ContentFormat
+}
 
 export async function getPost(id: string): Promise<Post> {
   const { data } = await http.get(`/posts/${encodeURIComponent(id)}`)
@@ -21,6 +33,25 @@ export async function likePost(id: string): Promise<LikeResult> {
 export async function unlikePost(id: string): Promise<LikeResult> {
   const { data } = await http.delete(`/posts/${encodeURIComponent(id)}/like`)
   return toLikeResult(data)
+}
+
+/**
+ * 编辑历史（仅作者本人或平台管理员）。
+ * 无权限/不存在时静默返回空数组由 UI 降级，不弹全局错误打扰普通读者；
+ * 其他错误照常抛出（仍静默，UI 内联提示）。
+ */
+export async function getEditHistory(id: string): Promise<PostEditHistoryEntry[]> {
+  try {
+    const { data } = await http.get<PostEditHistoryEntry[]>(
+      `/posts/${encodeURIComponent(id)}/edit-history`,
+      { silent: true },
+    )
+    return Array.isArray(data) ? data : []
+  } catch (err) {
+    const status = (err as { status?: unknown } | null)?.status
+    if (status === 403 || status === 404) return []
+    throw err
+  }
 }
 
 /** 分享计数为后台统计行为，失败不打断用户复制链接。 */
