@@ -6,6 +6,8 @@
     root.setAttribute('data-theme', theme)
     root.classList.toggle('dark', theme === 'dark')
     root.style.colorScheme = theme
+    /* CSS 包加载前先给画布上底色，深色用户不闪白、浅色不闪灰 */
+    root.style.backgroundColor = theme === 'dark' ? '#0b141a' : '#f3f6f8'
     var meta = document.querySelector('meta[name="theme-color"]')
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b141a' : '#145c70')
   } catch (error) {

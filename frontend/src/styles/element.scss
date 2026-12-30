@@ -83,6 +83,16 @@ html.dark:root {
 
   --el-mask-color: var(--isles-mask);
   --el-overlay-color-lighter: rgba(0, 0, 0, 0.6);
+
+  /* EP 自带深色填充/边框/骨架是中性灰，与青绿底色不一致，映射回品牌令牌 */
+  --el-fill-color: var(--isles-hover);
+  --el-fill-color-dark: var(--isles-border);
+  --el-fill-color-darker: var(--isles-border-strong);
+  --el-border-color-dark: var(--isles-border-strong);
+  --el-border-color-darker: var(--isles-border-strong);
+  --el-skeleton-color: var(--isles-skeleton-base);
+  --el-skeleton-to-color: var(--isles-skeleton-highlight);
+  --el-text-color-disabled: #718894;
 }
 
 .el-button {

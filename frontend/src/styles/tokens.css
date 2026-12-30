@@ -27,6 +27,11 @@
   --isles-hover: #eef4f6;
   --isles-mask: rgba(16, 32, 41, 0.56);
   --isles-topbar-bg: rgba(255, 255, 255, 0.94);
+  /* 骨架微光：底色与高光带（深色下高光必须比底色亮，单独取值） */
+  --isles-skeleton-base: var(--isles-border);
+  --isles-skeleton-highlight: var(--isles-surface-muted);
+  /* 品牌标志底色：两主题同为深青，保证白色岛形不被深色浅青主色冲淡 */
+  --isles-brand-mark: #14657a;
 
   /* 语义色 */
   --isles-success: #1c8a5b;
@@ -130,6 +135,8 @@ html[data-theme='dark'] {
   --isles-hover: #1a2e37;
   --isles-mask: rgba(0, 0, 0, 0.68);
   --isles-topbar-bg: rgba(14, 26, 33, 0.94);
+  --isles-skeleton-base: var(--isles-hover);
+  --isles-skeleton-highlight: #2c4552;
 
   --isles-success: #4ecb8c;
   --isles-success-text: #7fe3b0;

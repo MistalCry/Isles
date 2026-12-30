@@ -23,6 +23,7 @@ function applyTheme(theme: ThemeMode): void {
   root.setAttribute(THEME_ATTR, theme)
   root.classList.toggle(DARK_CLASS, theme === 'dark')
   root.style.colorScheme = theme
+  root.style.backgroundColor = theme === 'dark' ? '#0b141a' : '#f3f6f8'
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', theme === 'dark' ? '#0b141a' : '#145c70')
 }
