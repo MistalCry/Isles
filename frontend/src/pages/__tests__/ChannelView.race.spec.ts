@@ -143,6 +143,25 @@ describe('ChannelView 切频道竞态', () => {
     expect(wrapper.text()).not.toContain('A 频道')
   })
 
+  it('P1-1：非成员右栏不再放加入按钮，吸底加入条带移动端专用类', async () => {
+    channelCalls.A.resolve(channel('A', 'A 频道'))
+    const wrapper = await mountView()
+    expect(wrapper.find('.channel-about .join-button').exists()).toBe(false)
+    expect(wrapper.find('.channel-about__joined').exists()).toBe(false)
+    expect(wrapper.find('.join-prompt--join').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('P1-1：已加入时右栏只展示已加入状态标签', async () => {
+    channelCalls.A.resolve({ ...channel('A', 'A 频道'), isJoined: true })
+    const wrapper = await mountView()
+    const tag = wrapper.find('.channel-about__joined')
+    expect(tag.exists()).toBe(true)
+    expect(tag.text()).toContain('已加入')
+    expect(wrapper.find('.channel-about .join-button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('置顶帖同样只认最后一次请求', async () => {
     const wrapper = await mountView()
 

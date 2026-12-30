@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
-import { searchApi, channelsApi } from '@/api'
+import { searchApi, channelsApi, feedApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { useCursorList } from '@/composables/useCursorList'
 import { useRequestSeq } from '@/composables/useRequestSeq'
-import type { ChannelSummary, Post } from '@/types/models'
+import { useAuthStore } from '@/stores/auth'
+import type { ChannelRecommendation, ChannelSummary, Post } from '@/types/models'
 import SearchPanel from '@/components/SearchPanel.vue'
 import ChannelCard from '@/components/ChannelCard.vue'
 import PostCard from '@/components/PostCard.vue'
@@ -20,6 +22,8 @@ type SearchTab = 'all' | 'channel' | 'post'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const { isAuthenticated } = storeToRefs(auth)
 
 const activeTab = ref<SearchTab>(normalizeTab(route.query.type))
 const keyword = computed(() => String(route.query.q ?? '').trim())
@@ -76,6 +80,50 @@ const hasAnyResult = computed(() => {
   if (!allResult.value) return false
   return allResult.value.channels.length > 0 || allResult.value.posts.length > 0
 })
+
+/** 当前关键词在当前 tab 下确实无结果（排除加载中/出错，避免闪烁） */
+const isEmptyResult = computed(() => {
+  if (!keyword.value) return false
+  if (activeTab.value === 'all') {
+    return !allLoading.value && !allError.value && allResult.value !== null && !hasAnyResult.value
+  }
+  if (activeTab.value === 'channel') {
+    return (
+      !channelList.initialLoading.value &&
+      !channelList.error.value &&
+      channelList.items.value.length === 0
+    )
+  }
+  return !postList.initialLoading.value && !postList.error.value && postList.items.value.length === 0
+})
+
+/**
+ * 空状态填充：未输入关键词或无结果时，在下方展示推荐频道，
+ * 避免居中空卡片加半屏空白。推荐接口需登录，游客只给热门入口动作。
+ */
+const recommendations = ref<ChannelRecommendation[]>([])
+
+async function loadRecommendations(): Promise<void> {
+  if (!isAuthenticated.value) {
+    recommendations.value = []
+    return
+  }
+  try {
+    recommendations.value = await feedApi.getRecommendations(6)
+  } catch {
+    // 填充区加载失败不打扰搜索本身，静默降级为只有入口动作
+    recommendations.value = []
+  }
+}
+
+watch(isAuthenticated, () => void loadRecommendations(), { immediate: true })
+
+const showDiscovery = computed(
+  () =>
+    scope.value === 'global' &&
+    recommendations.value.length > 0 &&
+    (!keyword.value || isEmptyResult.value),
+)
 
 function normalizeTab(value: unknown): SearchTab {
   if (value === 'channel') return 'channel'
@@ -233,7 +281,13 @@ watch(
           v-else-if="!hasAnyResult"
           :title="t('search.noResults')"
           :description="t('search.noResultsHint')"
-        />
+        >
+          <template #action>
+            <el-button type="primary" @click="router.push({ name: 'hot' })">
+              {{ t('nav.hot') }}
+            </el-button>
+          </template>
+        </EmptyState>
 
         <div v-else class="search-sections">
           <section v-if="allResult && allResult.channels.length > 0" class="search-section">
@@ -274,7 +328,13 @@ watch(
           v-else-if="channelList.items.value.length === 0"
           :title="t('search.noChannels')"
           :description="t('search.tryOther')"
-        />
+        >
+          <template #action>
+            <el-button type="primary" @click="router.push({ name: 'hot' })">
+              {{ t('nav.hot') }}
+            </el-button>
+          </template>
+        </EmptyState>
         <div v-else class="search-section">
           <div class="search-section__channels">
             <ChannelCard
@@ -315,7 +375,13 @@ watch(
           v-else-if="postList.items.value.length === 0"
           :title="t('search.noPosts')"
           :description="t('search.tryOther')"
-        />
+        >
+          <template #action>
+            <el-button type="primary" @click="router.push({ name: 'hot' })">
+              {{ t('nav.hot') }}
+            </el-button>
+          </template>
+        </EmptyState>
         <div v-else class="search-section">
           <div class="search-section__posts">
             <PostCard v-for="post in postList.items.value" :key="post.id" :post="post" show-channel />
@@ -339,7 +405,25 @@ watch(
       v-else
       :title="t('search.pageTitle')"
       :description="t('search.hint')"
-    />
+    >
+      <template #action>
+        <el-button type="primary" @click="router.push({ name: 'hot' })">
+          {{ t('nav.hot') }}
+        </el-button>
+      </template>
+    </EmptyState>
+
+    <section v-if="showDiscovery" class="search-discovery" :aria-label="t('hot.recommend')">
+      <h2 class="search-section__title">{{ t('hot.recommend') }}</h2>
+      <div class="search-section__channels">
+        <ChannelCard
+          v-for="recommendation in recommendations"
+          :key="recommendation.channel.id"
+          :channel="recommendation.channel"
+          layout="row"
+        />
+      </div>
+    </section>
   </div>
 </template>
 
@@ -413,6 +497,10 @@ watch(
   display: flex;
   justify-content: center;
   padding-top: var(--isles-space-3);
+}
+
+.search-discovery {
+  margin-top: var(--isles-space-5);
 }
 
 .search-sort {

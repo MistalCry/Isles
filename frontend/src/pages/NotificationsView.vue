@@ -64,6 +64,14 @@ function clearChannelFilter(): void {
   void router.replace({ name: 'notifications' })
 }
 
+const hasActiveFilter = computed(() => Boolean(channelId.value || typeFilter.value || unreadOnly.value))
+
+function resetFilters(): void {
+  typeFilter.value = ''
+  unreadOnly.value = false
+  if (channelId.value) clearChannelFilter()
+}
+
 /** 旧版好友通知只有服务端中文标题。频道审批不能误跳好友页。 */
 function friendTabOf(item: NotificationItem): string | null {
   if (item.channelId || item.type !== 'SYSTEM') return null
@@ -178,7 +186,21 @@ onMounted(() => {
       v-else-if="items.length === 0"
       :title="t('notifications.empty')"
       :description="t('notifications.emptyHint')"
-    />
+    >
+      <template #action>
+        <div class="notifications-empty-actions">
+          <el-button type="primary" @click="router.push({ name: 'hot' })">
+            {{ t('nav.hot') }}
+          </el-button>
+          <el-button @click="router.push({ name: 'search' })">
+            {{ t('feed.explore') }}
+          </el-button>
+          <el-button v-if="hasActiveFilter" text type="primary" @click="resetFilters">
+            {{ t('common.reset') }}
+          </el-button>
+        </div>
+      </template>
+    </EmptyState>
 
     <div v-else class="notification-list">
       <button
@@ -255,6 +277,13 @@ onMounted(() => {
   display: flex;
   gap: var(--isles-space-2);
   align-items: center;
+}
+
+.notifications-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  justify-content: center;
 }
 
 .notification-list {

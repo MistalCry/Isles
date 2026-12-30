@@ -590,7 +590,7 @@ function pinnedTitle(post: Post): string {
               </div>
             </div>
             <div v-else-if="isAuthenticated && joined" class="join-prompt">{{ t('error.forbidden') }}</div>
-            <div v-else class="join-prompt">
+            <div v-else class="join-prompt join-prompt--join">
               <div>
                 <strong>{{ isAuthenticated ? t('channel.page.joinToPost') : t('channel.page.joinToDiscuss') }}</strong>
                 <p class="muted">
@@ -629,15 +629,16 @@ function pinnedTitle(post: Post): string {
                 <dd>{{ formatCount(boards.length) }}</dd>
               </div>
             </dl>
-            <ChannelJoinButton
-              class="channel-about__join"
-              :joined="joined"
-              :joining="joining"
-              :private-channel="channel.type === 'PRIVATE'"
-              tone="secondary"
-              block
-              @join="handleMemberAction"
-            />
+            <!-- 加入入口只保留横幅一处（移动端另有吸底条）；右栏只展示已加入状态 -->
+            <el-tag
+              v-if="joined"
+              class="channel-about__joined"
+              type="success"
+              effect="plain"
+              round
+            >
+              {{ t('channel.joined') }}
+            </el-tag>
             <p class="muted channel-about__meta">
               {{
                 channel.channelNo
@@ -1261,7 +1262,12 @@ function pinnedTitle(post: Post): string {
   }
 }
 
-.channel-about__join {
+.channel-about__joined {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 32px;
   margin-top: var(--isles-space-4);
 }
 
@@ -1281,9 +1287,21 @@ function pinnedTitle(post: Post): string {
   }
 }
 
+/* 桌面端加入入口只留横幅主按钮，吸底加入条只在移动端出现 */
+@media (min-width: 768px) {
+  .channel-composer:has(.join-prompt--join) {
+    display: none;
+  }
+}
+
 @media (max-width: 767px) {
   .channel-composer {
     bottom: var(--isles-space-2);
+  }
+
+  /* 给吸底条留出滚动余量，最后一帖能完整滚到吸底条上方 */
+  .channel-posts {
+    padding-bottom: 88px;
   }
 
   .channel-tab {
