@@ -457,18 +457,73 @@ public class PostService {
         return new PageResult<>(toResponses(page, viewerId), nextCursor);
     }
 
+    /** 「我的帖子」可筛选状态：作者可见已发布与已下架，已删除永不返回。 */
+    private static final Set<String> MY_POST_STATUSES =
+            Set.of(Post.Status.PUBLISHED.name(), Post.Status.HIDDEN.name());
+
+    /** 「我的帖子」排序白名单：最新 / 最旧 / 浏览最多 / 评论最多。 */
+    private static final Set<String> MY_POST_SORTS = Set.of("latest", "oldest", "views", "comments");
+
+    public UserPostPage listMyPosts(String userId, String channelId, Integer page, Integer size) {
+        return listMyPosts(userId, channelId, null, null, null, page, size);
+    }
+
     /**
-     * 我的帖子（docs/05 §2.1）：按发布时间倒序，支持按频道过滤，page/size 偏移分页。
+     * 我的帖子（docs/05 §2.1）：支持频道/状态/关键词过滤与排序，page/size 偏移分页。
+     *
+     * <p>权限边界：查询恒以当前登录用户为 author_id，作者只能看到自己的帖子，
+     * 含被下架（HIDDEN）的；他人隐藏帖无任何入口。status/sort 走白名单校验，
+     * 非法值直接 400，不静默降级。keyword 匹配标题或正文，LIKE 通配符已转义。
      *
      * <p>与频道帖子流同构（{@link PostResponse}，含 {@code topComment}），便于前端复用帖子卡片。
      */
-    public UserPostPage listMyPosts(String userId, String channelId, Integer page, Integer size) {
+    public UserPostPage listMyPosts(String userId, String channelId, String status, String keyword,
+                                    String sort, Integer page, Integer size) {
         int pageNo = page == null || page <= 0 ? 1 : page;
         int pageSize = size == null || size <= 0 ? DEFAULT_MY_POSTS_SIZE : Math.min(size, MAX_MY_POSTS_SIZE);
         String channelFilter = channelId == null || channelId.isBlank() ? null : channelId.trim();
-        long total = postMapper.countUserPosts(userId, channelFilter);
-        List<Post> rows = postMapper.selectUserPosts(userId, channelFilter, pageSize, (pageNo - 1) * pageSize);
+        String statusFilter = normalizeMyPostStatus(status);
+        String keywordPattern = likePattern(keyword);
+        String sortValue = normalizeMyPostSort(sort);
+        long total = postMapper.countUserPosts(userId, channelFilter, statusFilter, keywordPattern);
+        List<Post> rows = postMapper.selectUserPosts(userId, channelFilter, statusFilter, keywordPattern,
+                sortValue, pageSize, (pageNo - 1) * pageSize);
         return new UserPostPage(toResponses(rows, userId), total, pageNo, pageSize);
+    }
+
+    private static String normalizeMyPostStatus(String status) {
+        if (status == null || status.isBlank() || "ALL".equalsIgnoreCase(status.trim())) {
+            return null;
+        }
+        String value = status.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!MY_POST_STATUSES.contains(value)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "status 取值必须为 PUBLISHED 或 HIDDEN");
+        }
+        return value;
+    }
+
+    private static String normalizeMyPostSort(String sort) {
+        if (sort == null || sort.isBlank()) {
+            return "latest";
+        }
+        String value = sort.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!MY_POST_SORTS.contains(value)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR,
+                    "sort 取值必须为 latest、oldest、views 或 comments");
+        }
+        return value;
+    }
+
+    /** 关键词 → LIKE 模式：转义 \ % _ 后包裹 %，空关键词返回 null（不过滤）。 */
+    private static String likePattern(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            return null;
+        }
+        String escaped = keyword.trim()
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+        return "%" + escaped + "%";
     }
 
     /**

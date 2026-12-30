@@ -454,8 +454,8 @@ class PostServiceTest {
     /** 我的帖子：page/size 偏移分页，返回与帖子流同构的 PostResponse。 */
     @Test
     void should_list_my_posts_with_offset_paging() {
-        when(postMapper.countUserPosts("user-1", "ch-1")).thenReturn(3L);
-        when(postMapper.selectUserPosts("user-1", "ch-1", 20, 0)).thenReturn(List.of(post()));
+        when(postMapper.countUserPosts("user-1", "ch-1", null, null)).thenReturn(3L);
+        when(postMapper.selectUserPosts("user-1", "ch-1", null, null, "latest", 20, 0)).thenReturn(List.of(post()));
         mockResponseDependencies();
 
         com.isles.post.dto.UserPostPage page = postService.listMyPosts("user-1", "ch-1", 1, 20);
@@ -465,18 +465,42 @@ class PostServiceTest {
         assertThat(page.size()).isEqualTo(20);
         assertThat(page.items()).hasSize(1);
         assertThat(page.items().get(0).id()).isEqualTo("post-1");
-        verify(postMapper).selectUserPosts("user-1", "ch-1", 20, 0);
+        verify(postMapper).selectUserPosts("user-1", "ch-1", null, null, "latest", 20, 0);
     }
 
     @Test
     void should_clamp_my_posts_size() {
-        when(postMapper.countUserPosts("user-1", null)).thenReturn(0L);
-        when(postMapper.selectUserPosts("user-1", null, 50, 100)).thenReturn(List.of());
+        when(postMapper.countUserPosts("user-1", null, null, null)).thenReturn(0L);
+        when(postMapper.selectUserPosts("user-1", null, null, null, "latest", 50, 100)).thenReturn(List.of());
 
         com.isles.post.dto.UserPostPage page = postService.listMyPosts("user-1", null, 3, 500);
 
         assertThat(page.size()).isEqualTo(50);
-        verify(postMapper).selectUserPosts("user-1", null, 50, 100);
+        verify(postMapper).selectUserPosts("user-1", null, null, null, "latest", 50, 100);
+    }
+
+    /** 我的帖子：状态/关键词/排序透传到 mapper，关键词 LIKE 通配符转义。 */
+    @Test
+    void should_filter_my_posts_by_status_keyword_and_sort() {
+        when(postMapper.countUserPosts("user-1", null, "HIDDEN", "%100\\%\\_x%")).thenReturn(1L);
+        when(postMapper.selectUserPosts("user-1", null, "HIDDEN", "%100\\%\\_x%", "views", 20, 0))
+                .thenReturn(List.of());
+        mockResponseDependencies();
+
+        com.isles.post.dto.UserPostPage page =
+                postService.listMyPosts("user-1", null, "hidden", " 100%_x ", "VIEWS", 1, 20);
+
+        assertThat(page.total()).isEqualTo(1L);
+        verify(postMapper).selectUserPosts("user-1", null, "HIDDEN", "%100\\%\\_x%", "views", 20, 0);
+    }
+
+    /** 我的帖子：非法 status/sort 直接校验错误，不静默降级、不查库。 */
+    @Test
+    void should_reject_invalid_my_posts_status_and_sort() {
+        assertThatThrownBy(() -> postService.listMyPosts("user-1", null, "DELETED", null, null, 1, 20))
+                .isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> postService.listMyPosts("user-1", null, null, null, "hot", 1, 20))
+                .isInstanceOf(AppException.class);
     }
 
 

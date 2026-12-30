@@ -86,6 +86,34 @@ class CommunityQueryTest {
     }
 
     @Test
+    void my_posts_include_hidden_for_author_and_support_filters_and_sorts() {
+        // 无状态过滤：作者可见已发布 + 已下架，已删除永不返回
+        for (String name : List.of("selectUserPosts", "countUserPosts")) {
+            assertThat(query(PostMapper.class, name, Map.of("authorId", "user")))
+                    .as(name)
+                    .contains("author_id = ?", "status IN ('PUBLISHED', 'HIDDEN')", "deleted_at IS NULL")
+                    .doesNotContain("'DELETED'");
+        }
+        // 状态 + 关键词过滤在列表与计数一致
+        Map<String, ?> filtered = Map.of("authorId", "user", "status", "HIDDEN", "keyword", "%x%");
+        for (String name : List.of("selectUserPosts", "countUserPosts")) {
+            assertThat(query(PostMapper.class, name, filtered))
+                    .as(name)
+                    .contains("status = ?", "title LIKE ?", "content LIKE ?")
+                    .doesNotContain("AND status IN ('PUBLISHED'");
+        }
+        // 排序白名单展开为固定 ORDER BY
+        assertThat(query(PostMapper.class, "selectUserPosts", Map.of("authorId", "user", "sort", "oldest")))
+                .contains("ORDER BY created_at ASC");
+        assertThat(query(PostMapper.class, "selectUserPosts", Map.of("authorId", "user", "sort", "views")))
+                .contains("ORDER BY view_count DESC");
+        assertThat(query(PostMapper.class, "selectUserPosts", Map.of("authorId", "user", "sort", "comments")))
+                .contains("ORDER BY comment_count DESC");
+        assertThat(query(PostMapper.class, "selectUserPosts", Map.of("authorId", "user")))
+                .contains("ORDER BY created_at DESC");
+    }
+
+    @Test
     void scoped_reports_filter_both_targets_in_every_page_and_count_query() {
         for (String name : List.of("selectPage", "selectPageOffset", "countPage")) {
             assertThat(query(ReportMapper.class, name, Map.of("boardId", "b", "channelId", "c")))

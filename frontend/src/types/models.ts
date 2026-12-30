@@ -142,6 +142,8 @@ export interface Post {
   topComment?: Comment | null
   /** AI 生成内容（docs/12 §3.5）：不可关闭的「AI」标识 */
   isAiGenerated?: boolean
+  /** 帖子状态（PUBLISHED/HIDDEN）；仅「我的帖子」等作者视角需要区分下架。 */
+  status?: string | null
 }
 
 /** 帖子引用摘要：后端内联返回，available=false 时前端只展示不可用提示。 */

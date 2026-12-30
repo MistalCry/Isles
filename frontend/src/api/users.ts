@@ -33,17 +33,23 @@ export async function closeAccount(password: string): Promise<void> {
   await http.post('/users/me/close', { password })
 }
 
-/** 我的帖子：按发布时间倒序，可按频道过滤。 */
+/** 我的帖子：可按频道/状态/关键词过滤，sort 为 latest/oldest/views/comments。 */
 export async function getMyPosts(params: {
   page?: number
   size?: number
   channelId?: string | null
+  status?: string | null
+  keyword?: string | null
+  sort?: string | null
 } = {}): Promise<PageResult<Post>> {
   const { data } = await http.get('/users/me/posts', {
     params: {
       page: params.page ?? 1,
       size: params.size ?? 20,
       channelId: params.channelId || undefined,
+      status: params.status || undefined,
+      keyword: params.keyword?.trim() || undefined,
+      sort: params.sort || undefined,
     },
   })
   return toPage(extractPage<unknown>(data), toPost)

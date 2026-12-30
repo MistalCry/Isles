@@ -46,12 +46,19 @@ public class UserController {
     }
 
     /**
-     * 我的帖子（docs/05 §2.1）：按发布时间倒序，可用 {@code channelId} 过滤某个频道内的帖子。
+     * 我的帖子（docs/05 §2.1）：可用 {@code channelId} 过滤频道、{@code status}
+     * 过滤状态（PUBLISHED/HIDDEN，缺省两者都返回，含作者自己被下架的帖子）、
+     * {@code keyword} 搜标题/正文、{@code sort} 排序（latest/oldest/views/comments）。
+     * 恒以当前登录用户为作者，无查他人帖子的入口。
      */
     @GetMapping("/me/posts")
     public UserPostPage myPosts(@RequestParam(required = false) String channelId,
+                                @RequestParam(required = false) String status,
+                                @RequestParam(required = false) String keyword,
+                                @RequestParam(required = false) String sort,
                                 @RequestParam(required = false) Integer page,
                                 @RequestParam(required = false) Integer size) {
-        return postService.listMyPosts(currentUserProvider.requireUserId(), channelId, page, size);
+        return postService.listMyPosts(currentUserProvider.requireUserId(), channelId, status, keyword,
+                sort, page, size);
     }
 }

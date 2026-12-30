@@ -5,6 +5,8 @@ import type { Post } from '@/types/models'
 const mocks = vi.hoisted(() => ({
   getMyPosts: vi.fn(),
   push: vi.fn(),
+  replace: vi.fn(),
+  query: {} as Record<string, string>,
 }))
 
 const authState = vi.hoisted(() => ({
@@ -22,7 +24,10 @@ vi.mock('@/stores/channel', async () => {
     useChannelStore: () => ({ myChannels: ref([]), fetchMyChannels: vi.fn() }),
   }
 })
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
+  useRoute: () => ({ query: mocks.query }),
+}))
 
 import MyPostsView from '@/pages/MyPostsView.vue'
 
@@ -55,6 +60,8 @@ describe('MyPostsView 编辑时间与引用', () => {
   beforeEach(() => {
     mocks.getMyPosts.mockReset()
     mocks.push.mockReset()
+    mocks.replace.mockReset()
+    mocks.query = {}
     mocks.getMyPosts.mockResolvedValue({ items: [makePost()], total: 1 })
   })
 

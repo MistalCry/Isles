@@ -57,9 +57,20 @@ public interface PostMapper extends BaseMapper<Post> {
                                    @Param("cursorId") String cursorId,
                                    @Param("limit") int limit);
 
+    /**
+     * 我的帖子过滤：作者本人可见自己的已发布与已下架（HIDDEN）帖子，
+     * 已删除（deleted_at 非空 / DELETED）永不返回；status 为空时两者都查。
+     * keyword 为服务层已转义并包裹 % 的 LIKE 模式，匹配标题或正文。
+     * 频道可见性条件保留：所在频道已解散/封禁或作者已退出私密频道时不展示。
+     */
     String MY_POST_FILTER = """
-            WHERE author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
+            WHERE author_id = #{authorId} AND deleted_at IS NULL
+            <choose>
+              <when test="status != null">AND status = #{status}</when>
+              <otherwise>AND status IN ('PUBLISHED', 'HIDDEN')</otherwise>
+            </choose>
             <if test="channelId != null">AND channel_id = #{channelId}</if>
+            <if test="keyword != null">AND (title LIKE #{keyword} ESCAPE '\\\\' OR content LIKE #{keyword} ESCAPE '\\\\')</if>
               AND EXISTS (
                   SELECT 1 FROM channels c
                   WHERE c.id = posts.channel_id AND c.status = 'ACTIVE' AND c.deleted_at IS NULL
@@ -71,20 +82,28 @@ public interface PostMapper extends BaseMapper<Post> {
             """;
 
     /**
-     * 我的帖子：按发布时间倒序（同一毫秒用 id 兜底），支持按频道过滤。
-     *
-     * <p>只看自己发布的正常帖子（不含已删除/已下架），不参与置顶排序。
+     * 我的帖子：支持频道/状态/关键词过滤与排序（sort 由服务层白名单校验后传入，
+     * 取值 latest/oldest/views/comments，SQL 内 choose 展开，不拼接外部输入）。
+     * 不参与置顶排序。
      */
     @Select("""
             <script>
             SELECT * FROM posts
             """ + MY_POST_FILTER + """
-            ORDER BY created_at DESC, id DESC
+            <choose>
+              <when test="sort == 'oldest'">ORDER BY created_at ASC, id ASC</when>
+              <when test="sort == 'views'">ORDER BY view_count DESC, id DESC</when>
+              <when test="sort == 'comments'">ORDER BY comment_count DESC, id DESC</when>
+              <otherwise>ORDER BY created_at DESC, id DESC</otherwise>
+            </choose>
             LIMIT #{limit} OFFSET #{offset}
             </script>
             """)
     List<Post> selectUserPosts(@Param("authorId") String authorId,
                                @Param("channelId") String channelId,
+                               @Param("status") String status,
+                               @Param("keyword") String keyword,
+                               @Param("sort") String sort,
                                @Param("limit") int limit,
                                @Param("offset") int offset);
 
@@ -94,7 +113,10 @@ public interface PostMapper extends BaseMapper<Post> {
             """ + MY_POST_FILTER + """
             </script>
             """)
-    long countUserPosts(@Param("authorId") String authorId, @Param("channelId") String channelId);
+    long countUserPosts(@Param("authorId") String authorId,
+                        @Param("channelId") String channelId,
+                        @Param("status") String status,
+                        @Param("keyword") String keyword);
 
     /**
      * 频道置顶帖：按置顶时间倒序，最多 20 条（docs/03 FR-POST-05）。
@@ -196,6 +218,17 @@ public interface PostMapper extends BaseMapper<Post> {
     List<Post> searchVisiblePosts(@Param("pattern") String pattern,
                                   @Param("cursorId") String cursorId,
                                   @Param("limit") int limit);
+
+    /** 全站搜索可见帖子总数（与 searchVisiblePosts 同口径，供搜索 tab 计数）。 */
+    @Select("""
+            SELECT COUNT(*) FROM posts p
+            JOIN channels c ON c.id = p.channel_id
+            WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+              AND c.status = 'ACTIVE' AND c.deleted_at IS NULL
+              AND (c.type = 'PUBLIC' OR c.visibility = 'PUBLIC_VISIBLE')
+              AND (p.title LIKE #{pattern} OR p.content LIKE #{pattern})
+            """)
+    long countSearchVisiblePosts(@Param("pattern") String pattern);
 
     /**
      * 全站搜索帖子 - 最新（可见频道 ID 由服务层预先取出）。

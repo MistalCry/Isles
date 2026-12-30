@@ -257,6 +257,7 @@ export function toPost(value: unknown): Post {
       .filter((item): item is PostReference => item !== null),
     topComment: record(raw.topComment) ? toComment(raw.topComment) : null,
     isAiGenerated: raw.isAiGenerated !== undefined ? bool(raw.isAiGenerated) : bool(raw.aiGenerated),
+    status: str(raw.status),
   }
 }
 

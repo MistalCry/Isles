@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatDotRound, Delete, EditPen, MoreFilled, Star, View } from '@element-plus/icons-vue'
+import { ChatDotRound, Delete, EditPen, MoreFilled, Search, Star, View } from '@element-plus/icons-vue'
 import { usersApi } from '@/api'
 import { http, resolveErrorMessage } from '@/api/client'
 import { useRequestSeq } from '@/composables/useRequestSeq'
@@ -17,40 +17,103 @@ import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import PostReferences from '@/components/PostReferences.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+
+/** 新文案键补齐前用英文兜底（键清单见结构批报告，补齐后自动走 i18n）。 */
+function tx(key: string, fallback: string): string {
+  return te(key) ? t(key) : fallback
+}
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const channelStore = useChannelStore()
 const { myChannels } = storeToRefs(channelStore)
 
+const SORTS = ['latest', 'oldest', 'views', 'comments'] as const
+type MyPostSort = (typeof SORTS)[number]
+const PAGE_SIZES = [10, 20, 50]
+
+function queryString(name: string): string {
+  const value = route.query[name]
+  return typeof value === 'string' ? value : ''
+}
+
+function initialPage(): number {
+  const value = Number.parseInt(queryString('page'), 10)
+  return Number.isInteger(value) && value > 0 ? value : 1
+}
+
+function initialSize(): number {
+  const value = Number.parseInt(queryString('size'), 10)
+  return PAGE_SIZES.includes(value) ? value : 20
+}
+
+function initialStatus(): string {
+  const value = queryString('status').toUpperCase()
+  return value === 'PUBLISHED' || value === 'HIDDEN' ? value : ''
+}
+
+function initialSort(): MyPostSort {
+  const value = queryString('sort') as MyPostSort
+  return SORTS.includes(value) ? value : 'latest'
+}
+
 const items = ref<Post[]>([])
 const loading = ref(true)
 const error = ref<string | null>(null)
-const page = ref(1)
-const size = 20
+const page = ref(initialPage())
+const size = ref(initialSize())
 const total = ref(0)
-const channelId = ref('')
+const keyword = ref(queryString('q'))
+const status = ref(initialStatus())
+const channelId = ref(queryString('channel'))
+const sort = ref<MyPostSort>(initialSort())
 const deletingId = ref<string | null>(null)
-/** 列表请求序号（分页/切频道快速切换时防串页） */
+/** 列表请求序号（分页/筛选快速切换时防串页） */
 const loadSeq = useRequestSeq()
+let keywordTimer: ReturnType<typeof setTimeout> | null = null
 
-const hasMore = computed(() => items.value.length < total.value)
+const hasFilters = computed(
+  () => keyword.value.trim() !== '' || status.value !== '' || channelId.value !== '',
+)
+
+/** 筛选/分页/排序同步到 URL query（默认值省略），刷新或分享链接可恢复。 */
+function syncUrl(): void {
+  const query: Record<string, string> = {}
+  if (keyword.value.trim()) query.q = keyword.value.trim()
+  if (status.value) query.status = status.value
+  if (channelId.value) query.channel = channelId.value
+  if (sort.value !== 'latest') query.sort = sort.value
+  if (page.value > 1) query.page = String(page.value)
+  if (size.value !== 20) query.size = String(size.value)
+  void router.replace({ query })
+}
 
 async function load(): Promise<void> {
-  // 快速翻页/切频道时只认最后一次请求
+  // 快速翻页/切换筛选时只认最后一次请求
   const seq = loadSeq.next()
   loading.value = true
   error.value = null
   try {
     const result = await usersApi.getMyPosts({
       page: page.value,
-      size,
+      size: size.value,
       channelId: channelId.value || undefined,
+      status: status.value || undefined,
+      keyword: keyword.value.trim() || undefined,
+      sort: sort.value,
     })
     if (!loadSeq.isLatest(seq)) return
     items.value = result.items
     total.value = result.total ?? result.items.length
+    // 删除/筛选后当前页越界（有总数但本页为空）：回退到最后一页重拉
+    const lastPage = Math.max(1, Math.ceil(total.value / size.value))
+    if (items.value.length === 0 && total.value > 0 && page.value > lastPage) {
+      page.value = lastPage
+      syncUrl()
+      void load()
+    }
   } catch (cause) {
     if (!loadSeq.isLatest(seq)) return
     error.value = resolveErrorMessage(cause, t('myPosts.loadFailed'))
@@ -59,6 +122,47 @@ async function load(): Promise<void> {
   } finally {
     if (loadSeq.isLatest(seq)) loading.value = false
   }
+}
+
+/** 筛选条件变化：回到第一页，同步 URL 并重拉。 */
+function applyFilters(): void {
+  page.value = 1
+  syncUrl()
+  void load()
+}
+
+function onKeywordInput(): void {
+  if (keywordTimer) clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(applyFilters, 350)
+}
+
+function onKeywordEnter(): void {
+  if (keywordTimer) clearTimeout(keywordTimer)
+  applyFilters()
+}
+
+function clearFilters(): void {
+  keyword.value = ''
+  status.value = ''
+  channelId.value = ''
+  applyFilters()
+}
+
+function changePage(next: number): void {
+  page.value = next
+  syncUrl()
+  void load()
+}
+
+function changeSize(next: number): void {
+  size.value = next
+  page.value = 1
+  syncUrl()
+  void load()
+}
+
+function isHidden(post: Post): boolean {
+  return (post.status ?? '').toUpperCase() === 'HIDDEN'
 }
 
 function openPost(post: Post): void {
@@ -85,15 +189,15 @@ async function deletePost(post: Post): Promise<void> {
     try {
       await http.delete(`/posts/${encodeURIComponent(post.id)}`)
     } catch (cause) {
-      const status = (cause as { status?: number }).status
-      if (status !== 404 && status !== 405) throw cause
+      const statusCode = (cause as { status?: number }).status
+      if (statusCode !== 404 && statusCode !== 405) throw cause
       await http.delete(
         `/channels/${encodeURIComponent(post.channelId)}/posts/${encodeURIComponent(post.id)}`,
       )
     }
-    items.value = items.value.filter((item) => item.id !== post.id)
-    total.value = Math.max(0, total.value - 1)
     ElMessage.success(t('myPosts.deleted'))
+    // 重拉当前页保证总数/分页准确（本页删空时 load 内会回退页码）
+    void load()
   } catch (cause) {
     ElMessage.error(resolveErrorMessage(cause, t('myPosts.deleteFailed')))
   } finally {
@@ -106,21 +210,15 @@ function onPostCommand(post: Post, command: string | number | object): void {
   if (command === 'delete') void deletePost(post)
 }
 
-function changePage(next: number): void {
-  page.value = next
-  void load()
-}
-
-watch(channelId, () => {
-  page.value = 1
-  void load()
-})
-
 onMounted(() => {
   if (auth.isAuthenticated && myChannels.value.length === 0) {
     void channelStore.fetchMyChannels()
   }
   void load()
+})
+
+onBeforeUnmount(() => {
+  if (keywordTimer) clearTimeout(keywordTimer)
 })
 </script>
 
@@ -131,11 +229,53 @@ onMounted(() => {
         <h1 class="page-title">{{ t('myPosts.title') }}</h1>
         <p class="page-subtitle">{{ t('myPosts.subtitle') }}</p>
       </div>
-      <el-select v-model="channelId" class="my-posts-page__filter" :placeholder="t('myPosts.allChannels')">
+    </header>
+
+    <div class="my-posts__toolbar">
+      <el-input
+        v-model="keyword"
+        class="my-posts__search"
+        clearable
+        :prefix-icon="Search"
+        :placeholder="tx('myPosts.searchPlaceholder', 'Search title or content')"
+        :aria-label="tx('myPosts.searchPlaceholder', 'Search title or content')"
+        @input="onKeywordInput"
+        @keyup.enter="onKeywordEnter"
+        @clear="applyFilters"
+      />
+      <el-select
+        v-model="status"
+        class="my-posts__select"
+        :placeholder="t('common.allStatus')"
+        :aria-label="t('common.status')"
+        @change="applyFilters"
+      >
+        <el-option :label="t('common.allStatus')" value="" />
+        <el-option :label="t('admin.content.statusPublished')" value="PUBLISHED" />
+        <el-option :label="t('admin.content.statusHidden')" value="HIDDEN" />
+      </el-select>
+      <el-select
+        v-model="channelId"
+        class="my-posts__select"
+        :placeholder="t('myPosts.allChannels')"
+        :aria-label="t('common.channel')"
+        @change="applyFilters"
+      >
         <el-option :label="t('myPosts.allChannels')" value="" />
         <el-option v-for="channel in myChannels" :key="channel.id" :label="channel.name" :value="channel.id" />
       </el-select>
-    </header>
+      <el-select
+        v-model="sort"
+        class="my-posts__select"
+        :aria-label="t('search.sort')"
+        @change="applyFilters"
+      >
+        <el-option :label="tx('myPosts.sortLatest', 'Newest first')" value="latest" />
+        <el-option :label="tx('myPosts.sortOldest', 'Oldest first')" value="oldest" />
+        <el-option :label="tx('myPosts.sortViews', 'Most viewed')" value="views" />
+        <el-option :label="tx('myPosts.sortComments', 'Most commented')" value="comments" />
+      </el-select>
+    </div>
 
     <LoadingState v-if="loading" :rows="5" :tip="t('common.loading')" />
 
@@ -143,21 +283,31 @@ onMounted(() => {
 
     <EmptyState
       v-else-if="items.length === 0"
-      :title="channelId ? t('myPosts.emptyFiltered') : t('myPosts.empty')"
-      :description="t('myPosts.emptyHint')"
+      :title="hasFilters ? t('myPosts.emptyFiltered') : t('myPosts.empty')"
+      :description="hasFilters ? t('common.retryHint') : t('myPosts.emptyHint')"
     >
       <template #action>
-        <el-button type="primary" @click="router.push({ name: 'feed' })">{{ t('nav.feed') }}</el-button>
+        <el-button v-if="hasFilters" type="primary" @click="clearFilters">
+          {{ tx('myPosts.clearFilters', 'Clear filters') }}
+        </el-button>
+        <el-button v-else type="primary" @click="router.push({ name: 'feed' })">{{ t('nav.feed') }}</el-button>
       </template>
     </EmptyState>
 
     <ul v-else class="my-posts">
       <li v-for="post in items" :key="post.id" class="my-posts__item isles-card">
         <div class="my-posts__main">
-          <button type="button" class="my-posts__title" @click="openPost(post)">
+          <span v-if="isHidden(post)" class="my-posts__title my-posts__title--hidden">
+            {{ post.title || excerpt(post.content, 60) }}
+          </span>
+          <button v-else type="button" class="my-posts__title" @click="openPost(post)">
             {{ post.title || excerpt(post.content, 60) }}
           </button>
           <p v-if="post.title" class="my-posts__excerpt">{{ excerpt(post.content, 90) }}</p>
+          <p v-if="isHidden(post)" class="my-posts__hidden-hint">
+            <el-tag type="warning" size="small">{{ t('admin.content.statusHidden') }}</el-tag>
+            <span>{{ tx('myPosts.hiddenHint', 'This post was taken down and is only visible to you.') }}</span>
+          </p>
           <div class="my-posts__meta">
             <span v-if="post.channel" class="my-posts__channel">{{ post.channel.name }}</span>
             <time :datetime="post.createdAt">{{ formatRelativeTime(post.createdAt) }}</time>
@@ -180,8 +330,10 @@ onMounted(() => {
           />
         </div>
         <div class="my-posts__actions">
-          <el-button text size="small" @click="openPost(post)">{{ t('myPosts.view') }}</el-button>
-          <el-button text size="small" :icon="EditPen" @click="editPost(post)">{{ t('common.edit') }}</el-button>
+          <template v-if="!isHidden(post)">
+            <el-button text size="small" @click="openPost(post)">{{ t('myPosts.view') }}</el-button>
+            <el-button text size="small" :icon="EditPen" @click="editPost(post)">{{ t('common.edit') }}</el-button>
+          </template>
           <el-dropdown trigger="click" @command="(command) => onPostCommand(post, command)">
             <el-button
               text
@@ -202,23 +354,38 @@ onMounted(() => {
       </li>
     </ul>
 
-    <footer v-if="total > size" class="my-posts__pager">
+    <footer v-if="!loading && !error && total > 0" class="my-posts__pager">
       <el-pagination
-        layout="prev, pager, next"
+        layout="total, sizes, prev, pager, next"
         :current-page="page"
         :page-size="size"
+        :page-sizes="PAGE_SIZES"
         :total="total"
         background
         @current-change="changePage"
+        @size-change="changeSize"
       />
-      <span v-if="hasMore" class="muted">{{ t('myPosts.pagerHint', { n: total }) }}</span>
     </footer>
   </div>
 </template>
 
 <style scoped lang="scss">
-.my-posts-page__filter {
-  width: 200px;
+.my-posts__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  margin-bottom: var(--isles-space-3);
+}
+
+.my-posts__search {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.my-posts__select {
+  flex: 0 1 160px;
+  min-width: 128px;
 }
 
 .my-posts {
@@ -258,6 +425,15 @@ onMounted(() => {
   }
 }
 
+.my-posts__title--hidden {
+  color: var(--isles-text-secondary);
+  cursor: default;
+
+  &:hover {
+    color: var(--isles-text-secondary);
+  }
+}
+
 .my-posts__excerpt {
   margin-top: var(--isles-space-1);
   color: var(--isles-text-secondary);
@@ -266,6 +442,16 @@ onMounted(() => {
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+.my-posts__hidden-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  margin-top: var(--isles-space-2);
+  color: var(--isles-text-secondary);
+  font-size: var(--isles-font-xs);
 }
 
 .my-posts__meta {
@@ -308,6 +494,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   margin-top: var(--isles-space-4);
+  overflow-x: auto;
 }
 
 @media (max-width: 767px) {
@@ -320,6 +507,11 @@ onMounted(() => {
     flex-wrap: wrap;
     justify-content: flex-end;
     width: 100%;
+  }
+
+  .my-posts__select {
+    flex: 1 1 30%;
+    min-width: 104px;
   }
 }
 </style>

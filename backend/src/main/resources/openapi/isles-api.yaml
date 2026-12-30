@@ -193,9 +193,12 @@ paths:
     get:
       tags: [post]
       summary: 分页查询本人发布的帖子
-      description: 仅本人
+      description: 仅本人；含本人被下架（HIDDEN）的帖子，已删除不返回
       parameters:
         - {name: channelId, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [PUBLISHED, HIDDEN]}}
+        - {name: keyword, in: query, schema: {type: string}, description: 标题或正文关键词}
+        - {name: sort, in: query, schema: {type: string, enum: [latest, oldest, views, comments]}}
         - {name: page, in: query, schema: {type: integer, format: int32}}
         - {name: size, in: query, schema: {type: integer, format: int32}}
       responses:
