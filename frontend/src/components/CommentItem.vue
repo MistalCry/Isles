@@ -260,7 +260,7 @@ function handleLike(comment: Comment): void {
 }
 
 .comment-badge--author {
-  color: var(--isles-accent);
+  color: var(--isles-accent-strong);
   background: var(--isles-accent-soft);
 }
 
@@ -321,7 +321,7 @@ function handleLike(comment: Comment): void {
   }
 
   &.is-active {
-    color: var(--isles-accent);
+    color: var(--isles-accent-strong);
   }
 }
 

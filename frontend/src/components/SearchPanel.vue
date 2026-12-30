@@ -301,7 +301,7 @@ async function clearHistory(): Promise<void> {
 }
 
 .hot-chip__rank {
-  color: var(--isles-accent);
+  color: var(--isles-accent-strong);
   font-weight: 600;
 }
 

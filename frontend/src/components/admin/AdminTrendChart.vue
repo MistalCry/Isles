@@ -20,11 +20,13 @@ const PADDING = { top: 12, right: 12, bottom: 24, left: 36 }
 interface Series {
   key: keyof Omit<AdminTrendPoint, 'date'>
   labelKey: string
+  /** 图例总数用的标签；逐日值不可直接相加成人数的指标（如活跃用户）在此改标人次 */
+  totalLabelKey?: string
   color: string
 }
 
 const SERIES: Series[] = [
-  { key: 'activeUsers', labelKey: 'admin.trend.activeUsers', color: '#3b82f6' },
+  { key: 'activeUsers', labelKey: 'admin.trend.activeUsers', totalLabelKey: 'admin.trend.activeUsersTotal', color: '#3b82f6' },
   { key: 'newUsers', labelKey: 'admin.trend.newUsers', color: '#10b981' },
   { key: 'newPosts', labelKey: 'admin.trend.newPosts', color: '#f59e0b' },
   { key: 'newComments', labelKey: 'admin.trend.newComments', color: '#8b5cf6' },
@@ -100,7 +102,7 @@ const totals = computed(() =>
     <div class="admin-trend__legend">
       <span v-for="item in totals" :key="item.key" class="admin-trend__legend-item">
         <i class="admin-trend__dot" :style="{ background: item.color }" />
-        {{ t(item.labelKey) }}
+        {{ t(item.totalLabelKey ?? item.labelKey) }}
         <strong>{{ item.total }}</strong>
       </span>
     </div>

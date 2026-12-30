@@ -488,7 +488,7 @@ function handleAdminAction(action: string): void {
   }
 
   &.is-active {
-    color: var(--isles-accent);
+    color: var(--isles-accent-strong);
   }
 
   &:disabled {
