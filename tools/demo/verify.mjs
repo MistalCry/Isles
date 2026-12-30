@@ -66,7 +66,7 @@ const channelIds = Object.values(manifest.channels).map((c) => q(c.id)).join(','
 const boardIds = Object.values(manifest.boards).map((b) => q(b.id)).join(',');
 const memberIds = manifest.members.map((x) => q(x.id)).join(',');
 const relationIds = manifest.friendRelations.map((x) => q(x.id)).join(',');
-const keywords = manifest.hotKeywords.map((k) => q(k.keyword)).join(',');
+const keywords = manifest.hotKeywords.map((k) => q(k.keyword)).join(',') || "''";
 
 results.push(check('manifest.complete', manifest.complete, true));
 results.push(check('演示用户', one(`SELECT COUNT(*) FROM users WHERE id IN (${userIds}) AND deleted_at IS NULL`), 8));
@@ -81,7 +81,7 @@ results.push(check('帖子点赞', one(`SELECT COUNT(*) FROM post_likes WHERE po
 results.push(check('评论点赞', one(`SELECT COUNT(*) FROM comment_likes WHERE comment_id IN (${commentIds}) AND user_id IN (${userIds})`), manifest.commentLikes.length));
 results.push(check('好友关系 ACCEPTED 行', one(`SELECT COUNT(*) FROM friend_relations WHERE id IN (${relationIds}) AND status='ACCEPTED'`), 12));
 results.push(check('未处理好友申请', one(`SELECT COUNT(*) FROM friend_relations WHERE id IN (${relationIds}) AND status='PENDING'`), 2));
-results.push(check('热词', one(`SELECT COUNT(*) FROM hot_keywords WHERE keyword IN (${keywords})`), 16));
+results.push(check('热词', one(`SELECT COUNT(*) FROM hot_keywords WHERE keyword IN (${keywords})`), manifest.hotKeywords.length));
 results.push(check('置顶帖', one(`SELECT COUNT(*) FROM posts WHERE id IN (${postIds}) AND is_pinned=1`), 5));
 results.push(check('帖子时间在窗口内', one(`SELECT COUNT(*) FROM posts WHERE id IN (${postIds}) AND (created_at < '2026-12-15 00:00:00' OR created_at > '2026-12-29 06:00:00')`), 0));
 results.push(check('用户创建时间 2026-08~11', one(`SELECT COUNT(*) FROM users WHERE id IN (${userIds}) AND (created_at < '2026-08-01 00:00:00' OR created_at >= '2026-12-01 00:00:00')`), 0));
@@ -143,9 +143,10 @@ results.push(check('API /search?q=AI 有结果', searchItems.length > 0, true));
 const rec = await apiGet('/hot/recommendations?limit=6', token);
 const recItems = Array.isArray(rec) ? rec : rec.items || [];
 results.push(check('API /hot/recommendations 有结果', recItems.length > 0, true));
-const hotKeywords = await apiGet('/search/hot?limit=16');
+const hotKeywords = await apiGet('/search/hot?limit=40');
 const hotKeywordItems = hotKeywords.items || [];
-results.push(check('API /search/hot 热词 16 个', hotKeywordItems.length, 16));
+const missingHotKeywords = manifest.hotKeywords.filter((k) => !hotKeywordItems.some((x) => x.keyword === k.keyword));
+results.push(check('API /search/hot 含全部种子热词', missingHotKeywords.length, 0));
 const detailId = manifest.posts.t1.id;
 const detail = await apiGet(`/posts/${detailId}`, token);
 const comments = await apiGet(`/posts/${detailId}/comments?sort=latest&limit=20`, token);

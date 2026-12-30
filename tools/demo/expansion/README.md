@@ -1,12 +1,12 @@
 # 「群岛 Isles」演示数据 · 第二阶段扩展
 
-在第一阶段 8 个虚构用户、5 个公开频道、42 条帖子的基础上，再新增 **21 个虚构用户、7 个公开频道、70 条帖子**（含评论/回复/点赞/好友/热词），内容全部基于 2026-12-29 实际抓取到的近期真实热点改写。
+在第一阶段 8 个虚构用户、5 个公开频道、42 条帖子的基础上，再新增 **21 个虚构用户、7 个公开频道、70 条帖子**（含评论/回复/点赞/好友；热词不再预置），内容全部基于 2026-12-29 实际抓取到的近期真实热点改写。
 
 ## 文件
 
 | 文件 | 说明 |
 |---|---|
-| `personas.mjs` | 21 个新用户、7 个新频道（成员/板块/owner/入频道时间）、20 对好友 + 3 条待处理申请、18 个新热词 |
+| `personas.mjs` | 21 个新用户、7 个新频道（成员/板块/owner/入频道时间）、20 对好友 + 3 条待处理申请；热词清单为空（不再预置） |
 | `content-minecraft-vrchat.mjs` | minecraft / vrchat 各 10 条帖子（含评论） |
 | `content-console-acg.mjs` | console / acg 各 10 条帖子（含评论） |
 | `content-photo-fitness.mjs` | photo / fitness 各 10 条帖子（含评论） |
@@ -44,13 +44,13 @@ node tools/demo/expansion/verify-expansion.mjs
 | 新帖子点赞 | 344 | 每帖 3–6 个非作者的不同成员 |
 | 新评论点赞 | 299 | 部分顶级评论 0–3 个同频道成员 |
 | 新好友 | 20 对（40 行 ACCEPTED）+ 3 条 PENDING | 新用户之间、新用户与第一阶段用户之间 |
-| 新热词 | 18 | upsert 到 `hot_keywords`，不删除第一阶段 16 个热词 |
+| 新热词 | 0 | 不再预置虚构热词；后台热词来自真实搜索日志（近 7 天全站搜索聚合） |
 
 具体账号、频道 ID、每频道帖子与话题分布见 [docs/demo-expansion-accounts.md](../../../docs/demo-expansion-accounts.md)。
 
 ## 脚本做了什么
 
-1. **内容预校验**：每频道 10 条、板块/作者/评论者在频道成员内、置顶帖作者=owner、置顶话题 ≥2 条且作者不同、正文 150–380 字符/中文 ≥110 字/2–4 段、评论 2–5 条、点赞 3–6、浏览 80–930、分享 0–20、时间窗口与话题最早时间、18 个新热词均命中。
+1. **内容预校验**：每频道 10 条、板块/作者/评论者在频道成员内、置顶帖作者=owner、置顶话题 ≥2 条且作者不同、正文 150–380 字符/中文 ≥110 字/2–4 段、评论 2–5 条、点赞 3–6、浏览 80–930、分享 0–20、时间窗口与话题最早时间；热词清单为空，不再校验热词命中。
 2. **API 创建**：
    - 登录第一阶段 8 个演示用户（复用其 token）；注册/登录 21 个新用户并 `PATCH /users/me` 校准资料；
    - 创建 7 个新频道（owner 为 `block_chen`、`zhou_yuan`、`pad_zhou`、`anime_su`、`lens_gu`、`run_ke`、`dev_yan`），补建每个频道的 3 个自定义板块；
@@ -65,7 +65,7 @@ node tools/demo/expansion/verify-expansion.mjs
    - 新用户 `created_at/updated_at`；新频道/板块 `created_at`；新成员行 `joined_at`（owner=频道创建时间，其他=人设表 `joinAt`，均早于其在该频道的首帖）；
    - 新帖子 `created_at/updated_at`（updated_at=最后互动时间）、`view_count`、`share_count`、置顶帖 `pinned_at`；
    - 评论/回复 `created_at`；帖子点赞/评论点赞 `created_at`；新好友关系 `created_at/updated_at`；
-   - 新增热词 `INSERT ... ON DUPLICATE KEY UPDATE`；
+   - 热词不再预置（`HOT_KEYWORDS` 为空数组，不写入 `hot_keywords`）；
    - 通知 `created_at` 按对应互动（点赞/评论/回复）时间回填；频道审计日志 `created_at` 按频道/板块/入频道/发帖/置顶/评论时间回填。
 5. **校验**：SQL 逐项断言 + 与灌库前基线对比（真实账号、第一阶段 5 个频道行、42 条帖子行均不变）+ API 自检（`/feed?sort=latest`、`/hot?range=week`、搜索 `Minecraft`/`DeepSeek`、`/search/hot`、Minecraft 置顶与详情评论、VRChat 频道详情、新用户 `block_chen` 的 feed 与 `/channels/mine`、`/hot/recommendations`）。全部通过后清单才标记 `complete=true`。
 

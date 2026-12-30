@@ -8,7 +8,7 @@
  * 设计：
  * - 复用第一阶段 .run/demo-seed-manifest.json 中 8 个演示用户的 ID 与登录态；
  * - 新增 21 个虚构用户、7 个公开频道、28 个板块、57 条成员关系、70 条帖子、
- *   评论/回复、帖子点赞、评论点赞、20 对双向好友 + 3 条待处理申请、18 个热词；
+ *   评论/回复、帖子点赞、评论点赞、20 对双向好友 + 3 条待处理申请；热词不再预置（来自真实搜索日志）；
  * - 所有业务数据经真实 API 创建；创建后按清单 ID 精确回填时间、浏览量、分享数，
  *   对齐帖子/评论 ULID，并回填通知/审计日志时间；
  * - 只新增，不删除；不修改第一阶段 5 个频道及其帖子/评论；
@@ -1429,7 +1429,7 @@ function runVerification() {
   const boardIds = Object.values(state.boards || {}).map((b) => sqlStr(b.id)).join(',');
   const memberIds = (state.members || []).map((m) => sqlStr(m.id)).join(',') || "''";
   const relationIds = (state.friendRelations || []).map((r) => sqlStr(r.id)).join(',') || "''";
-  const keywordList = HOT_KEYWORDS.map((k) => sqlStr(k.keyword)).join(',');
+  const keywordList = HOT_KEYWORDS.map((k) => sqlStr(k.keyword)).join(',') || "''";
   const one = (sql) => Number(rowsOf(sql)[0]?.[0] ?? NaN);
   const checks = {};
   checks.users = one(`SELECT COUNT(*) FROM users WHERE id IN (${newUserIds}) AND username IN (${NEW_USERS.map((u) => sqlStr(u.username)).join(',')})`);

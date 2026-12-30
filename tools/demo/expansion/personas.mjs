@@ -414,29 +414,10 @@ export const PENDING_REQUESTS = [
 ];
 
 /**
- * 新增热词（upsert，不删除第一阶段 16 个热词）。
- * 每个关键词都必须能在帖子标题/正文中检索到；search_count 与时间由脚本校验。
+ * 热词不再预置虚构搜索次数：后台热词应来自真实搜索日志（近 7 天全站聚合）。
+ * 保留空数组导出以兼容 seed-expansion 的导入与校验；重跑种子不会再灌入假热词。
  */
-export const HOT_KEYWORDS = [
-  { keyword: 'Minecraft', searchCount: 158, lastSearchedAt: '2026-12-29T04:12:00Z' },
-  { keyword: 'Deep Freeze', searchCount: 92, lastSearchedAt: '2026-12-29T03:05:00Z' },
-  { keyword: '雪球大作战', searchCount: 88, lastSearchedAt: '2026-12-29T05:30:00Z' },
-  { keyword: 'Minecraft Dungeons II', searchCount: 71, lastSearchedAt: '2026-12-28T16:20:00Z' },
-  { keyword: 'VRChat 跨年', searchCount: 116, lastSearchedAt: '2026-12-29T02:40:00Z' },
-  { keyword: 'bbno$', searchCount: 84, lastSearchedAt: '2026-12-29T01:15:00Z' },
-  { keyword: '初音未来', searchCount: 102, lastSearchedAt: '2026-12-28T15:10:00Z' },
-  { keyword: 'Cosmic Princess Kaguya', searchCount: 67, lastSearchedAt: '2026-12-29T00:35:00Z' },
-  { keyword: 'Steam Machine', searchCount: 69, lastSearchedAt: '2026-12-28T14:05:00Z' },
-  { keyword: '龙之家族', searchCount: 97, lastSearchedAt: '2026-12-29T06:10:00Z' },
-  { keyword: '熊出没', searchCount: 81, lastSearchedAt: '2026-12-29T04:50:00Z' },
-  { keyword: '徕卡 Q2', searchCount: 58, lastSearchedAt: '2026-12-29T03:25:00Z' },
-  { keyword: '胶片摄影', searchCount: 64, lastSearchedAt: '2026-12-28T13:40:00Z' },
-  { keyword: '越野跑', searchCount: 76, lastSearchedAt: '2026-12-29T02:05:00Z' },
-  { keyword: '新年登高', searchCount: 61, lastSearchedAt: '2026-12-29T05:15:00Z' },
-  { keyword: 'DeepSeek', searchCount: 123, lastSearchedAt: '2026-12-29T06:30:00Z' },
-  { keyword: '开源', searchCount: 86, lastSearchedAt: '2026-12-29T04:00:00Z' },
-  { keyword: '2027 春晚', searchCount: 79, lastSearchedAt: '2026-12-29T07:10:00Z' },
-];
+export const HOT_KEYWORDS = [];
 
 /** 频道 → 成员 key 列表（供脚本做完整性校验）。 */
 export const CHANNEL_MEMBER_KEYS = Object.fromEntries(

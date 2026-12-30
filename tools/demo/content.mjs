@@ -635,25 +635,11 @@ export const POSTS = [
   },
 ];
 
-/** 热词：16 个，均能在帖子正文/标题中检索到；search_count 20–180，last_searched_at 在 12-28/29。 */
-export const HOT_KEYWORDS = [
-  { keyword: 'AI 法草案', searchCount: 176, lastSearchedAt: '2026-12-29T03:42:00Z' },
-  { keyword: 'Claude 客户端', searchCount: 128, lastSearchedAt: '2026-12-29T02:55:00Z' },
-  { keyword: 'Umber Finch', searchCount: 86, lastSearchedAt: '2026-12-29T03:18:00Z' },
-  { keyword: '木马病毒', searchCount: 94, lastSearchedAt: '2026-12-29T01:28:00Z' },
-  { keyword: 'AI 研究员', searchCount: 72, lastSearchedAt: '2026-12-29T02:30:00Z' },
-  { keyword: 'VRChat', searchCount: 156, lastSearchedAt: '2026-12-29T00:46:00Z' },
-  { keyword: 'GTA 6', searchCount: 118, lastSearchedAt: '2026-12-28T14:20:00Z' },
-  { keyword: '哈利·波特', searchCount: 162, lastSearchedAt: '2026-12-29T05:02:00Z' },
-  { keyword: '圣诞音乐', searchCount: 104, lastSearchedAt: '2026-12-29T04:35:00Z' },
-  { keyword: 'M Stand', searchCount: 141, lastSearchedAt: '2026-12-29T03:18:00Z' },
-  { keyword: '机器人奶茶', searchCount: 134, lastSearchedAt: '2026-12-29T02:08:00Z' },
-  { keyword: '雷挺婕', searchCount: 109, lastSearchedAt: '2026-12-29T01:36:00Z' },
-  { keyword: '光环', searchCount: 78, lastSearchedAt: '2026-12-28T20:15:00Z' },
-  { keyword: '魔兽', searchCount: 82, lastSearchedAt: '2026-12-28T21:40:00Z' },
-  { keyword: '精品咖啡', searchCount: 63, lastSearchedAt: '2026-12-29T04:50:00Z' },
-  { keyword: '国际象棋', searchCount: 66, lastSearchedAt: '2026-12-29T00:58:00Z' },
-];
+/**
+ * 热词不再预置虚构搜索次数：后台热词应来自真实搜索日志（近 7 天全站聚合）。
+ * 保留空数组导出以兼容 seed 的导入与校验；重跑种子不会再灌入假热词。
+ */
+export const HOT_KEYWORDS = [];
 
 /** 频道→用户关系（供脚本做完整性校验）。 */
 export const CHANNEL_MEMBER_KEYS = Object.fromEntries(CHANNELS.map((c) => [c.key, c.members]));

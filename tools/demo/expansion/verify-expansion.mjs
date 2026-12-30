@@ -69,7 +69,7 @@ const channelIds = Object.values(manifest.channels).map((c) => q(c.id)).join(','
 const boardIds = Object.values(manifest.boards).map((b) => q(b.id)).join(',');
 const memberIds = manifest.members.map((x) => q(x.id)).join(',');
 const relationIds = manifest.friendRelations.map((x) => q(x.id)).join(',');
-const keywords = manifest.hotKeywords.map((k) => q(k.keyword)).join(',');
+const keywords = manifest.hotKeywords.map((k) => q(k.keyword)).join(',') || "''";
 const allUserIds = [...Object.values(manifest.users), ...Object.values(phase1.users)]
   .map((u) => q(u.id))
   .join(',');

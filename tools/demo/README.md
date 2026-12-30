@@ -1,8 +1,8 @@
 # 「群岛 Isles」演示数据种子
 
-把 `docs/demo-personas.md` 的 8 个虚构用户、5 个公开频道，以及基于 `docs/demo-data-sources.md` 12 条真实热点改写的 42 条帖子、评论/回复、点赞、好友、热词灌入本机开发库。
+把 `docs/demo-personas.md` 的 8 个虚构用户、5 个公开频道，以及基于 `docs/demo-data-sources.md` 12 条真实热点改写的 42 条帖子、评论/回复、点赞、好友灌入本机开发库（热词不再预置，来自真实搜索日志）。
 
-> **第二阶段扩展（2026-12-29）**：在同一库内再新增 21 个虚构用户、7 个公开频道（方块与红石 / VRChat 夜航站 / 主机与大作 / 二次元放映厅 / 取景框 / 跑过冬天 / 开源与效率）、70 条帖子及评论/点赞/好友/热词。脚本与说明见 [`expansion/README.md`](expansion/README.md)，账号与结果见 [`docs/demo-expansion-accounts.md`](../../docs/demo-expansion-accounts.md)。
+> **第二阶段扩展（2026-12-29）**：在同一库内再新增 21 个虚构用户、7 个公开频道（方块与红石 / VRChat 夜航站 / 主机与大作 / 二次元放映厅 / 取景框 / 跑过冬天 / 开源与效率）、70 条帖子及评论/点赞/好友（热词不再预置）。脚本与说明见 [`expansion/README.md`](expansion/README.md)，账号与结果见 [`docs/demo-expansion-accounts.md`](../../docs/demo-expansion-accounts.md)。
 >
 > ```powershell
 > node tools/demo/expansion/seed-expansion.mjs    # 增量种子（需先完成第一阶段种子）
@@ -14,10 +14,10 @@
 | 文件 | 说明 |
 |---|---|
 | `tools/demo/seed.mjs` | 种子主脚本：API 创建 → 清单 → SQL 回填 → 校验 → API 自检 |
-| `tools/demo/content.mjs` | 内容清单：8 用户、5 频道、42 帖（含评论/回复）、6 对好友、2 条待处理申请、16 个热词 |
+| `tools/demo/content.mjs` | 内容清单：8 用户、5 频道、42 帖（含评论/回复）、6 对好友、2 条待处理申请；热词清单为空（不再预置） |
 | `tools/demo/verify.mjs` | 只读自检脚本（SQL 校验 + 只读 GET 接口），输出 `.run/demo-verify-report.json` |
 | `.run/demo-seed-manifest.json` | 本次种子创建的 ID 与计数（幂等依据；不含密码/Token） |
-| `.run/demo-seed-backfill.sql` | 回填时间、浏览量、分享数、热词 upsert 的 SQL（仅含清单内 ID） |
+| `.run/demo-seed-backfill.sql` | 回填时间、浏览量、分享数的 SQL（仅含清单内 ID；热词清单为空时无热词 upsert） |
 | `.run/demo-seed-align-ids.sql` | ULID 对齐 SQL（仅含本次种子帖子/评论 ID 及其引用） |
 | `.run/demo-seed.log` | 最近一次执行的日志 |
 | `.run/demo-verify-report.json` | 最近一次自检报告 |
@@ -69,7 +69,7 @@ node tools/demo/verify.mjs
    - 用户 `created_at`：2026-08 至 2026-11；频道/板块 `created_at`：2026-12-01 至 2026-12-12；`channel_members.joined_at` 早于该用户在该频道的首帖；
    - 帖子 `created_at/updated_at`、`view_count`（130–900）、`share_count`（12 条非零，合计 131）；评论/回复 `created_at`；帖子点赞、评论点赞 `created_at`；`friend_relations.created_at/updated_at`；
    - 所有互动时间晚于帖子/父评论，且早于脚本启动时刻；12-29 当天的帖子与互动集中在 00:10–05:20 UTC 发布，互动按比例压缩到当前时刻之前；
-   - 热词 `INSERT ... ON DUPLICATE KEY UPDATE`（16 个，不删除已有热词）。
+   - 热词不再预置：`HOT_KEYWORDS` 为空数组，不再向 `hot_keywords` 灌入虚构热词；后台热词来自真实搜索日志（近 7 天全站搜索聚合）。
 5. **校验**：SQL 逐项断言 + API 自检（`/feed?sort=latest&limit=10`、`/hot?limit=10&range=week`、`/search?q=AI`、`/hot/recommendations?limit=6`、帖子详情与评论、置顶列表）；全部通过后清单才标记 `complete=true`。
 
 ## 时间与排序设计
@@ -91,7 +91,7 @@ node tools/demo/verify.mjs
 
 脚本**不提供 reset，也不会删除任何数据**。如演示结束后确需清理，只能触碰清单 `.run/demo-seed-manifest.json` 中记录的本次种子对象：
 
-- 可清理范围：清单中的 8 个用户、5 个频道、15 个板块、42 条帖子、107 条评论、203 个帖子点赞、128 个评论点赞、14 行好友关系（12 ACCEPTED + 2 PENDING）、16 个热词，以及由它们产生的通知/浏览日志/审计日志。
+- 可清理范围：清单中的 8 个用户、5 个频道、15 个板块、42 条帖子、107 条评论、203 个帖子点赞、128 个评论点赞、14 行好友关系（12 ACCEPTED + 2 PENDING），以及由它们产生的通知/浏览日志/审计日志；历史清单中若记录了热词，一并按清单清理。
 - 清理顺序（如手工执行）：先处理子表（通知、评论点赞、回复、评论、帖子点赞、帖子媒体、浏览日志），再删帖子、板块、频道成员、频道、好友关系、用户、热词；务必以清单 ID 为 `WHERE` 条件。
 - **禁止**：清库/`DROP`/`TRUNCATE`、按用户名模糊删除、按时间范围批量删除、修改 `MistalCry`、`wuli123`、`wuli233`/「雾黎」等真实账号及其帖子/频道/成员数据、修改后端/前端业务代码或数据库 schema。
 - 推荐做法：演示环境先备份；清理前再次核对清单 ID 与目标库一致。日常重跑无需清理，直接再次执行 `seed.mjs` 即可（会跳过）。
@@ -100,5 +100,5 @@ node tools/demo/verify.mjs
 
 - 图片 URL 来自 `docs/demo-personas.md`（randomuser.me / dicebear.com），仅作为 URL 写入；脚本不下载图片，访客网络不可达时前端会回退默认头像/封面。
 - 后端 `GET /posts/{id}` 会记录一次浏览（`view_count +1`），因此 `seed.mjs` 的 API 自检和 `verify.mjs` 会让被检查帖子的浏览量 +1；种子初始范围是 40–900，上线后真实浏览会继续增长，`verify.mjs` 只校验不低于 40。
-- 热词已写入 `hot_keywords`，公开接口 `GET /api/v1/search/hot` 可读到 16 个热词；前端 `getHotKeywords` 的路径已从 `/search/hot-keywords` 修正为 `/search/hot`，并补了 `frontend/src/api/__tests__/searchHot.spec.ts` 回归测试。
+- 种子不再预置热词，公开接口 `GET /api/v1/search/hot` 返回的热词来自真实搜索日志（近 7 天全站搜索聚合），无真实搜索时可能为空；前端 `getHotKeywords` 的路径已从 `/search/hot-keywords` 修正为 `/search/hot`，并补了 `frontend/src/api/__tests__/searchHot.spec.ts` 回归测试。
 - 诉讼条目（AI 研究员作证）在正文中明确写有「诉讼指控、公司否认、法院未裁决」；MStand 收购、GTA 6 数据、VRChat 同时在线、机器人奶茶「全球首家」等均按调研文档标注了信源口径与限制。

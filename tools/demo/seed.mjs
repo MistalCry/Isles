@@ -344,7 +344,7 @@ function validateContent() {
   }
   // 好友与热词
   if (FRIENDSHIPS.length < 4) errors.push('好友对数不足 4');
-  if (HOT_KEYWORDS.length < 12 || HOT_KEYWORDS.length > 16) errors.push('热词数量不在 12–16');
+  if (HOT_KEYWORDS.length > 16) errors.push('热词数量超过 16'); // 热词不再预置，空数组合法
   for (const k of HOT_KEYWORDS) {
     if (k.searchCount < 20 || k.searchCount > 180) errors.push(`热词 ${k.keyword} search_count 越界`);
     const t = Date.parse(k.lastSearchedAt);
@@ -1212,7 +1212,7 @@ function runVerification() {
   const boardIds = Object.values(state.boards || {}).map((b) => sqlStr(b.id)).join(',');
   const memberIds = (state.members || []).map((m) => sqlStr(m.id)).join(',') || "''";
   const relationIds = (state.friendRelations || []).map((r) => sqlStr(r.id)).join(',') || "''";
-  const keywordList = HOT_KEYWORDS.map((k) => sqlStr(k.keyword)).join(',');
+  const keywordList = HOT_KEYWORDS.map((k) => sqlStr(k.keyword)).join(',') || "''";
   const one = (sql) => Number(rowsOf(sql)[0]?.[0] ?? NaN);
   const checks = {};
   checks.users = one(`SELECT COUNT(*) FROM users WHERE id IN (${userIds}) AND username IN (${USERS.map((u) => sqlStr(u.username)).join(',')})`);
@@ -1448,7 +1448,7 @@ async function main() {
     commentLikes: state.commentLikes.length,
     acceptedFriendRows: 12,
     pendingFriendRows: 2,
-    hotKeywords: 16,
+    hotKeywords: HOT_KEYWORDS.length,
     pinnedPosts: 5,
     postsOutOfWindow: 0,
     userTimeOutOfRange: 0,
