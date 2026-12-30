@@ -28,7 +28,7 @@ vi.mock('@/composables/useAdminAccess', async () => {
 
 const ElDropdownStub = {
   name: 'ElDropdown',
-  props: ['trigger'],
+  props: ['trigger', 'placement', 'popperClass'],
   emits: ['command'],
   template: '<div class="el-dropdown-stub"><slot /><slot name="dropdown" /></div>',
 }
@@ -190,6 +190,10 @@ describe('语言切换单行入口', () => {
       .filter((item) => item.props('divided') !== undefined)
       .map((item) => item.props('command'))
     expect(divided).toContain('profile')
+    // 用户菜单向右展开，不遮挡上方语言行；语言菜单向上展开
+    const placements = wrapper.findAllComponents(ElDropdownStub).map((d) => d.props('placement'))
+    expect(placements).toContain('right-end')
+    expect(placements).toContain('top-start')
     expect(divided).toContain('logout')
     wrapper.unmount()
   })

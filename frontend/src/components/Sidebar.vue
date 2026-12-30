@@ -311,7 +311,18 @@ watch(
 
         <div v-if="myChannelsExpanded">
           <template v-if="isAuthenticated">
-            <p v-if="loadingMyChannels && myChannels.length === 0" class="section-hint">{{ t('common.loading') }}</p>
+            <div
+              v-if="loadingMyChannels && myChannels.length === 0"
+              class="section-skeleton"
+              role="status"
+              :aria-label="t('common.loading')"
+            >
+              <span class="section-skeleton__sr-only">{{ t('common.loading') }}</span>
+              <div v-for="row in 3" :key="row" class="section-skeleton__row" aria-hidden="true">
+                <span class="section-skeleton__avatar section-skeleton__avatar--square" />
+                <span class="section-skeleton__line" :style="{ width: `${72 - row * 12}%` }" />
+              </div>
+            </div>
             <ul v-else-if="myChannels.length > 0" class="channel-list">
               <li v-for="channel in myChannels" :key="channel.id">
                 <RouterLink
@@ -398,7 +409,18 @@ watch(
         </div>
         <div v-if="messagesExpanded">
           <template v-if="isAuthenticated">
-            <p v-if="dmLoading && recentConversations.length === 0" class="section-hint">{{ t('nav.dmLoading') }}</p>
+            <div
+              v-if="dmLoading && recentConversations.length === 0"
+              class="section-skeleton"
+              role="status"
+              :aria-label="t('nav.dmLoading')"
+            >
+              <span class="section-skeleton__sr-only">{{ t('nav.dmLoading') }}</span>
+              <div v-for="row in 3" :key="row" class="section-skeleton__row" aria-hidden="true">
+                <span class="section-skeleton__avatar" />
+                <span class="section-skeleton__line" :style="{ width: `${72 - row * 12}%` }" />
+              </div>
+            </div>
             <ul v-else-if="recentConversations.length > 0" class="channel-list">
               <li v-for="conversation in recentConversations" :key="conversation.id">
                 <button
@@ -441,7 +463,7 @@ watch(
 
     <footer class="sidebar__footer">
       <div class="sidebar__prefs">
-        <el-dropdown trigger="click" @command="handleLanguageCommand">
+        <el-dropdown trigger="click" placement="top-start" @command="handleLanguageCommand">
           <button
             type="button"
             class="language-entry"
@@ -469,7 +491,13 @@ watch(
         </el-dropdown>
         <ThemeToggle compact />
       </div>
-      <el-dropdown v-if="isAuthenticated && currentUser" trigger="click" @command="handleUserCommand">
+      <el-dropdown
+        v-if="isAuthenticated && currentUser"
+        trigger="click"
+        placement="right-end"
+        popper-class="sidebar-user-menu"
+        @command="handleUserCommand"
+      >
         <button type="button" class="user-card">
           <UserAvatar :src="currentUser.avatarUrl" :name="auth.displayName" :size="36" />
           <span class="user-card__meta">
@@ -778,6 +806,77 @@ watch(
   line-height: var(--isles-line-base);
 }
 
+/* section loading skeleton: same shimmer tokens as LoadingState, text kept for screen readers only */
+.section-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--isles-space-2);
+  padding: var(--isles-space-2);
+}
+
+.section-skeleton__row {
+  display: flex;
+  gap: var(--isles-space-2);
+  align-items: center;
+  min-height: 24px;
+}
+
+.section-skeleton__avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.section-skeleton__avatar--square {
+  border-radius: var(--isles-radius-sm);
+}
+
+.section-skeleton__line {
+  height: 10px;
+  border-radius: var(--isles-radius-pill);
+}
+
+.section-skeleton__avatar,
+.section-skeleton__line {
+  background: linear-gradient(
+    90deg,
+    var(--isles-skeleton-base) 25%,
+    var(--isles-skeleton-highlight) 50%,
+    var(--isles-skeleton-base) 75%
+  );
+  background-size: 200% 100%;
+  animation: section-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes section-skeleton-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .section-skeleton__avatar,
+  .section-skeleton__line {
+    animation: none;
+  }
+}
+
+.section-skeleton__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .section-more {
   display: inline-block;
   margin: var(--isles-space-1) 0 0 var(--isles-space-2);
@@ -934,5 +1033,11 @@ watch(
 .guest-box__actions {
   display: flex;
   gap: var(--isles-space-2);
+}
+
+/* user menu opens to the right of the sidebar so it never covers the language row above the user card */
+:global(.sidebar-user-menu) {
+  min-width: 180px;
+  max-width: calc(100vw - 16px);
 }
 </style>
