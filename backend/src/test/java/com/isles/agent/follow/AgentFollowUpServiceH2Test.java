@@ -258,9 +258,9 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段测试开放", List.of(SOURCE_1), "{}", 100, 50));
+                "第一阶段测试开放", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 100, 50));
 
         // 未到 next_check_at
         assertThat(service.checkDue(profile, DAY1_CHECK.minusSeconds(1))).isZero();
@@ -315,15 +315,15 @@ class AgentFollowUpServiceH2Test {
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
 
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
 
-        searchOutcome.set(searchOutcome(Map.of("title", "官方公告", "url", SOURCE_2,
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_2,
                 "snippet", "正式发布最终结果，全面上线")));
         decision.set(new AgentPlanner.FollowUpDecision("TERMINAL", "最终结果公布", "官方正式发布最终结果并全面上线。",
-                "正式发布最终结果", List.of(SOURCE_2), "{}", 12, 6));
+                "正式发布最终结果", List.of(SOURCE_2, mirrorOf(SOURCE_2)), "{}", 12, 6));
         assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
 
         assertThat(createdRequests).hasSize(2);
@@ -356,7 +356,7 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("NO_CHANGE", null, null, "暂无变化", List.of(), "{}", 8, 4));
 
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
@@ -369,20 +369,20 @@ class AgentFollowUpServiceH2Test {
 
         // 第二天用同一来源、同一摘要再次声称进展：证据没有变化，不重复发帖
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "重复进展", "同一来源重复描述。",
-                "重复", List.of(SOURCE_1), "{}", 8, 4));
+                "重复", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 8, 4));
         assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
         verify(postService, never()).createPost(anyString(), any(), anyString());
         assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("NO_CHANGE");
 
         // 新来源构成真正进展；之后再引用同一来源也不会重复发帖
-        searchOutcome.set(searchOutcome(Map.of("title", "官方公告", "url", SOURCE_2,
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_2,
                 "snippet", "正式发布最终结果，全面上线")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_2), "{}", 8, 4));
+                "第一阶段", List.of(SOURCE_2, mirrorOf(SOURCE_2)), "{}", 8, 4));
         assertThat(service.checkDue(profile, DAY2_CHECK.plusDays(1))).isEqualTo(1);
         assertThat(createdRequests).hasSize(1);
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "又一条进展", "同一来源换个说法。",
-                "重复", List.of(SOURCE_2), "{}", 8, 4));
+                "重复", List.of(SOURCE_2, mirrorOf(SOURCE_2)), "{}", 8, 4));
         assertThat(service.checkDue(profile, DAY2_CHECK.plusDays(2))).isEqualTo(1);
         assertThat(createdRequests).hasSize(1);
     }
@@ -403,10 +403,10 @@ class AgentFollowUpServiceH2Test {
         assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("UNVERIFIED");
 
         // 来源只有「计划/即将」等中间态，模型写 TERMINAL：降级为 PROGRESS，继续追踪
-        searchOutcome.set(searchOutcome(Map.of("title", "官方预告", "url", SOURCE_1,
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1,
                 "snippet", "计划下月发布，目前正在测试中")));
         decision.set(new AgentPlanner.FollowUpDecision("TERMINAL", "版本发布", "官方计划下月发布新版本。",
-                "计划发布", List.of(SOURCE_1), "{}", 8, 4));
+                "计划发布", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 8, 4));
         assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
         assertThat(createdRequests).hasSize(1);
         assertThat(createdRequests.get(0).title()).startsWith("进展｜");
@@ -421,11 +421,11 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         when(planner.followUp(any(), any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("model timeout"))
                 .thenReturn(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                        "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                        "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
 
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
         AgentFollowEvent failed = eventMapper.selectById(event.getId());
@@ -444,9 +444,9 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         // 第一次事务内创建跟进帖后抛异常：整个事务回滚（帖子、来源、回填全部不落库）
         doAnswer(invocation -> {
             String channelId = invocation.getArgument(0);
@@ -483,16 +483,16 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
         // 删除第一篇跟进帖：第二次进展仍发布，但跳过已删旧帖
         softDelete("follow-1");
-        searchOutcome.set(searchOutcome(Map.of("title", "官方公告", "url", SOURCE_2,
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_2,
                 "snippet", "正式发布最终结果，全面上线")));
         decision.set(new AgentPlanner.FollowUpDecision("TERMINAL", "最终结果公布", "官方正式发布最终结果。",
-                "最终结果", List.of(SOURCE_2), "{}", 10, 5));
+                "最终结果", List.of(SOURCE_2, mirrorOf(SOURCE_2)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
         assertThat(createdRequests).hasSize(2);
         assertThat(appendedTargets).containsExactly("root-1", "root-1");
@@ -569,9 +569,9 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         List<Future<Integer>> futures = new ArrayList<>();
@@ -608,9 +608,9 @@ class AgentFollowUpServiceH2Test {
 
         // 只推进事件 A
         db.execute("UPDATE agent_follow_events SET next_check_at = NULL WHERE id = '" + b.getId() + "'");
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
         assertThat(appendedTargets).containsExactly("root-a");
         assertThat(postMapper.selectById("root-b").getContent()).isEqualTo("原文B");
@@ -623,9 +623,9 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         service.checkDue(profile, DAY1_CHECK);
 
         List<AgentFollowDtos.TaskView> views = service.listForAgent("agent-1");
@@ -634,7 +634,7 @@ class AgentFollowUpServiceH2Test {
         AgentFollowDtos.TaskView view = views.get(0);
         assertThat(view.id()).isEqualTo(event.getId());
         assertThat(view.progressCount()).isEqualTo(1);
-        assertThat(view.sources()).hasSize(2);
+        assertThat(view.sources()).hasSize(3);
         assertThat(view.posts()).hasSize(2);
         assertThat(view.recentChecks()).hasSize(1);
         assertThat(view.recentChecks().get(0).outcome()).isEqualTo("PROGRESS");
@@ -645,16 +645,16 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "第一阶段", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
 
         // 同一来源页面更新了摘要：属于新的实质进展，可以再次发跟进帖并继续追踪
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1,
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1,
                 "snippet", "第二阶段正式上线，新增联机模式")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "第二阶段上线", "官方正式上线第二阶段并新增联机模式。",
-                "第二阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第二阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
 
         assertThat(createdRequests).hasSize(2);
@@ -704,9 +704,9 @@ class AgentFollowUpServiceH2Test {
         assertThat(event).isNotNull();
 
         when(settingService.getBoolean("agent.followUp.enabled")).thenReturn(false);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         assertThat(service.checkDue(profile, DAY1_CHECK)).isZero();
         assertThat(service.submitDue(profile, DAY1_CHECK)).isFalse();
         verify(postService, never()).createPost(anyString(), any(), anyString());
@@ -721,9 +721,9 @@ class AgentFollowUpServiceH2Test {
         insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
         AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
-                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         when(planner.followUp(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
@@ -767,10 +767,10 @@ class AgentFollowUpServiceH2Test {
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
         for (int i = 1; i <= 11; i++) {
             String url = "https://official.example.com/news/long-" + i;
-            searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", url,
+            searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", url,
                     "snippet", "已发布第 " + i + " 阶段进展")));
             decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "第" + i + "阶段",
-                    "官方发布第 " + i + " 阶段进展。", "第 " + i + " 阶段进展", List.of(url), "{}", 10, 5));
+                    "官方发布第 " + i + " 阶段进展。", "第 " + i + " 阶段进展", List.of(url, mirrorOf(url)), "{}", 10, 5));
             assertThat(service.checkDue(profile, DAY1_CHECK.plusDays(i - 1))).as("第 %d 次检查", i).isEqualTo(1);
         }
         AgentFollowEvent updated = eventMapper.selectById(event.getId());
@@ -873,7 +873,7 @@ class AgentFollowUpServiceH2Test {
                 List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
         assertThat(event).isNotNull();
 
-        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        searchOutcome.set(dualSearchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
         when(toolbox.execute(eq("web_search"), any(), any())).thenAnswer(invocation -> {
             publiclyVisible.set(false);
             return searchOutcome.get();
@@ -887,6 +887,129 @@ class AgentFollowUpServiceH2Test {
         assertThat(createdRequests).isEmpty();
     }
 
+    @Test
+    void single_source_progress_is_unverified_and_does_not_post() {
+        insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
+        AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
+                List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
+        // 只有一个可靠来源、模型也只引用它：双源门槛不满足，不发帖
+        searchOutcome.set(searchOutcome(Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
+                "第一阶段", List.of(SOURCE_1), "{}", 10, 5));
+
+        assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
+        verify(postService, never()).createPost(anyString(), any(), anyString());
+        AgentFollowEvent updated = eventMapper.selectById(event.getId());
+        assertThat(updated.getLastCheckOutcome()).isEqualTo("UNVERIFIED");
+        assertThat(updated.getProgressCount()).isZero();
+        assertThat(updated.getNextCheckAt()).isEqualTo(DAY2_CHECK);
+    }
+
+    @Test
+    void same_registrable_domain_sources_do_not_count_as_independent() {
+        insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
+        AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
+                List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
+        String subdomain = "https://news.official.example.com/news/update-1";
+        searchOutcome.set(searchOutcomeOf(
+                Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段"),
+                Map.of("title", "官方更新", "url", subdomain, "snippet", "已发布第一阶段")));
+        decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
+                "第一阶段", List.of(SOURCE_1, subdomain), "{}", 10, 5));
+
+        assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
+        verify(postService, never()).createPost(anyString(), any(), anyString());
+        assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("UNVERIFIED");
+    }
+
+    @Test
+    void stale_published_sources_do_not_count_as_new_evidence() {
+        insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
+        AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
+                List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
+        decision.set(new AgentPlanner.FollowUpDecision("PROGRESS", "新版本开测", "官方开放第一阶段测试。",
+                "第一阶段", List.of(SOURCE_1, mirrorOf(SOURCE_1)), "{}", 10, 5));
+
+        // 两源都发布于首帖之前：旧文不能证明新进展
+        searchOutcome.set(searchOutcomeOf(
+                Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段",
+                        "publishedDate", "2025-12-31T10:00:00Z"),
+                Map.of("title", "官方更新", "url", mirrorOf(SOURCE_1), "snippet", "已发布第一阶段",
+                        "publishedDate", "2025-12-30")));
+        assertThat(service.checkDue(profile, DAY1_CHECK)).isEqualTo(1);
+        verify(postService, never()).createPost(anyString(), any(), anyString());
+        assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("UNVERIFIED");
+
+        // 一新一旧：合格来源只剩一个，仍不满足双源
+        searchOutcome.set(searchOutcomeOf(
+                Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段",
+                        "publishedDate", "2026-01-02T09:00:00Z"),
+                Map.of("title", "官方更新", "url", mirrorOf(SOURCE_1), "snippet", "已发布第一阶段",
+                        "publishedDate", "2025-12-30")));
+        assertThat(service.checkDue(profile, DAY2_CHECK)).isEqualTo(1);
+        verify(postService, never()).createPost(anyString(), any(), anyString());
+        assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("UNVERIFIED");
+
+        // 双源均为首帖之后发布：正常发帖
+        searchOutcome.set(searchOutcomeOf(
+                Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段",
+                        "publishedDate", "2026-01-02T09:00:00Z"),
+                Map.of("title", "官方更新", "url", mirrorOf(SOURCE_1), "snippet", "已发布第一阶段",
+                        "publishedDate", "2026-01-03")));
+        assertThat(service.checkDue(profile, DAY2_CHECK.plusDays(1))).isEqualTo(1);
+        assertThat(createdRequests).hasSize(1);
+        assertThat(eventMapper.selectById(event.getId()).getProgressCount()).isEqualTo(1);
+    }
+
+    @Test
+    void consecutive_failures_back_off_pause_at_cap_and_reset_after_success() {
+        insertPost("root-1", "ch-1", "b-1", "agent-1", "热点事件", "原文内容", ROOT_CREATED);
+        AgentFollowEvent event = service.registerFromPost(profile, "root-1", followUpArgs("NORMAL", "测试事件"),
+                List.of(new AgentFollowUpService.EvidenceSource(SOURCE_0, "官方公告", "首次公告")), ROOT_CREATED);
+        // 全天活跃，专注验证退避间隔本身（次日窗口为下一本地零点）
+        profile.setActiveHours(null);
+        searchOutcome.set(dualSearchOutcome(
+                Map.of("title", "官方更新", "url", SOURCE_1, "snippet", "已发布第一阶段")));
+        AtomicBoolean failing = new AtomicBoolean(true);
+        when(planner.followUp(any(), any(), any(), any(), any())).thenAnswer(invocation -> {
+            if (failing.get()) {
+                throw new IllegalStateException("model timeout");
+            }
+            return new AgentPlanner.FollowUpDecision("NO_CHANGE", null, null, "暂无变化", List.of(), "{}", 8, 4);
+        });
+
+        long[] delays = {30, 60, 120, 240, 480, 480, 480};
+        LocalDateTime at = DAY1_CHECK;
+        for (long delay : delays) {
+            assertThat(service.checkDue(profile, at)).isEqualTo(1);
+            AgentFollowEvent failed = eventMapper.selectById(event.getId());
+            assertThat(failed.getLastCheckOutcome()).isEqualTo("FAILED");
+            assertThat(failed.getNextCheckAt()).isEqualTo(at.plusMinutes(delay));
+            at = failed.getNextCheckAt();
+        }
+        // 第 8 次连续失败：暂停到次日活跃窗口，不再按退避间隔重试
+        assertThat(service.checkDue(profile, at)).isEqualTo(1);
+        AgentFollowEvent paused = eventMapper.selectById(event.getId());
+        assertThat(paused.getLastCheckOutcome()).isEqualTo("FAILED");
+        assertThat(paused.getLastCheckError()).contains("连续失败 8 次");
+        assertThat(paused.getNextCheckAt()).isEqualTo(at.toLocalDate().plusDays(1).atStartOfDay());
+        assertThat(service.checkDue(profile, at.plusHours(2))).isZero();
+
+        // 次日成功检查（NO_CHANGE）后连续失败计数清零
+        failing.set(false);
+        LocalDateTime resumeAt = paused.getNextCheckAt();
+        assertThat(service.checkDue(profile, resumeAt)).isEqualTo(1);
+        assertThat(eventMapper.selectById(event.getId()).getLastCheckOutcome()).isEqualTo("NO_CHANGE");
+
+        // 再次失败从 30 分钟退避重新开始
+        failing.set(true);
+        LocalDateTime nextDaily = eventMapper.selectById(event.getId()).getNextCheckAt();
+        assertThat(service.checkDue(profile, nextDaily)).isEqualTo(1);
+        AgentFollowEvent failedAgain = eventMapper.selectById(event.getId());
+        assertThat(failedAgain.getLastCheckOutcome()).isEqualTo("FAILED");
+        assertThat(failedAgain.getNextCheckAt()).isEqualTo(nextDaily.plusMinutes(30));
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
@@ -897,6 +1020,25 @@ class AgentFollowUpServiceH2Test {
 
     private AgentToolbox.ToolOutcome searchOutcome(Map<String, Object> result) {
         return new AgentToolbox.ToolOutcome("NONE", null, "联网搜索", Map.of("count", 1, "results", List.of(result)));
+    }
+
+    @SafeVarargs
+    private AgentToolbox.ToolOutcome searchOutcomeOf(Map<String, Object>... results) {
+        return new AgentToolbox.ToolOutcome("NONE", null, "联网搜索",
+                Map.of("count", results.length, "results", List.of(results)));
+    }
+
+    /** 同一进展的独立印证来源：不同可注册域名（press.example.org），满足双源发帖门槛。 */
+    private static String mirrorOf(String url) {
+        return url.replace("official.example.com", "press.example.org");
+    }
+
+    /** 双源检索结果：官方来源 + 独立域名转载印证（标题/摘要相同）。 */
+    private AgentToolbox.ToolOutcome dualSearchOutcome(Map<String, Object> result) {
+        Map<String, Object> mirror = new java.util.LinkedHashMap<>(result);
+        mirror.put("url", mirrorOf(String.valueOf(result.get("url"))));
+        return new AgentToolbox.ToolOutcome("NONE", null, "联网搜索",
+                Map.of("count", 2, "results", List.of(result, mirror)));
     }
 
     private Channel channel(String id) {

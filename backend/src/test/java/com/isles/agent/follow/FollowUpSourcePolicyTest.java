@@ -2,6 +2,7 @@ package com.isles.agent.follow;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -69,5 +70,41 @@ class FollowUpSourcePolicyTest {
         assertThat(first).isEqualTo(second).hasSize(64);
         assertThat(FollowUpSourcePolicy.fingerprint("TERMINAL", "内容", List.of("https://a.example/1")))
                 .isNotEqualTo(first);
+    }
+
+    @Test
+    void registrable_domain_groups_subdomains_and_second_level_suffixes() {
+        assertThat(FollowUpSourcePolicy.registrableDomain("https://news.official.example.com/a"))
+                .isEqualTo("example.com");
+        assertThat(FollowUpSourcePolicy.registrableDomain("https://www.example.com.cn/a"))
+                .isEqualTo("example.com.cn");
+        assertThat(FollowUpSourcePolicy.registrableDomain("https://news.example.co.uk/a"))
+                .isEqualTo("example.co.uk");
+        assertThat(FollowUpSourcePolicy.independentDomainCount(List.of(
+                new FollowUpSourcePolicy.Candidate("https://official.example.com/a", "标题", "摘要", "", ""),
+                new FollowUpSourcePolicy.Candidate("https://news.example.com/b", "标题", "摘要", "", ""))))
+                .isEqualTo(1);
+        assertThat(FollowUpSourcePolicy.independentDomainCount(List.of(
+                new FollowUpSourcePolicy.Candidate("https://official.example.com/a", "标题", "摘要", "", ""),
+                new FollowUpSourcePolicy.Candidate("https://press.example.org/b", "标题", "摘要", "", ""))))
+                .isEqualTo(2);
+    }
+
+    @Test
+    void stale_evidence_requires_parseable_time_before_root_post() {
+        LocalDateTime root = LocalDateTime.of(2026, 1, 1, 20, 0);
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate("2025-12-31T10:00:00Z"), root)).isTrue();
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate("2026-01-02T09:00:00+08:00"), root)).isFalse();
+        // 仅日期精度：首帖同日不算旧文，前一日算旧文
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate("2026-01-01"), root)).isFalse();
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate("2025-12-31"), root)).isTrue();
+        // 无时间/无法解析不因此拒绝
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate(null), root)).isFalse();
+        assertThat(FollowUpSourcePolicy.isStaleEvidence(candidate("未知"), root)).isFalse();
+    }
+
+    private FollowUpSourcePolicy.Candidate candidate(String publishedDate) {
+        return new FollowUpSourcePolicy.Candidate("https://official.example.com/a", "标题", "摘要", "", "",
+                publishedDate);
     }
 }

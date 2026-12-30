@@ -218,6 +218,8 @@ public class AgentToolbox {
             item.put("engine", result.engine());
             // 摘要（已截断）：产出阶段要「基于素材写」，只给标题等于逼模型编内容
             item.put("snippet", truncate(result.content(), 200));
+            // 发布时间（上游未给为 null）：事件跟进的旧文校验靠它，缺了校验恒不生效
+            item.put("publishedDate", result.publishedDate());
             items.add(item);
         }
         Map<String, Object> data = new LinkedHashMap<>();

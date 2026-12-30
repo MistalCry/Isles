@@ -184,6 +184,12 @@ class AgentPlannerTest {
         assertThat(decision.sourceUrls()).containsExactly("https://official.example.com/news/1",
                 "https://official.example.com/news/2");
         assertThat(decision.tokensIn()).isPositive();
+
+        ArgumentCaptor<com.isles.ai.provider.AiChatRequest> captor =
+                ArgumentCaptor.forClass(com.isles.ai.provider.AiChatRequest.class);
+        verify(provider, atLeastOnce()).chat(captor.capture());
+        String system = captor.getValue().messages().get(0).content();
+        assertThat(system).contains("至少两个不同域名").contains("UNVERIFIED");
     }
 
     @Test

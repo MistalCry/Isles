@@ -523,9 +523,9 @@ public class AgentPlanner {
                 只输出一个 JSON 对象：
                 {"outcome":"NO_CHANGE|PROGRESS|TERMINAL|UNVERIFIED","title":"...","content":"...","summary":"...","sources":["https://..."]}
                 规则：
-                1. 只有本次素材里有可靠来源明确印证、且相对已有来源是新的实质进展，才输出 PROGRESS 或 TERMINAL；否则输出 NO_CHANGE 或 UNVERIFIED。
+                1. 只有本次素材里有至少两个不同域名的可靠来源明确印证同一进展、且相对已有来源是新的实质进展，才输出 PROGRESS 或 TERMINAL；只有一个来源、来源同域名或证据不足时输出 UNVERIFIED，没有新进展输出 NO_CHANGE。
                 2. 传闻、猜测、计划、预告、正在推进等中间进展不是终局：中间进展用 PROGRESS，只有明确最终结果/生效/结束才用 TERMINAL。
-                3. sources 只能从本次素材中出现的 URL 里选，至少一个；不得编造 URL 或来源。
+                3. sources 只能从本次素材中出现的 URL 里选；输出 PROGRESS 或 TERMINAL 时至少两个且域名不同；不得编造 URL 或来源。
                 4. 需要发帖时 content 80-300 字，客观说明新进展与影响，不要写“据搜索”“根据素材”；系统会自动附加来源列表。
                 5. 没有新进展就不要写 title/content，sources 留空。
                 """);

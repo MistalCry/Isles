@@ -7,8 +7,17 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -37,12 +46,37 @@ public final class FollowUpSourcePolicy {
     private FollowUpSourcePolicy() {
     }
 
-    public record Candidate(String url, String title, String snippet, String pageText, String engine) {
+    public record Candidate(String url, String title, String snippet, String pageText, String engine,
+                            String publishedDate) {
+
+        public Candidate(String url, String title, String snippet, String pageText, String engine) {
+            this(url, title, snippet, pageText, engine, null);
+        }
 
         public Candidate withPageText(String text) {
-            return new Candidate(url, title, snippet, text == null ? "" : text, engine);
+            return new Candidate(url, title, snippet, text == null ? "" : text, engine, publishedDate);
         }
     }
+
+    /** 常见二级公共后缀：可注册域名需保留三段（如 example.com.cn、example.co.uk）。 */
+    private static final Set<String> SECOND_LEVEL_SUFFIXES = Set.of(
+            "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+            "co.uk", "org.uk", "ac.uk", "gov.uk",
+            "com.au", "net.au", "org.au", "edu.au",
+            "co.jp", "ne.jp", "or.jp", "ac.jp",
+            "com.tw", "org.tw", "net.tw", "edu.tw",
+            "com.hk", "org.hk", "net.hk", "edu.hk",
+            "co.kr", "or.kr", "ne.kr",
+            "com.br", "com.sg", "com.my", "com.mx", "com.ar", "com.co", "com.pe",
+            "com.vn", "com.ph", "com.id", "co.id", "co.th", "com.tr", "com.pl",
+            "co.in", "com.in", "net.in", "org.in", "ac.in",
+            "co.nz", "org.nz", "net.nz", "ac.nz");
+
+    private static final List<DateTimeFormatter> PUBLISHED_FORMATTERS = List.of(
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"),
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"),
+            DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm:ss"),
+            DateTimeFormatter.ofPattern("yyyy/MM/dd HH:mm"));
 
     /**
      * URL 归一化：只接受公网 http/https，去掉 fragment、默认端口与 userinfo，统一小写 scheme/host。
@@ -320,6 +354,109 @@ public final class FollowUpSourcePolicy {
             return false;
         }
         return CONCLUSIVE.matcher(text).find();
+    }
+
+    /**
+     * 可注册域名（近似 eTLD+1）：子域名归同一独立来源，如 news.example.com 与
+     * www.example.com 不算两个独立来源；example.com.cn 这类二级后缀保留三段。
+     * IP 字面量以自身为独立标识。无法解析时返回 null。
+     */
+    public static String registrableDomain(String urlOrHost) {
+        if (urlOrHost == null || urlOrHost.isBlank()) {
+            return null;
+        }
+        String host = urlOrHost.contains("://") ? host(normalizeUrl(urlOrHost)) : host("https://" + urlOrHost);
+        if (host == null) {
+            return null;
+        }
+        if (host.contains(":") || isAllNumericLabels(host)) {
+            return host;
+        }
+        String[] labels = host.split("\\.");
+        if (labels.length <= 2) {
+            return host;
+        }
+        String lastTwo = labels[labels.length - 2] + "." + labels[labels.length - 1];
+        if (SECOND_LEVEL_SUFFIXES.contains(lastTwo) && labels.length >= 3) {
+            return labels[labels.length - 3] + "." + lastTwo;
+        }
+        return lastTwo;
+    }
+
+    /** 候选来源中不同可注册域名的数量（独立来源数）。 */
+    public static int independentDomainCount(Collection<Candidate> candidates) {
+        Set<String> domains = new HashSet<>();
+        if (candidates != null) {
+            for (Candidate candidate : candidates) {
+                String domain = candidate == null ? null : registrableDomain(candidate.url());
+                if (domain != null) {
+                    domains.add(domain);
+                }
+            }
+        }
+        return domains.size();
+    }
+
+    /**
+     * 来源是否属于「旧文」：带可解析发布时间且早于事件首帖创建时间时，旧文章不能证明新进展，
+     * 不计入新证据。无发布时间或无法解析时不因此拒绝（仍需满足双源印证）。
+     * 仅有日期精度时按日比较，首帖同日发布的来源不算旧文。
+     */
+    public static boolean isStaleEvidence(Candidate candidate, LocalDateTime rootCreatedAt) {
+        if (candidate == null || rootCreatedAt == null
+                || candidate.publishedDate() == null || candidate.publishedDate().isBlank()) {
+            return false;
+        }
+        String raw = candidate.publishedDate().trim();
+        LocalDate dateOnly = parseDateOnly(raw);
+        if (dateOnly != null) {
+            return dateOnly.isBefore(rootCreatedAt.toLocalDate());
+        }
+        LocalDateTime published = parsePublishedAt(raw);
+        return published != null && published.isBefore(rootCreatedAt);
+    }
+
+    private static LocalDate parseDateOnly(String raw) {
+        for (String pattern : List.of("yyyy-MM-dd", "yyyy/MM/dd")) {
+            try {
+                return LocalDate.parse(raw, DateTimeFormatter.ofPattern(pattern));
+            } catch (DateTimeParseException ignored) {
+                // 继续尝试下一种格式
+            }
+        }
+        return null;
+    }
+
+    /** 解析来源发布时间并统一为 UTC 本地时间；无法解析返回 null。无时区信息时按 UTC 理解。 */
+    static LocalDateTime parsePublishedAt(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String text = raw.trim();
+        try {
+            return OffsetDateTime.parse(text).withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        } catch (DateTimeParseException ignored) {
+            // 继续尝试下一种格式
+        }
+        try {
+            return OffsetDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .withOffsetSameInstant(ZoneOffset.UTC).toLocalDateTime();
+        } catch (DateTimeParseException ignored) {
+            // 继续尝试下一种格式
+        }
+        try {
+            return LocalDateTime.parse(text);
+        } catch (DateTimeParseException ignored) {
+            // 继续尝试下一种格式
+        }
+        for (DateTimeFormatter formatter : PUBLISHED_FORMATTERS) {
+            try {
+                return LocalDateTime.parse(text, formatter);
+            } catch (DateTimeParseException ignored) {
+                // 继续尝试下一种格式
+            }
+        }
+        return null;
     }
 
     public static String hashCandidate(Candidate candidate) {

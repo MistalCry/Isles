@@ -351,7 +351,8 @@ class AgentToolboxTest {
         when(searchProvider.available()).thenReturn(true);
         when(searchProvider.providerType()).thenReturn("SEARXNG");
         when(searchProvider.search("红石", null, 10)).thenReturn(List.of(
-                new SearchResult("红石教程", "https://a.example.com/1", "红石用于传输信号", "google cse", null),
+                new SearchResult("红石教程", "https://a.example.com/1", "红石用于传输信号", "google cse",
+                        "2026-12-30T08:00:00Z"),
                 new SearchResult("红石电路", "https://a.example.com/2", "中继器与比较器", "360search", null)));
 
         AgentToolbox.ToolOutcome outcome = toolbox.execute("web_search", Map.of("query", "红石"), context);
@@ -363,7 +364,10 @@ class AgentToolboxTest {
         assertThat(results.get(0)).containsEntry("title", "红石教程")
                 .containsEntry("url", "https://a.example.com/1")
                 .containsEntry("engine", "google cse")
-                .containsEntry("snippet", "红石用于传输信号");
+                .containsEntry("snippet", "红石用于传输信号")
+                .containsEntry("publishedDate", "2026-12-30T08:00:00Z");
+        // 上游未给发布时间时透传 null，旧文校验按「无时间」处理而非丢字段
+        assertThat(results.get(1)).containsEntry("publishedDate", null);
     }
 
     @Test

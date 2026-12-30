@@ -69,7 +69,7 @@ import java.util.stream.Collectors;
  *       长线 14 天，均从首帖创建时间算；到期时间与下次检查时间落库。</li>
  *   <li><b>每日检查</b>：{@link #checkDue} 由 {@code AgentRuntime.tick()} 调用，只在 AI 时区的活跃窗口内、
  *       且 {@code next_check_at <= now} 时执行；复用现有联网检索/配额、模型预算与发帖审核路径。</li>
- *   <li><b>可信进展</b>：只有本次检索素材中可靠来源印证、相对既有来源是新的实质进展，且模型给出
+ *   <li><b>可信进展</b>：只有本次检索素材中至少两个独立可靠来源印证（不同可注册域名）、相对既有来源是新的实质进展，且模型给出
  *       PROGRESS/TERMINAL 时才发一篇跟进帖；跟进帖不新建任务。</li>
  *   <li><b>旧帖回填</b>：逐一编辑同一事件下的旧帖（首帖 + 历次跟进帖），保留原文与人工编辑，
  *       追加「进展/结果」块并引用新跟进帖；已删除旧帖跳过。</li>
@@ -88,7 +88,10 @@ public class AgentFollowUpService {
 
     private static final int MAX_DUE_PER_AGENT = 5;
     private static final int STALE_LOCK_MINUTES = 15;
-    private static final int RETRY_DELAY_MINUTES = 30;
+    /** 连续失败退避间隔（分钟）：30min → 1h → 2h → 4h → 8h 封顶。 */
+    private static final int[] RETRY_BACKOFF_MINUTES = {30, 60, 120, 240, 480};
+    /** 连续失败达到此次数后暂停重试到次日活跃窗口，避免持续烧 token。 */
+    private static final int MAX_CONSECUTIVE_FAILURES = 8;
     private static final int MAX_CREATE_SOURCES = 5;
     private static final int MAX_FETCH_PAGES = 2;
     private static final int MAX_MATERIAL_SOURCES = 6;
@@ -148,6 +151,15 @@ public class AgentFollowUpService {
 
         static FinalizeResult ofPosted(String id) {
             return new FinalizeResult(false, false, false, id);
+        }
+    }
+
+    /** 失败重试排期：下次检查时间、本次连续失败次数、是否已达上限暂停到次日。 */
+    private record RetryPlan(LocalDateTime at, int consecutiveFailures, boolean pausedUntilNextDay) {
+
+        String errorSuffix() {
+            return pausedUntilNextDay
+                    ? "（连续失败 " + consecutiveFailures + " 次，已暂停重试至次日活跃窗口）" : "";
         }
     }
 
@@ -502,8 +514,9 @@ public class AgentFollowUpService {
                     Map.of("query", query, "freshness", "week", "limit", 5), context);
             candidates.addAll(candidatesFrom(search));
         } catch (RuntimeException ex) {
+            RetryPlan retry = retryPlan(profile, event, now);
             finishWithoutPost(profile, event, token, checkId, now, localDate,
-                    AgentFollowCheck.Outcome.FAILED, "检索失败：" + brief(ex), retryAt(now, event),
+                    AgentFollowCheck.Outcome.FAILED, "检索失败：" + brief(ex) + retry.errorSuffix(), retry.at(),
                     AgentRun.Status.FAILED, 0, 0, model, modelNote);
             return;
         }
@@ -547,8 +560,9 @@ public class AgentFollowUpService {
         try {
             decision = planner.followUp(model, profile, eventBrief, existingBrief, materials);
         } catch (RuntimeException ex) {
+            RetryPlan retry = retryPlan(profile, event, now);
             finishWithoutPost(profile, event, token, checkId, now, localDate,
-                    AgentFollowCheck.Outcome.FAILED, "模型调用失败：" + brief(ex), retryAt(now, event),
+                    AgentFollowCheck.Outcome.FAILED, "模型调用失败：" + brief(ex) + retry.errorSuffix(), retry.at(),
                     AgentRun.Status.FAILED, 0, 0, model, modelNote);
             return;
         }
@@ -586,9 +600,19 @@ public class AgentFollowUpService {
                 cited.add(candidate);
             }
         }
+        // 发布时间早于首帖的旧文不能证明新进展：不计入新证据，也不参与双源印证
+        cited.removeIf(candidate -> FollowUpSourcePolicy.isStaleEvidence(candidate, root.getCreatedAt()));
         if (cited.isEmpty()) {
             finishWithoutPost(profile, event, token, checkId, now, localDate,
                     AgentFollowCheck.Outcome.UNVERIFIED, "未引用本次检索到的可靠来源",
+                    nextDaily(profile, event, now), AgentRun.Status.FAILED, tokensIn, tokensOut, model, modelNote);
+            return;
+        }
+        // 进展/终局发帖须有至少两个独立来源印证（不同可注册域名，子域名算同一来源），
+        // 且都通过可靠判定并被模型引用；单来源按 UNVERIFIED 处理，不发帖
+        if (FollowUpSourcePolicy.independentDomainCount(cited) < 2) {
+            finishWithoutPost(profile, event, token, checkId, now, localDate,
+                    AgentFollowCheck.Outcome.UNVERIFIED, "进展证据不足两个独立来源，未发帖",
                     nextDaily(profile, event, now), AgentRun.Status.FAILED, tokensIn, tokensOut, model, modelNote);
             return;
         }
@@ -652,8 +676,9 @@ public class AgentFollowUpService {
                     finalModel, finalModelNote));
         } catch (RuntimeException ex) {
             log.warn("AI 事件跟进：发布/回填失败，已回滚 eventId={} reason={}", event.getId(), brief(ex));
+            RetryPlan retry = retryPlan(profile, event, now);
             finishWithoutPost(profile, event, token, checkId, now, localDate,
-                    AgentFollowCheck.Outcome.FAILED, "发布跟进帖失败：" + brief(ex), retryAt(now, event),
+                    AgentFollowCheck.Outcome.FAILED, "发布跟进帖失败：" + brief(ex) + retry.errorSuffix(), retry.at(),
                     AgentRun.Status.FAILED, tokensIn, tokensOut, model, modelNote);
             return;
         }
@@ -981,8 +1006,15 @@ public class AgentFollowUpService {
             if (normalized == null || !seen.add(normalized)) {
                 continue;
             }
+            String published = text(map.get("publishedDate"));
+            if (published == null || published.isBlank()) {
+                published = text(map.get("pubdate"));
+            }
+            if (published == null || published.isBlank()) {
+                published = text(map.get("publishedAt"));
+            }
             candidates.add(new FollowUpSourcePolicy.Candidate(normalized,
-                    text(map.get("title")), text(map.get("snippet")), "", text(map.get("engine"))));
+                    text(map.get("title")), text(map.get("snippet")), "", text(map.get("engine")), published));
             if (candidates.size() >= MAX_MATERIAL_SOURCES) {
                 break;
             }
@@ -1105,12 +1137,30 @@ public class AgentFollowUpService {
         return next;
     }
 
-    private LocalDateTime retryAt(LocalDateTime now, AgentFollowEvent event) {
-        LocalDateTime retry = now.plusMinutes(RETRY_DELAY_MINUTES);
-        if (event.getExpiresAt() != null && !retry.isBefore(event.getExpiresAt())) {
-            return null;
+    /**
+     * 失败重试排期：连续失败次数由最近检查记录推导（本次失败尚未落库，故 +1），
+     * 任一次非 FAILED 检查（成功/无变化/未核实/跳过）都会中断连续失败、计数清零。
+     * 退避 30min → 1h → 2h → 4h → 8h 封顶；连续失败达到上限后暂停到次日活跃窗口，
+     * 次日若仍失败则继续按日暂停，不再高频重试烧 token。排期不越过事件到期时间。
+     */
+    private RetryPlan retryPlan(AgentProfile profile, AgentFollowEvent event, LocalDateTime now) {
+        int previous = 0;
+        for (AgentFollowCheck check : checkMapper.selectRecent(event.getId(), MAX_CONSECUTIVE_FAILURES + 8)) {
+            if (!AgentFollowCheck.Outcome.FAILED.name().equals(check.getOutcome())) {
+                break;
+            }
+            previous++;
         }
-        return retry;
+        int failures = previous + 1;
+        if (failures >= MAX_CONSECUTIVE_FAILURES) {
+            return new RetryPlan(nextDaily(profile, event, now), failures, true);
+        }
+        int delay = RETRY_BACKOFF_MINUTES[Math.min(failures - 1, RETRY_BACKOFF_MINUTES.length - 1)];
+        LocalDateTime retry = now.plusMinutes(delay);
+        if (event.getExpiresAt() != null && !retry.isBefore(event.getExpiresAt())) {
+            retry = null;
+        }
+        return new RetryPlan(retry, failures, false);
     }
 
     private boolean usableRoot(Post post, String agentId) {
