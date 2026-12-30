@@ -139,6 +139,9 @@ if errorlevel 1 (
   echo [提示] 本机模型端口 1234 未监听；如已使用阿里云百炼 API 可忽略，本地 LM Studio 才需要。
 )
 
+rem SearXNG (AI web search) must be up before backend serves agent tasks.
+if defined ISLES_PUBLIC call :ensure_searxng
+
 if defined ISLES_PUBLIC (
   echo.
   echo [0/4] 构建后端 jar 与前端候选，并发布到 .run\public-dist ...
@@ -482,6 +485,25 @@ set /a WAIT_TRY+=1
 if !WAIT_TRY! GEQ %~2 exit /b 1
 ping -n 3 127.0.0.1 >nul
 goto wait_http_loop
+
+rem Ensure SearXNG (WSL distro Isles-Search, 127.0.0.1:8888) is running.
+rem Idempotent: probe first, start via scheduled task only if down.
+rem Warn-only on failure so the public stack still comes up without search.
+:ensure_searxng
+curl -s -f -m 2 "http://127.0.0.1:8888/" >nul 2>&1
+if not errorlevel 1 (
+  echo [info] SearXNG already running on 127.0.0.1:8888, skipping start.
+  exit /b 0
+)
+echo [info] SearXNG not responding, starting via scheduled task Isles-Search-WSL ...
+schtasks /run /tn "Isles-Search-WSL" >nul 2>&1
+call :wait_http "http://127.0.0.1:8888/" 15
+if errorlevel 1 (
+  echo [warn] SearXNG did not become ready in time; continuing without web search.
+  exit /b 0
+)
+echo [ok] SearXNG ready on 127.0.0.1:8888.
+exit /b 0
 
 rem 记录端口监听进程 PID：%1=端口 %2=PID 文件
 :capture_pid
