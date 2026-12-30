@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { MoreFilled, Refresh, Search } from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -15,13 +15,14 @@ import {
   revokePenalty,
   unbanAdminUser,
   type AdminPenalty,
+  type AdminRole,
   type AdminUser,
   type AdminUserPage,
   type PenaltyType,
 } from './adminApi'
 import { resolveErrorMessage } from '@/api/client'
 import { formatDateTime } from '@/utils/format'
-import { hasPermission } from './adminPermissions'
+import { ADMIN_ROLE_LABEL_KEYS, hasPermission } from './adminPermissions'
 import { useAdminAccess } from '@/composables/useAdminAccess'
 import { useRequestSeq } from '@/composables/useRequestSeq'
 
@@ -87,6 +88,19 @@ function statusLabel(value?: string | null): string {
   return t('admin.penalty.statusActive')
 }
 
+function userStatusLabel(value?: string | null): string {
+  if (value === 'ACTIVE') return t('admin.users.normal')
+  if (value === 'BANNED' || value === 'DISABLED') return t('admin.users.disabled')
+  return t('common.unknown')
+}
+
+function platformRoleLabel(value?: string | null): string {
+  if (!value || value === 'USER') return t('admin.users.roleUser')
+  if (value === 'ADMIN') return t('admin.role.superAdmin')
+  const key = ADMIN_ROLE_LABEL_KEYS[value as AdminRole]
+  return key ? t(key) : t('common.unknown')
+}
+
 async function load(): Promise<void> {
   // 快速翻页/搜索时只认最后一次请求
   const seq = loadSeq.next()
@@ -121,7 +135,11 @@ async function toggleStatus(user: AdminUser): Promise<void> {
       ? t('admin.users.unbanConfirm', { name: user.nickname || user.username })
       : t('admin.users.banConfirm', { name: user.nickname || user.username }),
     banned ? t('admin.users.enableTitle') : t('admin.users.disableTitle'),
-    { type: 'warning' },
+    {
+      type: 'warning',
+      confirmButtonText: banned ? t('admin.channels.unban') : t('admin.users.disable'),
+      cancelButtonText: t('common.cancel'),
+    },
   ).catch(() => false)
   if (!confirmed) return
   try {
@@ -136,6 +154,11 @@ async function toggleStatus(user: AdminUser): Promise<void> {
   } catch (cause) {
     ElMessage.error(resolveErrorMessage(cause, t('admin.channels.actionFailed')))
   }
+}
+
+/** 行溢出菜单：禁用是危险操作，不常驻红色按钮，收进 ··· 里 */
+function onUserCommand(user: AdminUser, command: string | number | object): void {
+  if (command === 'toggle-status') void toggleStatus(user)
 }
 
 async function openPenalties(user: AdminUser): Promise<void> {
@@ -268,14 +291,14 @@ onMounted(load)
         <el-table-column :label="t('common.status')" width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'danger'" effect="plain">
-              {{ row.status }}
+              {{ userStatusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column :label="t('admin.users.role')" width="120">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.platformRole === 'ADMIN' ? 'warning' : 'info'" effect="plain">
-              {{ row.platformRole }}
+            <el-tag size="small" :type="row.platformRole && row.platformRole !== 'USER' ? 'warning' : 'info'" effect="plain">
+              {{ platformRoleLabel(row.platformRole) }}
             </el-tag>
           </template>
         </el-table-column>
@@ -287,15 +310,16 @@ onMounted(load)
             <el-button size="small" link type="primary" :disabled="!canPenalty" @click="openPenalties(row as AdminUser)">
               {{ t('admin.penalty.title') }}
             </el-button>
-            <el-button
-              size="small"
-              link
-              :type="row.status === 'BANNED' ? 'primary' : 'danger'"
-              :disabled="!canBan"
-              @click="toggleStatus(row as AdminUser)"
-            >
-              {{ row.status === 'BANNED' ? t('admin.channels.unban') : t('admin.users.disable') }}
-            </el-button>
+            <el-dropdown trigger="click" @command="(command) => onUserCommand(row as AdminUser, command)">
+              <el-button size="small" link :icon="MoreFilled" :aria-label="t('common.more')" />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="toggle-status" :disabled="!canBan">
+                    {{ row.status === 'BANNED' ? t('admin.channels.unban') : t('admin.users.disable') }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
@@ -317,7 +341,7 @@ onMounted(load)
         <UserAvatar :src="penaltyUser.avatarUrl" :name="penaltyUser.nickname || penaltyUser.username" :size="40" />
         <div>
           <p class="penalty-user__name">{{ penaltyUser.nickname || penaltyUser.username }}</p>
-          <p class="penalty-user__sub">@{{ penaltyUser.username }} · {{ penaltyUser.id }}</p>
+          <p class="penalty-user__sub">@{{ penaltyUser.username }}</p>
         </div>
       </div>
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Refresh } from '@element-plus/icons-vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -84,6 +84,12 @@ async function changeDays(days: number): Promise<void> {
 }
 
 async function removeKeyword(item: AdminHotKeyword): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(
+    t('admin.trend.keywordDeleteConfirm', { keyword: item.keyword }),
+    t('admin.trend.hotKeywords'),
+    { type: 'warning', confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel') },
+  ).catch(() => false)
+  if (!confirmed) return
   try {
     await deleteAdminHotKeyword(item.id)
     hotKeywords.value = hotKeywords.value.filter((entry) => entry.id !== item.id)
@@ -148,7 +154,6 @@ onMounted(load)
             <el-button
               size="small"
               link
-              type="danger"
               :icon="Delete"
               :disabled="!canRemoveKeyword"
               @click="removeKeyword(item)"

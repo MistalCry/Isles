@@ -59,7 +59,9 @@ describe('MyPostsView 编辑时间与引用', () => {
   })
 
   it('列表展示编辑时间、手动引用与后续进展分组，并保留编辑入口', async () => {
-    const wrapper = mount(MyPostsView, { global: { stubs: { 'el-pagination': true } } })
+    const wrapper = mount(MyPostsView, {
+      global: { stubs: { 'el-pagination': true, 'el-dropdown': true, 'el-dropdown-menu': true, 'el-dropdown-item': true } },
+    })
     await flushPromises()
 
     expect(wrapper.text()).toContain('编辑于')
@@ -72,6 +74,9 @@ describe('MyPostsView 编辑时间与引用', () => {
     expect(followUpGroup.get('.post-ref--unavailable').text()).toContain('后续帖当前不可见或已删除')
     expect(wrapper.text()).not.toContain('不应出现')
     expect(wrapper.text()).not.toContain('泄露后续')
+
+    // 删除收进溢出菜单，不再常驻红色按钮
+    expect(wrapper.findAll('button').some((button) => button.text().trim() === '删除')).toBe(false)
 
     const edit = wrapper.findAll('button').find((button) => button.text().trim() === '编辑')
     await edit!.trigger('click')

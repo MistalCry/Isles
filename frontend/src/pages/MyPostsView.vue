@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatDotRound, Delete, EditPen, Star, View } from '@element-plus/icons-vue'
+import { ChatDotRound, Delete, EditPen, MoreFilled, Star, View } from '@element-plus/icons-vue'
 import { usersApi } from '@/api'
 import { http, resolveErrorMessage } from '@/api/client'
 import { useRequestSeq } from '@/composables/useRequestSeq'
@@ -101,6 +101,11 @@ async function deletePost(post: Post): Promise<void> {
   }
 }
 
+/** 卡片溢出菜单：删除是危险操作，不常驻红色按钮，收进 ··· 里 */
+function onPostCommand(post: Post, command: string | number | object): void {
+  if (command === 'delete') void deletePost(post)
+}
+
 function changePage(next: number): void {
   page.value = next
   void load()
@@ -177,16 +182,22 @@ onMounted(() => {
         <div class="my-posts__actions">
           <el-button text size="small" @click="openPost(post)">{{ t('myPosts.view') }}</el-button>
           <el-button text size="small" :icon="EditPen" @click="editPost(post)">{{ t('common.edit') }}</el-button>
-          <el-button
-            text
-            size="small"
-            type="danger"
-            :icon="Delete"
-            :loading="deletingId === post.id"
-            @click="deletePost(post)"
-          >
-            {{ t('common.delete') }}
-          </el-button>
+          <el-dropdown trigger="click" @command="(command) => onPostCommand(post, command)">
+            <el-button
+              text
+              size="small"
+              :icon="MoreFilled"
+              :loading="deletingId === post.id"
+              :aria-label="t('common.more')"
+            />
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="delete" :icon="Delete" :disabled="deletingId === post.id">
+                  {{ t('common.delete') }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </li>
     </ul>

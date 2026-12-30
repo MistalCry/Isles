@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
       <el-button size="small" :icon="Picture" :loading="loadingImage" :disabled="disabled" @click="triggerPick">
         {{ modelValue ? t('media.crop.change') : resolvedLabel }}
       </el-button>
-      <el-button v-if="modelValue && !disabled" size="small" text type="danger" @click="clearImage">{{ t('common.remove') }}</el-button>
+      <el-button v-if="modelValue && !disabled" size="small" text @click="clearImage">{{ t('common.remove') }}</el-button>
     </div>
     <input ref="fileInput" type="file" :accept="IMAGE_ACCEPT" class="visually-hidden" @change="handleFileChange" />
 
