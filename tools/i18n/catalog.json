@@ -2624,7 +2624,7 @@
     "Failed to load channel info"
   ],
   "manage.boards.subtitle": [
-    "创建、重命名、排序与删除板块（FR-BOARD-02）",
+    "创建、重命名、排序与删除板块",
     "Create, rename, reorder and delete boards"
   ],
   "manage.boards.create": [
@@ -2676,7 +2676,7 @@
     "{n} posts"
   ],
   "manage.content.subtitle": [
-    "筛选、置顶、精华、删除与批量操作（FR-MGR-05）",
+    "筛选、置顶、精华、删除与批量操作",
     "Filter, pin, feature, delete and bulk actions"
   ],
   "manage.content.bulkPin": [
@@ -2880,8 +2880,8 @@
     "Loading overview…"
   ],
   "manage.logs.subtitle": [
-    "频道内全部写操作与管理操作审计（FR-MGR-07）",
-    "Audit of all write and admin actions"
+    "查看频道内的管理操作记录",
+    "See recent management actions in this channel"
   ],
   "manage.logs.actionPostCreate": [
     "发帖",
@@ -2964,7 +2964,7 @@
     "Details"
   ],
   "manage.members.subtitle": [
-    "成员搜索、身份组创建与权限分配、禁言与移除（FR-MGR-09）",
+    "成员搜索、身份组创建与权限分配、禁言与移除",
     "Search members, manage roles, mutes and removal"
   ],
   "manage.members.noPermissions": [
@@ -3008,7 +3008,7 @@
     "Channel ID: {id} · Created {date}"
   ],
   "manage.reports.subtitle": [
-    "频道内帖子/评论举报的处置（FR-ITR-03）",
+    "处理频道内帖子与评论的举报",
     "Handle reports on posts and comments"
   ],
   "manage.reports.submit": [
@@ -4320,7 +4320,7 @@
     "Platform overview"
   ],
   "admin.overview.subtitle": [
-    "全站规模与今日活跃的近似统计（FR-PADM-03）",
+    "全站规模与今日活跃情况",
     "Site-wide scale and today's activity"
   ],
   "admin.overview.users": [
@@ -4364,12 +4364,12 @@
     "Pending reports"
   ],
   "admin.overview.pendingHint": [
-    "PENDING 状态",
-    "Status PENDING"
+    "等待管理员处理",
+    "Awaiting admin review"
   ],
   "admin.overview.reportsNotReady": [
-    "举报表尚未就绪（等待 V2 迁移）",
-    "Reports table not ready yet (V2 migration)"
+    "举报数据暂不可用",
+    "Report data unavailable"
   ],
   "admin.overview.loadFailed": [
     "平台数据加载失败",
@@ -4392,7 +4392,7 @@
     "Reports"
   ],
   "admin.reports.subtitle": [
-    "处理社区举报（驳回 / 处置完成）；数据来自 reports 表",
+    "处理社区举报（驳回 / 处置完成）",
     "Handle community reports"
   ],
   "admin.reports.handle": [
@@ -4416,16 +4416,16 @@
     "Failed to handle report"
   ],
   "admin.reports.source": [
-    "reports（V2 迁移）",
-    "reports (V2)"
+    "举报数据",
+    "report data"
   ],
   "admin.reports.notReady": [
-    "举报数据尚未就绪",
-    "Reports data not ready"
+    "举报数据暂不可用",
+    "Reports unavailable for now"
   ],
   "admin.reports.notReadyHint": [
-    "reports 表由 WP1（V2 迁移）创建，当前接口已按契约预留：表就绪后举报列表与处置会自动可用，无需改动前端。",
-    "The reports table comes from the V2 migration; the API is already wired and will work once it lands."
+    "举报数据准备好后，这里会自动显示。",
+    "Reports will appear here once the data is ready."
   ],
   "admin.reports.doneStatus": [
     "已处置",
@@ -6832,8 +6832,8 @@
     "My posts"
   ],
   "myPosts.subtitle": [
-    "你发布过的全部帖子，按时间倒序。",
-    "Everything you've published, newest first."
+    "你发布过的全部帖子。",
+    "All posts you have published."
   ],
   "myPosts.allChannels": [
     "全部频道",
@@ -7574,5 +7574,281 @@
   "post.detail.editTypeAdmin": [
     "管理员编辑",
     "Admin edit"
+  ],
+  "admin.settings.dangerZone": [
+    "关键开关",
+    "Critical switches"
+  ],
+  "admin.settings.navLabel": [
+    "设置分组",
+    "Setting groups"
+  ],
+  "admin.settings.searchPlaceholder": [
+    "搜索设置（名称 / 说明 / 键名）",
+    "Search settings"
+  ],
+  "admin.settings.searchResults": [
+    "搜索结果",
+    "Matches"
+  ],
+  "admin.settings.unsavedTitle": [
+    "未保存的更改",
+    "Unsaved changes"
+  ],
+  "admin.settings.unsavedCount": [
+    "有未保存的更改",
+    "Unsaved changes"
+  ],
+  "admin.settings.discard": [
+    "放弃更改",
+    "Discard"
+  ],
+  "admin.settings.unsavedLeave": [
+    "有未保存的更改，确定离开吗？",
+    "You have unsaved changes. Leave without saving?"
+  ],
+  "admin.settings.dangerConfirm": [
+    "这是关键开关，保存后立即生效，确定更改吗？",
+    "This is a critical switch and takes effect on save. Continue?"
+  ],
+  "admin.settings.subgroup.quota": [
+    "用量与配额",
+    "Usage & quotas"
+  ],
+  "admin.settings.subgroup.search": [
+    "联网搜索",
+    "Web search"
+  ],
+  "admin.settings.subgroup.assistant": [
+    "频道助手与跟进",
+    "Assistant & follow-up"
+  ],
+  "admin.settings.subgroup.agent": [
+    "AI 代理行为",
+    "Agent behavior"
+  ],
+  "admin.settings.subgroup.model": [
+    "模型调用",
+    "Model calls"
+  ],
+  "admin.settings.option.REVIEW": [
+    "只记录不阻断",
+    "Record only"
+  ],
+  "admin.settings.option.MASK": [
+    "替换为 ***",
+    "Mask with ***"
+  ],
+  "admin.settings.option.BLOCK": [
+    "拒绝发布",
+    "Block publishing"
+  ],
+  "admin.settings.option.NONE": [
+    "不联网（仅站内）",
+    "Off (site only)"
+  ],
+  "admin.settings.option.AUTO": [
+    "自动选择",
+    "Auto"
+  ],
+  "admin.settings.option.SEARXNG": [
+    "SearXNG 自建搜索",
+    "SearXNG (self-hosted)"
+  ],
+  "common.groupBasic": [
+    "基本",
+    "Basics"
+  ],
+  "common.groupAdvanced": [
+    "高级",
+    "Advanced"
+  ],
+  "common.unsavedChanges": [
+    "有未保存的更改",
+    "Unsaved changes"
+  ],
+  "common.discardChangesTitle": [
+    "放弃未保存的更改？",
+    "Discard unsaved changes?"
+  ],
+  "common.discardChangesHint": [
+    "未保存的更改将丢失。",
+    "Your unsaved changes will be lost."
+  ],
+  "common.discard": [
+    "放弃",
+    "Discard"
+  ],
+  "common.keepEditing": [
+    "继续编辑",
+    "Keep editing"
+  ],
+  "admin.agents.groupPersona": [
+    "人设风格",
+    "Persona style"
+  ],
+  "admin.agents.groupRuntime": [
+    "运行与限额",
+    "Runtime & limits"
+  ],
+  "admin.agents.groupScope": [
+    "范围与工具",
+    "Scope & tools"
+  ],
+  "admin.agents.groupBasicDesc": [
+    "展示名、简介与所用模型。",
+    "Display name, bio and model."
+  ],
+  "admin.agents.groupPersonaDesc": [
+    "兴趣与语气决定它聊什么、怎么聊。",
+    "Interests and tone shape what it talks about and how."
+  ],
+  "admin.agents.groupRuntimeDesc": [
+    "活跃时段与每日产出上限。",
+    "Active hours and daily output limits."
+  ],
+  "admin.agents.groupScopeDesc": [
+    "允许活动的频道与可用的工具。",
+    "Allowed channels and available tools."
+  ],
+  "admin.aiModels.groupCapabilities": [
+    "能力",
+    "Capabilities"
+  ],
+  "admin.aiModels.groupBasicDesc": [
+    "展示名、模型与连接信息，必填项都在这一组。",
+    "Display name, model and connection info. Required fields are here."
+  ],
+  "admin.aiModels.groupCapabilitiesDesc": [
+    "视觉、深度思考与工具调用等能力开关。",
+    "Vision, deep thinking and tool-calling switches."
+  ],
+  "admin.aiModels.groupSearchDesc": [
+    "联网搜索的开关与策略。",
+    "Web search switch and strategy."
+  ],
+  "admin.aiModels.groupAdvancedDesc": [
+    "超时与输出长度，一般不用改。",
+    "Timeout and output length; rarely needs changes."
+  ],
+  "admin.aiModels.searchPlaceholder": [
+    "搜索展示名、模型 ID 或服务地址",
+    "Search name, model ID or service URL"
+  ],
+  "admin.aiModels.noMatch": [
+    "没有符合条件的模型",
+    "No matching models"
+  ],
+  "admin.aiModels.noMatchHint": [
+    "换个关键词或状态筛选试试。",
+    "Try another keyword or status filter."
+  ],
+  "assistant.page.identityDesc": [
+    "助手的名字、头像与设定。",
+    "The assistant's name, avatar and persona."
+  ],
+  "assistant.page.tasksDesc": [
+    "自动任务开关与频率限额。",
+    "Automatic task switches and frequency limits."
+  ],
+  "search.resultCount": [
+    "{n} 条结果",
+    "{n} results"
+  ],
+  "myChannels.searchPlaceholder": [
+    "搜索我的频道",
+    "Search my channels"
+  ],
+  "myChannels.sortJoined": [
+    "最近加入",
+    "Recently joined"
+  ],
+  "myChannels.sortName": [
+    "按名称",
+    "By name"
+  ],
+  "myChannels.sortPosts": [
+    "按帖子数",
+    "By posts"
+  ],
+  "myChannels.count": [
+    "共 {n} 个频道",
+    "{n} channels"
+  ],
+  "myChannels.noMatch": [
+    "没有匹配的频道",
+    "No matching channels"
+  ],
+  "friends.searchPlaceholder": [
+    "搜索好友昵称 / 用户名",
+    "Search friends by name / username"
+  ],
+  "friends.sortDefault": [
+    "默认排序",
+    "Default"
+  ],
+  "friends.sortName": [
+    "按名称",
+    "By name"
+  ],
+  "friends.sortSince": [
+    "按成为好友时间",
+    "By friendship date"
+  ],
+  "friends.count": [
+    "共 {n} 人",
+    "{n} people"
+  ],
+  "friends.noMatch": [
+    "没有匹配的好友",
+    "No matching friends"
+  ],
+  "myPosts.searchPlaceholder": [
+    "搜索标题或正文",
+    "Search title or content"
+  ],
+  "myPosts.sortLatest": [
+    "最新发布",
+    "Newest first"
+  ],
+  "myPosts.sortOldest": [
+    "最早发布",
+    "Oldest first"
+  ],
+  "myPosts.sortViews": [
+    "浏览最多",
+    "Most viewed"
+  ],
+  "myPosts.sortComments": [
+    "评论最多",
+    "Most commented"
+  ],
+  "myPosts.clearFilters": [
+    "清除筛选",
+    "Clear filters"
+  ],
+  "myPosts.hiddenHint": [
+    "该帖已被下架，仅你自己可见。",
+    "This post was taken down and is only visible to you."
+  ],
+  "ai.sourcesExpandAll": [
+    "展开全部 {n} 条来源",
+    "Show all {n} sources"
+  ],
+  "ai.sourcesCollapse": [
+    "收起来源",
+    "Show fewer sources"
+  ],
+  "ai.citationSource": [
+    "来源 {n}",
+    "Source {n}"
+  ],
+  "ai.citationInternal": [
+    "站内帖子",
+    "Island post"
+  ],
+  "ai.citationExternal": [
+    "外部链接",
+    "External link"
   ]
 }
