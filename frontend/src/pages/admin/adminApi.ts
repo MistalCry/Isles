@@ -139,6 +139,8 @@ export interface AdminSettingItem {
   minValue?: number | null
   maxValue?: number | null
   allowedValues?: string[] | null
+  subgroup?: string | null
+  dangerous?: boolean
 }
 
 export interface AdminSettingGroup {

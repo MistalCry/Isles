@@ -37,7 +37,9 @@ public final class PlatformSettingDtos {
             String description,
             Integer minValue,
             Integer maxValue,
-            List<String> allowedValues) {
+            List<String> allowedValues,
+            String subgroup,
+            boolean dangerous) {
     }
 
     public record SettingGroupView(String group, String label, List<SettingItem> items) {

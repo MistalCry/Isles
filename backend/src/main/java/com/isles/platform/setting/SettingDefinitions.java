@@ -6,6 +6,7 @@ import com.isles.common.error.ErrorCode;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 平台配置注册表（docs/11 §2.2）：所有可配置项在此声明，是默认值与校验规则的唯一事实来源。
@@ -21,7 +22,37 @@ public final class SettingDefinitions {
 
     private static final int MAX_TEXT_LENGTH = 2000;
 
-    private static final List<SettingDefinition> ALL = List.of(
+    /** AI 组 22 项的子组归类（后台信息架构）：键 → 子组键，未列出的不分子组。 */
+    private static final Map<String, String> SUBGROUPS = Map.ofEntries(
+            Map.entry("ai.qa.dailyQuota", "quota"),
+            Map.entry("ai.qa.maxConcurrent", "quota"),
+            Map.entry("agent.dailyPostLimit", "quota"),
+            Map.entry("agent.dailyTokenBudget", "quota"),
+            Map.entry("agent.search.provider", "search"),
+            Map.entry("agent.search.paidDaily", "search"),
+            Map.entry("agent.search.perActor", "search"),
+            Map.entry("agent.search.monthlyYuan", "search"),
+            Map.entry("agent.search.resultLimit", "search"),
+            Map.entry("agent.search.baseUrl", "search"),
+            Map.entry("agent.search.engines", "search"),
+            Map.entry("agent.search.dailyQuota", "search"),
+            Map.entry("agent.search.timeoutSeconds", "search"),
+            Map.entry("ai.assistant.schedulerEnabled", "assistant"),
+            Map.entry("agent.followUp.enabled", "assistant"),
+            Map.entry("agent.enabled", "agent"),
+            Map.entry("agent.twoPhaseEnabled", "agent"),
+            Map.entry("agent.researchFirst", "agent"),
+            Map.entry("agent.minPostIntervalMinutes", "agent"),
+            Map.entry("agent.minCommentIntervalMinutes", "agent"),
+            Map.entry("ai.default.timeoutSeconds", "model"),
+            Map.entry("agent.plannerMaxTokens", "model"));
+
+    /** 关键开关：后台置顶醒目区 + 变更二次确认。 */
+    private static final Set<String> DANGEROUS = Set.of(
+            "agent.enabled",
+            "auth.register.enabled");
+
+    private static final List<SettingDefinition> ALL = applyMeta(List.of(
             // ---- 站点信息 ----
             text("site.name", SettingGroup.SITE, "站点名称", "群岛", true,
                     "显示在浏览器标题、侧边栏与分享卡片上", 1, 40),
@@ -120,7 +151,15 @@ public final class SettingDefinitions {
                     "关闭后前台不展示公告条"),
             bool("ops.search.hotKeywordsEnabled", SettingGroup.OPS, "展示搜索热词", "true", true,
                     "关闭后搜索页不展示热词")
-    );
+    ));
+
+    private static List<SettingDefinition> applyMeta(List<SettingDefinition> definitions) {
+        return definitions.stream()
+                .map(d -> new SettingDefinition(d.key(), d.group(), d.label(), d.type(), d.defaultValue(),
+                        d.publicVisible(), d.description(), d.minValue(), d.maxValue(), d.allowedValues(),
+                        SUBGROUPS.get(d.key()), DANGEROUS.contains(d.key())))
+                .toList();
+    }
 
     private static final Map<String, SettingDefinition> BY_KEY;
 
@@ -160,27 +199,27 @@ public final class SettingDefinitions {
     private static SettingDefinition text(String key, SettingGroup group, String label, String defaultValue,
                                           boolean publicVisible, String description, int minLength, int maxLength) {
         return new SettingDefinition(key, group.key(), label, SettingType.STRING, defaultValue, publicVisible,
-                description, minLength, Math.min(maxLength, MAX_TEXT_LENGTH), List.of());
+                description, minLength, Math.min(maxLength, MAX_TEXT_LENGTH), List.of(), null, false);
     }
 
     private static SettingDefinition number(String key, SettingGroup group, String label, String defaultValue,
                                             boolean publicVisible, String description, int min, int max) {
         return new SettingDefinition(key, group.key(), label, SettingType.INT, defaultValue, publicVisible,
-                description, min, max, List.of());
+                description, min, max, List.of(), null, false);
     }
 
     /**
-     * 枚举型文本配置：{@code type=STRING} + {@code allowedValues} 白名单，后台渲染为下拉框。
+     * 枚举型配置：{@code type=ENUM} + {@code allowedValues} 白名单，后台渲染为下拉框。
      */
     private static SettingDefinition option(String key, SettingGroup group, String label, String defaultValue,
                                             boolean publicVisible, String description, List<String> allowedValues) {
-        return new SettingDefinition(key, group.key(), label, SettingType.STRING, defaultValue, publicVisible,
-                description, null, null, allowedValues);
+        return new SettingDefinition(key, group.key(), label, SettingType.ENUM, defaultValue, publicVisible,
+                description, null, null, allowedValues, null, false);
     }
 
     private static SettingDefinition bool(String key, SettingGroup group, String label, String defaultValue,
                                           boolean publicVisible, String description) {
         return new SettingDefinition(key, group.key(), label, SettingType.BOOL, defaultValue, publicVisible,
-                description, null, null, List.of("true", "false"));
+                description, null, null, List.of("true", "false"), null, false);
     }
 }

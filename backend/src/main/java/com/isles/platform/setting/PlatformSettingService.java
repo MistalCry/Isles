@@ -332,6 +332,9 @@ public class PlatformSettingService {
                 }
                 value = value.toLowerCase(Locale.ROOT);
             }
+            case ENUM -> {
+                // 取值合法性由下方 allowedValues 白名单统一校验
+            }
             case JSON -> {
                 try {
                     jsonSupport.fromJson(value, Object.class);
@@ -368,7 +371,9 @@ public class PlatformSettingService {
                 definition.description(),
                 definition.minValue(),
                 definition.maxValue(),
-                definition.allowedValues());
+                definition.allowedValues(),
+                definition.subgroup(),
+                definition.dangerous());
     }
 
     private Map<String, Object> changeDetail(String key, String oldValue, String newValue) {

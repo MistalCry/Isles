@@ -17,6 +17,9 @@ public enum SettingType {
     /** 布尔（后台渲染开关）。 */
     BOOL,
 
+    /** 枚举（后台渲染下拉框，取值必须命中 allowedValues）。 */
+    ENUM,
+
     /** JSON 文本，写入前校验可解析。 */
     JSON
 }

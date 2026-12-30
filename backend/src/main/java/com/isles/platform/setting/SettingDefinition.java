@@ -18,6 +18,8 @@ import java.util.List;
  * @param minValue      INT 为最小值；STRING 为最小长度；null 表示不限制
  * @param maxValue      INT 为最大值；STRING 为最大长度；null 表示不限制
  * @param allowedValues 非空时值必须命中其中之一（枚举型配置）
+ * @param subgroup      组内子组键（如 AI 组的 search / quota），null 表示不分子组；仅后台信息架构用
+ * @param dangerous     关键/危险开关：后台置顶醒目区展示，变更需二次确认
  */
 public record SettingDefinition(
         String key,
@@ -29,7 +31,9 @@ public record SettingDefinition(
         String description,
         Integer minValue,
         Integer maxValue,
-        List<String> allowedValues) {
+        List<String> allowedValues,
+        String subgroup,
+        boolean dangerous) {
 
     public SettingDefinition {
         allowedValues = allowedValues == null ? List.of() : List.copyOf(allowedValues);

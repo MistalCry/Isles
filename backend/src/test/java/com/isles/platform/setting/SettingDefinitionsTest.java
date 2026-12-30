@@ -46,6 +46,9 @@ class SettingDefinitionsTest {
                                 .isLessThanOrEqualTo(definition.maxValue());
                     }
                 }
+                case ENUM -> assertThat(definition.allowedValues())
+                        .as("枚举默认值必须命中白名单: %s", definition.key())
+                        .contains(definition.defaultValue());
                 case JSON -> assertThat(definition.defaultValue()).isNotBlank();
             }
         }
@@ -71,5 +74,18 @@ class SettingDefinitionsTest {
         assertThat(publicKeys).contains("site.name", "auth.register.enabled");
         // 敏感/内部配置不得公开
         assertThat(publicKeys).doesNotContain("auth.password.minLength", "ai.qa.dailyQuota");
+    }
+
+    @Test
+    void should_classify_ai_items_into_subgroups_and_mark_dangerous_switches() {
+        var ai = SettingDefinitions.all().stream()
+                .filter(d -> d.group().equals(SettingGroup.AI.key()))
+                .toList();
+        assertThat(ai).hasSize(22);
+        assertThat(ai).allSatisfy(d -> assertThat(d.subgroup()).as("AI 项必须有子组: %s", d.key()).isNotBlank());
+        assertThat(SettingDefinitions.require("agent.enabled").dangerous()).isTrue();
+        assertThat(SettingDefinitions.require("auth.register.enabled").dangerous()).isTrue();
+        assertThat(SettingDefinitions.require("content.sensitiveWord.mode").type()).isEqualTo(SettingType.ENUM);
+        assertThat(SettingDefinitions.require("agent.search.provider").type()).isEqualTo(SettingType.ENUM);
     }
 }

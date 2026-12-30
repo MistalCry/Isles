@@ -11,6 +11,14 @@ const mocks = vi.hoisted(() => ({
   resetAdminSetting: vi.fn(),
   listAdminSettingHistory: vi.fn(),
   loadSite: vi.fn(),
+  confirm: vi.fn(),
+}))
+
+vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
+
+vi.mock('element-plus', () => ({
+  ElMessage: { success: vi.fn(), error: vi.fn() },
+  ElMessageBox: { confirm: mocks.confirm },
 }))
 
 vi.mock('@/stores/site', () => ({
@@ -35,7 +43,8 @@ import AdminSettingsView from '@/pages/admin/AdminSettingsView.vue'
 const stubs = {
   'el-switch': {
     props: ['modelValue', 'disabled'],
-    template: '<span class="el-switch-stub" :data-value="String(modelValue)" :data-disabled="String(!!disabled)" />',
+    emits: ['update:modelValue'],
+    template: '<button class="el-switch-stub" :data-value="String(modelValue)" :data-disabled="String(!!disabled)" @click="$emit(\'update:modelValue\', !modelValue)" />',
   },
   'el-select': {
     props: ['modelValue', 'disabled'],
@@ -149,6 +158,8 @@ describe('AdminSettingsView 配置中心', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.listAdminSettings.mockResolvedValue(GROUPS)
+    mocks.confirm.mockResolvedValue(undefined)
+    window.history.replaceState(null, '', '/admin/settings')
   })
 
   it('按后端 type 渲染 4 种控件：BOOL→开关、ENUM→下拉、INT→数字框、STRING→文本框', async () => {
@@ -254,13 +265,98 @@ describe('AdminSettingsView 配置中心', () => {
     const wrapper = await mountView(WRITER)
     expect(wrapper.find('.admin-settings__readonly').exists()).toBe(false)
 
-    const saveAll = wrapper.findAll('button').find((item) => item.text().includes('保存全部'))
-    expect(saveAll).toBeTruthy()
-    expect(saveAll!.attributes('disabled')).toBeDefined()
+    // 统一保存：无改动时不出现保存条，改动后才出现
+    expect(wrapper.find('.settings-savebar').exists()).toBe(false)
 
     await rowOf(wrapper, 'site.name').find('.el-input-stub').setValue('群岛新名')
     const after = wrapper.findAll('button').find((item) => item.text().includes('保存全部'))
     expect(after!.text()).toContain('(1)')
     expect(after!.attributes('disabled')).toBeUndefined()
+  })
+
+  it('左侧分组导航只展示当前组，点击切换并写入 URL', async () => {
+    mocks.identity.value = WRITER
+    const item = (key: string, label: string) => ({
+      key, group: 'x', label, type: 'STRING', value: 'v', defaultValue: 'v',
+      overridden: false, publicVisible: false, allowedValues: [],
+    })
+    mocks.listAdminSettings.mockResolvedValue([
+      { group: 'site', label: '站点信息', items: [item('site.name', '站点名称')] },
+      { group: 'ai', label: 'AI 能力', items: [item('ai.x', 'AI 项')] },
+    ])
+    const wrapper = mount(AdminSettingsView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.findAll('.setting-row')).toHaveLength(1)
+    expect(wrapper.text()).toContain('站点名称')
+    expect(wrapper.text()).not.toContain('AI 项')
+
+    const nav = wrapper.findAll('.settings-nav__item')
+    expect(nav).toHaveLength(2)
+    await nav[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('AI 项')
+    expect(window.location.search).toContain('group=ai')
+    expect(wrapper.findAll('.settings-nav__item')[1].classes()).toContain('is-active')
+  })
+
+  it('搜索跨组过滤并高亮命中，旧后端 STRING+白名单也渲染下拉', async () => {
+    mocks.identity.value = WRITER
+    mocks.listAdminSettings.mockResolvedValue([
+      { group: 'content', label: '内容策略', items: [{
+        key: 'content.sensitiveWord.mode', group: 'content', label: '敏感词处理方式', type: 'STRING',
+        value: 'REVIEW', defaultValue: 'REVIEW', overridden: false, publicVisible: false,
+        description: '命中词处理', allowedValues: ['REVIEW', 'MASK', 'BLOCK'],
+      }] },
+      { group: 'site', label: '站点信息', items: [{
+        key: 'site.name', group: 'site', label: '站点名称', type: 'STRING', value: '群岛',
+        defaultValue: '群岛', overridden: false, publicVisible: true, allowedValues: [],
+      }] },
+    ])
+    const wrapper = mount(AdminSettingsView, { global: { stubs } })
+    await flushPromises()
+    await wrapper.find('.admin-settings__search').setValue('敏感词')
+    await flushPromises()
+    expect(wrapper.findAll('.setting-row')).toHaveLength(1)
+    expect(wrapper.find('mark').text()).toBe('敏感词')
+    expect(wrapper.find('.el-select-stub').exists()).toBe(true)
+    expect(wrapper.findAll('.el-option-stub').map((i) => i.text())).toEqual(['只记录不阻断', '替换为 ***', '拒绝发布'])
+  })
+
+  it('关键开关置顶独立区，切换需二次确认；AI 子组标题渲染', async () => {
+    mocks.identity.value = WRITER
+    mocks.listAdminSettings.mockResolvedValue([
+      { group: 'ai', label: 'AI 能力', items: [
+        { key: 'agent.enabled', group: 'ai', label: 'AI 代理总开关', type: 'BOOL', value: 'false',
+          defaultValue: 'false', overridden: false, publicVisible: false, allowedValues: [], subgroup: 'agent', dangerous: true },
+        { key: 'agent.search.provider', group: 'ai', label: '联网搜索', type: 'ENUM', value: 'NONE',
+          defaultValue: 'NONE', overridden: false, publicVisible: false, allowedValues: ['NONE', 'AUTO'], subgroup: 'search' },
+      ] },
+    ])
+    const wrapper = mount(AdminSettingsView, { global: { stubs } })
+    await flushPromises()
+    // 默认落在关键开关区
+    expect(wrapper.find('.settings-group--danger').exists()).toBe(true)
+    expect(wrapper.text()).toContain('AI 代理总开关')
+    expect(wrapper.text()).not.toContain('联网搜索')
+
+    await wrapper.find('.el-switch-stub').trigger('click')
+    await flushPromises()
+    expect(mocks.confirm).toHaveBeenCalled()
+    expect(wrapper.find('.settings-savebar').exists()).toBe(true)
+    const nav = wrapper.findAll('.settings-nav__item')
+    await nav[1].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.settings-subgroup').text()).toBe('联网搜索')
+    expect(wrapper.text()).toContain('联网搜索')
+  })
+
+  it('放弃改动清空草稿并隐藏保存条', async () => {
+    const wrapper = await mountView(WRITER)
+    await rowOf(wrapper, 'site.name').find('.el-input-stub').setValue('新名')
+    expect(wrapper.find('.settings-savebar').exists()).toBe(true)
+    const discard = wrapper.findAll('.settings-savebar button').find((b) => b.text().includes('放弃更改'))!
+    await discard.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.settings-savebar').exists()).toBe(false)
   })
 })
