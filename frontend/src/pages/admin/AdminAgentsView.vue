@@ -111,6 +111,36 @@ const form = ref({
   toolsEnabled: [] as string[],
 })
 
+/** 编辑抽屉分组 tab；校验错误时切回出错组并在 tab 上打点 */
+const editTab = ref('basic')
+const errorTab = ref<string | null>(null)
+/** 打开抽屉时的表单快照，用于脏标记与放弃确认 */
+const formSnapshot = ref('')
+const isDirty = computed(
+  () => editOpen.value && formSnapshot.value !== '' && JSON.stringify(form.value) !== formSnapshot.value,
+)
+
+async function confirmDiscard(): Promise<boolean> {
+  if (!isDirty.value) return true
+  return ElMessageBox.confirm(t('common.discardChangesHint'), t('common.discardChangesTitle'), {
+    type: 'warning',
+    confirmButtonText: t('common.discard'),
+    cancelButtonText: t('common.keepEditing'),
+  })
+    .then(() => true)
+    .catch(() => false)
+}
+
+async function requestCloseEdit(): Promise<void> {
+  if (await confirmDiscard()) editOpen.value = false
+}
+
+function handleEditBeforeClose(done: () => void): void {
+  void confirmDiscard().then((ok) => {
+    if (ok) done()
+  })
+}
+
 const channels = ref<AdminChannel[]>([])
 const channelsLoading = ref(false)
 
@@ -457,6 +487,9 @@ async function openEdit(agent: AgentUser): Promise<void> {
     toolsEnabled: agent.profile.toolsEnabled.filter((name) => TOOLS.includes(name)),
   }
   formError.value = null
+  editTab.value = 'basic'
+  errorTab.value = null
+  formSnapshot.value = JSON.stringify(form.value)
   editOpen.value = true
   void loadChannels()
   void loadModels()
@@ -474,13 +507,18 @@ async function saveProfile(): Promise<void> {
   if (!editing.value) return
   if (!form.value.displayName.trim()) {
     formError.value = t('admin.agents.displayNameRequired')
+    errorTab.value = 'basic'
+    editTab.value = 'basic'
     return
   }
   const invalid = form.value.activeHours.find(([start, end]) => !(end > start))
   if (invalid) {
     formError.value = t('admin.agents.hourRangeInvalid')
+    errorTab.value = 'runtime'
+    editTab.value = 'runtime'
     return
   }
+  errorTab.value = null
   saving.value = true
   formError.value = null
   const profile: AgentProfile = {
@@ -509,6 +547,7 @@ async function saveProfile(): Promise<void> {
     // 直接用刚提交的表单值就地更新该行，统计类字段保留列表里的旧值。
     applySavedRow(profile, savedModelId)
     ElMessage.success(t('admin.agents.saved'))
+    formSnapshot.value = JSON.stringify(form.value)
     editOpen.value = false
   } catch (cause) {
     formError.value = resolveErrorMessage(cause, t('admin.agents.saveFailed'))
@@ -738,7 +777,9 @@ onMounted(() => {
         <span v-if="dailyPostLimit > 0" class="muted admin-agents__quota">
           {{ t('admin.agents.quota', { posts: dailyPostLimit, tokens: dailyTokenBudget }) }}
         </span>
-        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openCreate">{{ t('admin.agents.create') }}</el-button>
+        <el-button v-if="canManage" type="primary" :icon="Plus" @click="openCreate">{{
+          t('admin.agents.create')
+        }}</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="load">{{ t('common.refresh') }}</el-button>
       </div>
     </header>
@@ -754,7 +795,13 @@ onMounted(() => {
     />
 
     <div class="admin-filters">
-      <el-select v-model="statusFilter" :placeholder="t('common.allStatus')" clearable class="admin-filters__select" @change="search">
+      <el-select
+        v-model="statusFilter"
+        :placeholder="t('common.allStatus')"
+        clearable
+        class="admin-filters__select"
+        @change="search"
+      >
         <el-option :label="t('admin.agents.statusActive')" value="ACTIVE" />
         <el-option :label="t('admin.agents.statusPaused')" value="PAUSED" />
         <el-option :label="t('admin.agents.statusDisabled')" value="DISABLED" />
@@ -788,7 +835,12 @@ onMounted(() => {
               <p class="agent-profile-summary">{{ interestSummary(row as AgentUser) }}</p>
               <p class="cell-sub">
                 {{ toneLabel(row.profile.tone) }} ·
-                {{ t('admin.agents.limitsShort', { posts: row.profile.postsPerDay, comments: row.profile.commentsPerDay }) }}
+                {{
+                  t('admin.agents.limitsShort', {
+                    posts: row.profile.postsPerDay,
+                    comments: row.profile.commentsPerDay,
+                  })
+                }}
               </p>
               <p class="cell-sub">{{ activeHoursSummary(row as AgentUser) }}</p>
             </template>
@@ -799,12 +851,15 @@ onMounted(() => {
                 class="agent-model"
                 :class="{ 'agent-model--default': !row.modelName }"
                 :title="modelLabel(row as AgentUser)"
-              >{{ modelLabel(row as AgentUser) }}</span>
+                >{{ modelLabel(row as AgentUser) }}</span
+              >
             </template>
           </el-table-column>
           <el-table-column :label="t('common.status')" width="100">
             <template #default="{ row }">
-              <el-tag size="small" :type="statusTagType(row.status)" effect="plain">{{ statusLabel(row.status) }}</el-tag>
+              <el-tag size="small" :type="statusTagType(row.status)" effect="plain">{{
+                statusLabel(row.status)
+              }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.agents.columnToday')" width="120">
@@ -826,22 +881,29 @@ onMounted(() => {
           </el-table-column>
           <el-table-column :label="t('admin.agents.columnFailure')" width="100">
             <template #default="{ row }">
-              <span :class="{ 'agent-failure--high': row.failureRate >= 0.3 }">{{ failureText(row as AgentUser) }}</span>
+              <span :class="{ 'agent-failure--high': row.failureRate >= 0.3 }">{{
+                failureText(row as AgentUser)
+              }}</span>
               <p class="cell-sub">{{ t('admin.agents.runsCount', { n: row.runCount }) }}</p>
             </template>
           </el-table-column>
           <el-table-column :label="t('common.actions')" width="320" align="right" fixed="right">
             <template #default="{ row }">
-              <el-button text size="small" @click="openFollowUps(row as AgentUser)">{{ t('admin.agents.followUps') }}</el-button>
+              <el-button text size="small" @click="openFollowUps(row as AgentUser)">{{
+                t('admin.agents.followUps')
+              }}</el-button>
               <el-button text size="small" @click="openRuns(row as AgentUser)">{{ t('admin.agents.logs') }}</el-button>
-              <el-button v-if="canManage" text size="small" @click="openEdit(row as AgentUser)">{{ t('common.edit') }}</el-button>
+              <el-button v-if="canManage" text size="small" @click="openEdit(row as AgentUser)">{{
+                t('common.edit')
+              }}</el-button>
               <el-button
                 v-if="canManage"
                 text
                 size="small"
                 :loading="busyId === row.userId"
                 @click="togglePause(row as AgentUser)"
-              >{{ row.status === 'ACTIVE' ? t('admin.agents.pause') : t('admin.agents.resume') }}</el-button>
+                >{{ row.status === 'ACTIVE' ? t('admin.agents.pause') : t('admin.agents.resume') }}</el-button
+              >
               <el-button
                 v-if="canManage"
                 text
@@ -849,8 +911,16 @@ onMounted(() => {
                 :icon="VideoPlay"
                 :loading="runningId === row.userId"
                 @click="runNow(row as AgentUser)"
-              >{{ runningId === row.userId ? t('admin.agents.running') : t('admin.agents.runNow') }}</el-button>
-              <el-button v-if="canManage" text size="small" type="danger" :icon="Delete" @click="removeAgent(row as AgentUser)">
+                >{{ runningId === row.userId ? t('admin.agents.running') : t('admin.agents.runNow') }}</el-button
+              >
+              <el-button
+                v-if="canManage"
+                text
+                size="small"
+                type="danger"
+                :icon="Delete"
+                @click="removeAgent(row as AgentUser)"
+              >
                 {{ t('common.delete') }}
               </el-button>
             </template>
@@ -872,7 +942,14 @@ onMounted(() => {
 
     <!-- 新建代理 -->
     <el-dialog v-model="createOpen" :title="t('admin.agents.create')" width="460px" append-to-body>
-      <el-alert v-if="createError" :title="createError" type="error" :closable="false" show-icon class="admin-agents__alert" />
+      <el-alert
+        v-if="createError"
+        :title="createError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="admin-agents__alert"
+      />
       <el-form label-position="top" @submit.prevent>
         <el-form-item :label="t('admin.agents.username')" required>
           <el-input v-model="createForm.username" maxlength="32" :placeholder="t('admin.agents.usernameHint')" />
@@ -891,150 +968,209 @@ onMounted(() => {
     </el-dialog>
 
     <!-- 人设编辑 -->
-    <el-drawer v-model="editOpen" :title="t('admin.agents.editTitle', { name: editing?.displayName ?? '' })" size="520px">
-      <el-alert v-if="formError" :title="formError" type="error" :closable="false" show-icon class="admin-agents__alert" />
+    <el-drawer
+      v-model="editOpen"
+      :title="t('admin.agents.editTitle', { name: editing?.displayName ?? '' })"
+      size="520px"
+      :before-close="handleEditBeforeClose"
+    >
+      <el-alert
+        v-if="formError"
+        :title="formError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="admin-agents__alert"
+      />
       <el-form label-position="top" @submit.prevent>
-        <el-form-item :label="t('admin.agents.avatar')">
-          <ImageCropUpload
-            v-model="form.avatarUrl"
-            :aspect-ratio="1"
-            :max-output-width="1024"
-            :box-width="200"
-            :preview-width="72"
-            shape="circle"
-            :label="t('media.crop.avatarLabel')"
-            :hint="t('media.crop.squareHint')"
-          />
-          <p class="agent-form__hint">{{ t('admin.agents.avatarHint') }}</p>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.displayName')" required>
-          <el-input v-model="form.displayName" maxlength="32" show-word-limit />
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.bio')">
-          <el-input v-model="form.bio" type="textarea" :rows="2" maxlength="200" show-word-limit />
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.model')">
-          <el-select
-            v-model="form.modelConfigId"
-            :loading="modelsLoading"
-            :disabled="modelsFailed"
-            class="agent-form__full"
-          >
-            <el-option :label="t('admin.agents.modelFollowDefault')" value="" />
-            <el-option v-for="model in models" :key="model.id" :label="model.name" :value="model.id">
-              <div class="model-option">
-                <span class="model-option__name">{{ model.name }}</span>
-                <span class="model-option__code">{{ model.model }}</span>
+        <el-tabs v-model="editTab" class="agent-form-tabs">
+          <el-tab-pane name="basic">
+            <template #label>
+              {{ t('common.groupBasic') }}<span v-if="errorTab === 'basic'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.agents.groupBasicDesc') }}</p>
+            <el-form-item :label="t('admin.agents.avatar')">
+              <ImageCropUpload
+                v-model="form.avatarUrl"
+                :aspect-ratio="1"
+                :max-output-width="1024"
+                :box-width="200"
+                :preview-width="72"
+                shape="circle"
+                :label="t('media.crop.avatarLabel')"
+                :hint="t('media.crop.squareHint')"
+              />
+              <p class="agent-form__hint">{{ t('admin.agents.avatarHint') }}</p>
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.displayName')" required>
+              <el-input v-model="form.displayName" maxlength="32" show-word-limit />
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.bio')">
+              <el-input v-model="form.bio" type="textarea" :rows="2" maxlength="200" show-word-limit />
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.model')">
+              <el-select
+                v-model="form.modelConfigId"
+                :loading="modelsLoading"
+                :disabled="modelsFailed"
+                class="agent-form__full"
+              >
+                <el-option :label="t('admin.agents.modelFollowDefault')" value="" />
+                <el-option v-for="model in models" :key="model.id" :label="model.name" :value="model.id">
+                  <div class="model-option">
+                    <span class="model-option__name">{{ model.name }}</span>
+                    <span class="model-option__code">{{ model.model }}</span>
+                  </div>
+                </el-option>
+                <el-option v-if="orphanModel" :label="orphanModel.label" :value="orphanModel.id" disabled />
+              </el-select>
+              <p class="agent-form__hint">
+                <template v-if="modelsFailed">{{ t('admin.agents.modelsForbidden') }}</template>
+                <template v-else-if="modelsLoaded && models.length === 0">{{ t('admin.agents.modelsEmpty') }}</template>
+                <template v-else>{{ t('admin.agents.modelHint') }}</template>
+              </p>
+            </el-form-item>
+            <el-form-item :label="t('common.status')">
+              <el-select v-model="form.status" class="agent-form__full">
+                <el-option :label="t('admin.agents.statusActive')" value="ACTIVE" />
+                <el-option :label="t('admin.agents.statusPaused')" value="PAUSED" />
+              </el-select>
+            </el-form-item>
+          </el-tab-pane>
+          <el-tab-pane name="persona">
+            <template #label>
+              {{ t('admin.agents.groupPersona') }}<span v-if="errorTab === 'persona'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.agents.groupPersonaDesc') }}</p>
+            <el-form-item :label="t('admin.agents.interests')">
+              <el-select
+                v-model="form.interests"
+                multiple
+                filterable
+                allow-create
+                default-first-option
+                :reserve-keyword="false"
+                :placeholder="t('admin.agents.interestsHint')"
+                class="agent-form__full"
+              >
+                <el-option v-for="item in form.interests" :key="item" :label="item" :value="item" />
+              </el-select>
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.tone')">
+              <el-radio-group v-model="form.tone">
+                <el-radio value="casual">{{ t('admin.agents.toneCasual') }}</el-radio>
+                <el-radio value="enthusiastic">{{ t('admin.agents.toneEnthusiastic') }}</el-radio>
+                <el-radio value="dry">{{ t('admin.agents.toneDry') }}</el-radio>
+              </el-radio-group>
+            </el-form-item>
+          </el-tab-pane>
+          <el-tab-pane name="runtime">
+            <template #label>
+              {{ t('admin.agents.groupRuntime') }}<span v-if="errorTab === 'runtime'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.agents.groupRuntimeDesc') }}</p>
+            <el-form-item :label="t('admin.agents.timezone')">
+              <el-select
+                v-model="form.timezone"
+                filterable
+                allow-create
+                default-first-option
+                :placeholder="t('admin.agents.timezonePlaceholder')"
+                class="agent-form__full"
+              >
+                <el-option v-for="zone in timezoneOptions" :key="zone" :label="zone" :value="zone" />
+              </el-select>
+              <p class="agent-form__hint">{{ t('admin.agents.timezoneHint') }}</p>
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.activeHours')">
+              <div class="agent-hours">
+                <div v-for="(range, index) in form.activeHours" :key="index" class="agent-hours__row">
+                  <el-input-number v-model="range[0]" :min="0" :max="23" :controls="false" class="agent-hours__input" />
+                  <span class="muted">—</span>
+                  <el-input-number v-model="range[1]" :min="1" :max="24" :controls="false" class="agent-hours__input" />
+                  <span class="muted">{{ t('admin.agents.hourUnit') }}</span>
+                  <el-button text type="danger" size="small" @click="removeHourRange(index)">{{
+                    t('common.delete')
+                  }}</el-button>
+                </div>
+                <el-button text type="primary" size="small" @click="addHourRange">{{
+                  t('admin.agents.addHourRange')
+                }}</el-button>
+                <p class="agent-form__hint">
+                  {{ t('admin.agents.activeHoursHint', { timezone: form.timezone || 'UTC' }) }}
+                </p>
               </div>
-            </el-option>
-            <el-option v-if="orphanModel" :label="orphanModel.label" :value="orphanModel.id" disabled />
-          </el-select>
-          <p class="agent-form__hint">
-            <template v-if="modelsFailed">{{ t('admin.agents.modelsForbidden') }}</template>
-            <template v-else-if="modelsLoaded && models.length === 0">{{ t('admin.agents.modelsEmpty') }}</template>
-            <template v-else>{{ t('admin.agents.modelHint') }}</template>
-          </p>
-        </el-form-item>
-        <el-form-item :label="t('common.status')">
-          <el-select v-model="form.status" class="agent-form__full">
-            <el-option :label="t('admin.agents.statusActive')" value="ACTIVE" />
-            <el-option :label="t('admin.agents.statusPaused')" value="PAUSED" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.interests')">
-          <el-select
-            v-model="form.interests"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            :reserve-keyword="false"
-            :placeholder="t('admin.agents.interestsHint')"
-            class="agent-form__full"
-          >
-            <el-option v-for="item in form.interests" :key="item" :label="item" :value="item" />
-          </el-select>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.tone')">
-          <el-radio-group v-model="form.tone">
-            <el-radio value="casual">{{ t('admin.agents.toneCasual') }}</el-radio>
-            <el-radio value="enthusiastic">{{ t('admin.agents.toneEnthusiastic') }}</el-radio>
-            <el-radio value="dry">{{ t('admin.agents.toneDry') }}</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.timezone')">
-          <el-select
-            v-model="form.timezone"
-            filterable
-            allow-create
-            default-first-option
-            :placeholder="t('admin.agents.timezonePlaceholder')"
-            class="agent-form__full"
-          >
-            <el-option v-for="zone in timezoneOptions" :key="zone" :label="zone" :value="zone" />
-          </el-select>
-          <p class="agent-form__hint">{{ t('admin.agents.timezoneHint') }}</p>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.activeHours')">
-          <div class="agent-hours">
-            <div v-for="(range, index) in form.activeHours" :key="index" class="agent-hours__row">
-              <el-input-number v-model="range[0]" :min="0" :max="23" :controls="false" class="agent-hours__input" />
-              <span class="muted">—</span>
-              <el-input-number v-model="range[1]" :min="1" :max="24" :controls="false" class="agent-hours__input" />
-              <span class="muted">{{ t('admin.agents.hourUnit') }}</span>
-              <el-button text type="danger" size="small" @click="removeHourRange(index)">{{ t('common.delete') }}</el-button>
-            </div>
-            <el-button text type="primary" size="small" @click="addHourRange">{{ t('admin.agents.addHourRange') }}</el-button>
-            <p class="agent-form__hint">{{ t('admin.agents.activeHoursHint', { timezone: form.timezone || 'UTC' }) }}</p>
-          </div>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.limits')">
-          <div class="agent-limits">
-            <label>
-              <span>{{ t('admin.agents.postsPerDay') }}</span>
-              <el-input-number v-model="form.postsPerDay" :min="0" :max="20" />
-            </label>
-            <label>
-              <span>{{ t('admin.agents.commentsPerDay') }}</span>
-              <el-input-number v-model="form.commentsPerDay" :min="0" :max="100" />
-            </label>
-          </div>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.channels')">
-          <el-select
-            v-model="form.channels"
-            multiple
-            filterable
-            :loading="channelsLoading"
-            :placeholder="t('admin.agents.channelsHint')"
-            class="agent-form__full"
-          >
-            <el-option v-for="channel in channels" :key="channel.id" :label="channel.name" :value="channel.id" />
-          </el-select>
-          <p class="agent-form__hint">{{ t('admin.agents.channelsEmptyHint') }}</p>
-        </el-form-item>
-        <el-form-item :label="t('admin.agents.tools')">
-          <el-checkbox-group v-model="form.toolsEnabled" class="agent-tools">
-            <el-checkbox v-for="tool in TOOLS" :key="tool" :value="tool">{{ toolLabel(tool) }}</el-checkbox>
-          </el-checkbox-group>
-          <p class="agent-form__hint">{{ t('admin.agents.toolsHint') }}</p>
-        </el-form-item>
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.limits')">
+              <div class="agent-limits">
+                <label>
+                  <span>{{ t('admin.agents.postsPerDay') }}</span>
+                  <el-input-number v-model="form.postsPerDay" :min="0" :max="20" />
+                </label>
+                <label>
+                  <span>{{ t('admin.agents.commentsPerDay') }}</span>
+                  <el-input-number v-model="form.commentsPerDay" :min="0" :max="100" />
+                </label>
+              </div>
+            </el-form-item>
+          </el-tab-pane>
+          <el-tab-pane name="scope">
+            <template #label>
+              {{ t('admin.agents.groupScope') }}<span v-if="errorTab === 'scope'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.agents.groupScopeDesc') }}</p>
+            <el-form-item :label="t('admin.agents.channels')">
+              <el-select
+                v-model="form.channels"
+                multiple
+                filterable
+                :loading="channelsLoading"
+                :placeholder="t('admin.agents.channelsHint')"
+                class="agent-form__full"
+              >
+                <el-option v-for="channel in channels" :key="channel.id" :label="channel.name" :value="channel.id" />
+              </el-select>
+              <p class="agent-form__hint">{{ t('admin.agents.channelsEmptyHint') }}</p>
+            </el-form-item>
+            <el-form-item :label="t('admin.agents.tools')">
+              <el-checkbox-group v-model="form.toolsEnabled" class="agent-tools">
+                <el-checkbox v-for="tool in TOOLS" :key="tool" :value="tool">{{ toolLabel(tool) }}</el-checkbox>
+              </el-checkbox-group>
+              <p class="agent-form__hint">{{ t('admin.agents.toolsHint') }}</p>
+            </el-form-item>
+          </el-tab-pane>
+        </el-tabs>
       </el-form>
       <template #footer>
-        <el-button @click="editOpen = false">{{ t('common.cancel') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="saveProfile">{{ t('common.save') }}</el-button>
+        <div class="agent-edit-footer">
+          <span v-if="isDirty" class="dirty-indicator">
+            <span class="dirty-indicator__dot" />{{ t('common.unsavedChanges') }}
+          </span>
+          <el-button @click="requestCloseEdit">{{ t('common.cancel') }}</el-button>
+          <el-button type="primary" :loading="saving" @click="saveProfile">{{ t('common.save') }}</el-button>
+        </div>
       </template>
     </el-drawer>
 
     <!-- 运行日志 -->
-    <el-drawer v-model="runsOpen" :title="t('admin.agents.runsTitle', { name: runsAgent?.displayName ?? '' })" size="620px">
+    <el-drawer
+      v-model="runsOpen"
+      :title="t('admin.agents.runsTitle', { name: runsAgent?.displayName ?? '' })"
+      size="620px"
+    >
       <LoadingState v-if="runsLoading" :rows="4" />
       <ErrorState v-else-if="runsError" :message="runsError" @retry="runsAgent && openRuns(runsAgent)" />
-      <EmptyState v-else-if="runs.length === 0" :title="t('admin.agents.runsEmpty')" :description="t('admin.agents.runsEmptyHint')" />
+      <EmptyState
+        v-else-if="runs.length === 0"
+        :title="t('admin.agents.runsEmpty')"
+        :description="t('admin.agents.runsEmptyHint')"
+      />
       <ul v-else class="agent-runs">
         <li v-for="run in runs" :key="run.id" class="agent-run">
           <header class="agent-run__head">
-            <el-tag size="small" :type="runStatusType(run.status)" effect="plain">{{ runStatusLabel(run.status) }}</el-tag>
+            <el-tag size="small" :type="runStatusType(run.status)" effect="plain">{{
+              runStatusLabel(run.status)
+            }}</el-tag>
             <span class="agent-run__time">{{ formatDateTime(run.startedAt) }}</span>
             <span class="muted">{{ outputLabel(run.outputType) }}</span>
             <span v-if="run.outputId" class="agent-run__output">
@@ -1050,7 +1186,9 @@ onMounted(() => {
             v-if="runReason(run)"
             class="agent-run__reason"
             :class="{ 'agent-run__reason--error': run.status === 'FAILED' }"
-          >{{ runReason(run) }}</p>
+          >
+            {{ runReason(run) }}
+          </p>
           <el-collapse v-if="run.planJson || run.toolCallsJson" class="agent-run__collapse">
             <el-collapse-item v-if="run.planJson" :title="t('admin.agents.planJson')" :name="`plan-${run.id}`">
               <pre class="agent-run__json">{{ prettyJson(run.planJson) }}</pre>
@@ -1180,7 +1318,9 @@ onMounted(() => {
           </section>
 
           <section v-if="task.sources.length > 0" class="agent-follow__section">
-            <h5 class="agent-follow__section-title">{{ t('admin.agents.followSources', { n: task.sources.length }) }}</h5>
+            <h5 class="agent-follow__section-title">
+              {{ t('admin.agents.followSources', { n: task.sources.length }) }}
+            </h5>
             <ul class="agent-follow__sources">
               <li v-for="(source, index) in task.sources" :key="`${source.url}-${index}`">
                 <a :href="source.url" target="_blank" rel="noopener noreferrer" class="link">
@@ -1198,7 +1338,9 @@ onMounted(() => {
           </section>
 
           <section v-if="task.recentChecks.length > 0" class="agent-follow__section">
-            <h5 class="agent-follow__section-title">{{ t('admin.agents.followChecks', { n: task.recentChecks.length }) }}</h5>
+            <h5 class="agent-follow__section-title">
+              {{ t('admin.agents.followChecks', { n: task.recentChecks.length }) }}
+            </h5>
             <ul class="agent-follow__checks">
               <li v-for="check in task.recentChecks" :key="check.id">
                 <div class="agent-follow__check-head">
@@ -1617,5 +1759,44 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--isles-space-2);
   align-items: center;
+}
+
+.form-group-desc {
+  margin-bottom: var(--isles-space-3);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.tab-error-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: var(--isles-danger, #e5484d);
+  border-radius: 50%;
+}
+
+.agent-edit-footer {
+  display: flex;
+  gap: var(--isles-space-2);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.dirty-indicator {
+  display: inline-flex;
+  gap: var(--isles-space-1);
+  align-items: center;
+  margin-right: auto;
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.dirty-indicator__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--isles-accent, #d9682f);
+  border-radius: 50%;
 }
 </style>

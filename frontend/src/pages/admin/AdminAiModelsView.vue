@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Connection, Plus, Refresh } from '@element-plus/icons-vue'
+import { Connection, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import SearchUsage from './SearchUsage.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -26,6 +26,24 @@ const { t } = useI18n()
 const models = ref<AiModel[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
+/** 列表筛选：关键词（展示名 / 模型 ID / 服务地址）+ 启用状态 */
+const searchKeyword = ref('')
+const statusFilter = ref<'' | 'enabled' | 'disabled'>('')
+
+const filteredModels = computed(() => {
+  const keyword = searchKeyword.value.trim().toLowerCase()
+  return models.value.filter((model) => {
+    if (statusFilter.value === 'enabled' && !model.enabled) return false
+    if (statusFilter.value === 'disabled' && model.enabled) return false
+    if (!keyword) return true
+    return [model.name, model.model, model.baseUrl].some((field) => (field ?? '').toLowerCase().includes(keyword))
+  })
+})
+
+function resetFilters(): void {
+  searchKeyword.value = ''
+  statusFilter.value = ''
+}
 
 const dialogVisible = ref(false)
 const saving = ref(false)
@@ -33,6 +51,41 @@ const editingId = ref<string | null>(null)
 const form = ref<ModelConfigPayload>(emptyForm())
 const formError = ref<string | null>(null)
 const testing = ref(false)
+/** 表单分组 tab；校验错误时切回出错组并在 tab 上打点 */
+const activeTab = ref('basic')
+const errorTab = ref<string | null>(null)
+/** 打开弹窗时的表单快照，用于脏标记与放弃确认 */
+const formSnapshot = ref('')
+const isDirty = computed(
+  () => dialogVisible.value && formSnapshot.value !== '' && JSON.stringify(form.value) !== formSnapshot.value,
+)
+
+function resetDialogState(): void {
+  activeTab.value = 'basic'
+  errorTab.value = null
+  formSnapshot.value = JSON.stringify(form.value)
+}
+
+async function confirmDiscard(): Promise<boolean> {
+  if (!isDirty.value) return true
+  return ElMessageBox.confirm(t('common.discardChangesHint'), t('common.discardChangesTitle'), {
+    type: 'warning',
+    confirmButtonText: t('common.discard'),
+    cancelButtonText: t('common.keepEditing'),
+  })
+    .then(() => true)
+    .catch(() => false)
+}
+
+async function requestClose(): Promise<void> {
+  if (await confirmDiscard()) dialogVisible.value = false
+}
+
+function handleBeforeClose(done: () => void): void {
+  void confirmDiscard().then((ok) => {
+    if (ok) done()
+  })
+}
 const testResult = ref<ConnectionTestResult | null>(null)
 const remoteModels = ref<string[]>([])
 
@@ -76,6 +129,7 @@ function openCreate(): void {
   formError.value = null
   testResult.value = null
   remoteModels.value = []
+  resetDialogState()
   dialogVisible.value = true
 }
 
@@ -102,6 +156,7 @@ function openEdit(model: AiModel): void {
   formError.value = null
   testResult.value = null
   remoteModels.value = []
+  resetDialogState()
   dialogVisible.value = true
 }
 
@@ -115,7 +170,13 @@ function validateForm(): string | null {
 
 async function save(): Promise<void> {
   formError.value = validateForm()
-  if (formError.value) return
+  if (formError.value) {
+    // 必填与地址格式都在「基本」组：切过去并打点，别让用户在别的组里找
+    errorTab.value = 'basic'
+    activeTab.value = 'basic'
+    return
+  }
+  errorTab.value = null
   saving.value = true
   try {
     const payload: ModelConfigPayload = {
@@ -134,6 +195,7 @@ async function save(): Promise<void> {
       await createAdminAiModel(payload)
       ElMessage.success(t('admin.aiModels.created'))
     }
+    formSnapshot.value = JSON.stringify(form.value)
     dialogVisible.value = false
     await load()
   } catch (cause) {
@@ -160,7 +222,12 @@ async function testFormConnection(): Promise<void> {
       void loadRemoteModels()
     }
   } catch (cause) {
-    testResult.value = { success: false, latencyMs: 0, models: [], message: resolveErrorMessage(cause, t('admin.aiModels.testFailed')) }
+    testResult.value = {
+      success: false,
+      latencyMs: 0,
+      models: [],
+      message: resolveErrorMessage(cause, t('admin.aiModels.testFailed')),
+    }
   } finally {
     testing.value = false
   }
@@ -194,8 +261,9 @@ async function remove(model: AiModel): Promise<void> {
     t('admin.aiModels.deleteConfirm', { name: model.name }),
     t('admin.aiModels.deleteTitle'),
     {
-    type: 'warning',
-  }).catch(() => false)
+      type: 'warning',
+    },
+  ).catch(() => false)
   if (!confirmed) return
   try {
     await deleteAdminAiModel(model.id)
@@ -234,37 +302,80 @@ onMounted(load)
         <el-button type="primary" @click="openCreate">{{ t('admin.aiModels.create') }}</el-button>
       </template>
     </EmptyState>
-    <div v-else class="model-list">
-      <article v-for="model in models" :key="model.id" class="model-card">
-        <div class="model-card__head">
-          <div>
-            <p class="model-card__name">
-              {{ model.name }}
-              <el-tag v-if="model.nativeSearch" size="small" effect="plain">
-                {{ t(model.isSearchDefault ? 'admin.search.def' : 'admin.search.native') }}
+    <template v-else>
+      <div class="model-toolbar">
+        <el-input
+          v-model="searchKeyword"
+          class="model-toolbar__search"
+          clearable
+          :prefix-icon="Search"
+          :placeholder="t('admin.aiModels.searchPlaceholder')"
+        />
+        <el-select v-model="statusFilter" class="model-toolbar__status">
+          <el-option :label="t('common.allStatus')" value="" />
+          <el-option :label="t('admin.models.enabled')" value="enabled" />
+          <el-option :label="t('admin.aiModels.disabled')" value="disabled" />
+        </el-select>
+      </div>
+      <EmptyState
+        v-if="filteredModels.length === 0"
+        :title="t('admin.aiModels.noMatch')"
+        :description="t('admin.aiModels.noMatchHint')"
+      >
+        <template #action>
+          <el-button @click="resetFilters">{{ t('common.reset') }}</el-button>
+        </template>
+      </EmptyState>
+      <div v-else class="model-list">
+        <article
+          v-for="model in filteredModels"
+          :key="model.id"
+          class="model-card"
+          :class="{ 'model-card--disabled': !model.enabled }"
+        >
+          <div class="model-card__head">
+            <div>
+              <p class="model-card__name">
+                {{ model.name }}
+                <el-tag v-if="model.nativeSearch" size="small" effect="plain">
+                  {{ t(model.isSearchDefault ? 'admin.search.def' : 'admin.search.native') }}
+                </el-tag>
+                <el-tag v-if="model.isVisionDefault" size="small" effect="plain">{{
+                  t('admin.models.visionDefault')
+                }}</el-tag>
+                <el-tag v-if="model.isDefault" size="small" type="success" effect="plain">{{
+                  t('admin.aiModels.default')
+                }}</el-tag>
+                <el-tag v-if="!model.enabled" size="small" type="info" effect="plain">{{
+                  t('admin.aiModels.disabled')
+                }}</el-tag>
+              </p>
+              <p class="model-card__meta">{{ model.model }}</p>
+              <p class="model-card__url">{{ model.baseUrl }}</p>
+            </div>
+            <div class="model-card__tags">
+              <el-tag v-if="model.visionEnabled" size="small" effect="plain">{{ t('ai.chat.visionTag') }}</el-tag>
+              <el-tag v-if="model.reasoningEnabled" size="small" effect="plain" type="warning">{{
+                t('ai.chat.deepThinking')
+              }}</el-tag>
+              <el-tag v-if="model.toolCallEnabled" size="small" effect="plain" type="success">{{
+                t('ai.chat.toolCallTag')
+              }}</el-tag>
+              <el-tag size="small" effect="plain" :type="model.apiKeyConfigured ? 'success' : 'info'">
+                {{ model.apiKeyConfigured ? t('admin.aiModels.keyConfigured') : t('admin.aiModels.keyNotNeeded') }}
               </el-tag>
-              <el-tag v-if="model.isVisionDefault" size="small" effect="plain">{{ t('admin.models.visionDefault') }}</el-tag>
-              <el-tag v-if="model.isDefault" size="small" type="success" effect="plain">{{ t('admin.aiModels.default') }}</el-tag>
-              <el-tag v-if="!model.enabled" size="small" type="info" effect="plain">{{ t('admin.aiModels.disabled') }}</el-tag>
-            </p>
-            <p class="model-card__meta">{{ model.model }} · {{ model.baseUrl }}</p>
+            </div>
           </div>
-          <div class="model-card__tags">
-            <el-tag v-if="model.visionEnabled" size="small" effect="plain">{{ t('ai.chat.visionTag') }}</el-tag>
-            <el-tag v-if="model.reasoningEnabled" size="small" effect="plain" type="warning">{{ t('ai.chat.deepThinking') }}</el-tag>
-            <el-tag v-if="model.toolCallEnabled" size="small" effect="plain" type="success">{{ t('ai.chat.toolCallTag') }}</el-tag>
-            <el-tag size="small" effect="plain" :type="model.apiKeyConfigured ? 'success' : 'info'">
-              {{ model.apiKeyConfigured ? t('admin.aiModels.keyConfigured') : t('admin.aiModels.keyNotNeeded') }}
-            </el-tag>
+          <div class="model-card__actions">
+            <el-button size="small" link type="primary" @click="openEdit(model)">{{ t('common.edit') }}</el-button>
+            <el-button size="small" link :icon="Connection" @click="testSaved(model)">{{
+              t('admin.aiModels.test')
+            }}</el-button>
+            <el-button size="small" link type="danger" @click="remove(model)">{{ t('common.delete') }}</el-button>
           </div>
-        </div>
-        <div class="model-card__actions">
-          <el-button size="small" link type="primary" @click="openEdit(model)">{{ t('common.edit') }}</el-button>
-          <el-button size="small" link :icon="Connection" @click="testSaved(model)">{{ t('admin.aiModels.test') }}</el-button>
-          <el-button size="small" link type="danger" @click="remove(model)">{{ t('common.delete') }}</el-button>
-        </div>
-      </article>
-    </div>
+        </article>
+      </div>
+    </template>
 
     <el-dialog
       v-model="dialogVisible"
@@ -272,81 +383,127 @@ onMounted(load)
       width="640px"
       append-to-body
       destroy-on-close
+      :before-close="handleBeforeClose"
     >
+      <el-alert
+        v-if="formError"
+        class="form-alert form-alert--top"
+        type="error"
+        :title="formError"
+        show-icon
+        :closable="false"
+      />
       <el-form label-position="top" @submit.prevent>
-        <div class="form-grid">
-          <el-form-item :label="t('admin.models.namePlaceholder')">
-            <el-input v-model="form.name" maxlength="64" :placeholder="t('admin.models.nameExample')" />
-          </el-form-item>
-          <el-form-item :label="t('admin.models.modelId')">
-            <el-input v-model="form.model" maxlength="128" :placeholder="t('admin.models.modelExample')" />
-          </el-form-item>
-        </div>
-        <el-form-item :label="t('admin.models.baseUrl')">
-          <el-input v-model="form.baseUrl" maxlength="500" placeholder="http://localhost:1234/v1" />
-        </el-form-item>
-        <el-form-item :label="t('admin.models.apiKeyHint')">
-          <el-input v-model="form.apiKey" type="password" show-password maxlength="200" :placeholder="t('admin.models.apiKeyLocal')" />
-        </el-form-item>
-        <div class="form-grid form-grid--three">
-          <el-form-item :label="t('admin.models.timeout')">
-            <el-input-number v-model="form.timeoutSeconds" :min="1" :max="600" />
-          </el-form-item>
-          <el-form-item :label="t('admin.models.maxTokens')">
-            <el-input-number v-model="form.maxTokens" :min="1" :max="128000" :step="256" />
-          </el-form-item>
-          <el-form-item :label="t('admin.models.defaultModel')">
-            <el-switch v-model="form.isDefault" />
-          </el-form-item>
-        </div>
-        <div class="form-grid form-grid--three">
-          <el-form-item :label="t('admin.models.enabled')">
-            <el-switch v-model="form.enabled" />
-          </el-form-item>
-          <el-form-item :label="t('admin.models.vision')">
-            <el-switch v-model="form.visionEnabled" />
-          </el-form-item>
-          <el-form-item :label="t('admin.models.reasoning')">
-            <el-switch v-model="form.reasoningEnabled" />
-          </el-form-item>
-        </div>
-        <el-form-item :label="t('admin.search.native')">
-          <el-switch v-model="form.nativeSearch" />
-          <p class="form-hint">{{ t('admin.search.hint') }}</p>
-        </el-form-item>
-        <div v-if="form.nativeSearch" class="form-row">
-          <el-form-item :label="t('admin.search.strategy')">
-            <el-select v-model="form.searchStrategy">
-              <el-option :label="t('admin.search.strategyFast')" value="turbo" />
-              <el-option :label="t('admin.search.strategyFull')" value="max" />
-            </el-select>
-          </el-form-item>
-          <el-form-item v-if="form.enabled" :label="t('admin.search.def')">
-            <el-switch v-model="form.isSearchDefault" />
-          </el-form-item>
-        </div>
-        <el-form-item v-if="form.enabled && form.visionEnabled" :label="t('admin.models.visionDefault')">
-          <el-switch v-model="form.isVisionDefault" />
-          <p class="form-hint">{{ t('admin.models.visionDefaultHint') }}</p>
-        </el-form-item>
-        <el-form-item :label="t('admin.models.toolCall')">
-          <el-switch v-model="form.toolCallEnabled" class="tool-call-switch" />
-          <p class="form-hint">{{ t('admin.models.toolCallHint') }}</p>
-        </el-form-item>
-        <el-form-item v-if="form.reasoningEnabled" :label="t('admin.models.thinkingMode')">
-          <el-select v-model="form.thinkingMode" class="thinking-mode">
-            <el-option :label="t('admin.models.thinkingEffort')" value="REASONING_EFFORT" />
-            <el-option :label="t('admin.models.thinkingChatTemplate')" value="CHAT_TEMPLATE" />
-            <el-option :label="t('admin.models.thinkingEnableThinking')" value="ENABLE_THINKING" />
-            <el-option :label="t('admin.models.thinkingBoth')" value="BOTH" />
-            <el-option :label="t('admin.models.thinkingNone')" value="NONE" />
-          </el-select>
-          <p class="form-hint">
-            {{ t('admin.aiModels.thinkingHint') }}
-          </p>
-        </el-form-item>
+        <el-tabs v-model="activeTab" class="model-form-tabs">
+          <el-tab-pane name="basic">
+            <template #label>
+              {{ t('common.groupBasic') }}<span v-if="errorTab === 'basic'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.aiModels.groupBasicDesc') }}</p>
+            <div class="form-grid">
+              <el-form-item :label="t('admin.models.namePlaceholder')" required>
+                <el-input v-model="form.name" maxlength="64" :placeholder="t('admin.models.nameExample')" />
+              </el-form-item>
+              <el-form-item :label="t('admin.models.modelId')" required>
+                <el-input v-model="form.model" maxlength="128" :placeholder="t('admin.models.modelExample')" />
+              </el-form-item>
+            </div>
+            <el-form-item :label="t('admin.models.baseUrl')" required>
+              <el-input v-model="form.baseUrl" maxlength="500" placeholder="http://localhost:1234/v1" />
+            </el-form-item>
+            <el-form-item :label="t('admin.models.apiKeyHint')">
+              <el-input
+                v-model="form.apiKey"
+                type="password"
+                show-password
+                maxlength="200"
+                :placeholder="t('admin.models.apiKeyLocal')"
+              />
+            </el-form-item>
+            <div class="form-grid">
+              <el-form-item :label="t('admin.models.enabled')">
+                <el-switch v-model="form.enabled" />
+              </el-form-item>
+              <el-form-item :label="t('admin.models.defaultModel')">
+                <el-switch v-model="form.isDefault" />
+              </el-form-item>
+            </div>
+          </el-tab-pane>
 
-        <el-alert v-if="formError" class="form-alert" type="error" :title="formError" show-icon :closable="false" />
+          <el-tab-pane name="capabilities">
+            <template #label>
+              {{ t('admin.aiModels.groupCapabilities')
+              }}<span v-if="errorTab === 'capabilities'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.aiModels.groupCapabilitiesDesc') }}</p>
+            <div class="form-grid">
+              <el-form-item :label="t('admin.models.vision')">
+                <el-switch v-model="form.visionEnabled" />
+              </el-form-item>
+              <el-form-item :label="t('admin.models.reasoning')">
+                <el-switch v-model="form.reasoningEnabled" />
+              </el-form-item>
+            </div>
+            <el-form-item v-if="form.enabled && form.visionEnabled" :label="t('admin.models.visionDefault')">
+              <el-switch v-model="form.isVisionDefault" />
+              <p class="form-hint">{{ t('admin.models.visionDefaultHint') }}</p>
+            </el-form-item>
+            <el-form-item v-if="form.reasoningEnabled" :label="t('admin.models.thinkingMode')">
+              <el-select v-model="form.thinkingMode" class="thinking-mode">
+                <el-option :label="t('admin.models.thinkingEffort')" value="REASONING_EFFORT" />
+                <el-option :label="t('admin.models.thinkingChatTemplate')" value="CHAT_TEMPLATE" />
+                <el-option :label="t('admin.models.thinkingEnableThinking')" value="ENABLE_THINKING" />
+                <el-option :label="t('admin.models.thinkingBoth')" value="BOTH" />
+                <el-option :label="t('admin.models.thinkingNone')" value="NONE" />
+              </el-select>
+              <p class="form-hint">
+                {{ t('admin.aiModels.thinkingHint') }}
+              </p>
+            </el-form-item>
+            <el-form-item :label="t('admin.models.toolCall')">
+              <el-switch v-model="form.toolCallEnabled" class="tool-call-switch" />
+              <p class="form-hint">{{ t('admin.models.toolCallHint') }}</p>
+            </el-form-item>
+          </el-tab-pane>
+
+          <el-tab-pane name="search">
+            <template #label>
+              {{ t('admin.search.native') }}<span v-if="errorTab === 'search'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.aiModels.groupSearchDesc') }}</p>
+            <el-form-item :label="t('admin.search.native')">
+              <el-switch v-model="form.nativeSearch" />
+              <p class="form-hint">{{ t('admin.search.hint') }}</p>
+            </el-form-item>
+            <div v-if="form.nativeSearch" class="form-row">
+              <el-form-item :label="t('admin.search.strategy')">
+                <el-select v-model="form.searchStrategy">
+                  <el-option :label="t('admin.search.strategyFast')" value="turbo" />
+                  <el-option :label="t('admin.search.strategyFull')" value="max" />
+                </el-select>
+              </el-form-item>
+              <el-form-item v-if="form.enabled" :label="t('admin.search.def')">
+                <el-switch v-model="form.isSearchDefault" />
+              </el-form-item>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane name="advanced">
+            <template #label>
+              {{ t('common.groupAdvanced') }}<span v-if="errorTab === 'advanced'" class="tab-error-dot" />
+            </template>
+            <p class="form-group-desc">{{ t('admin.aiModels.groupAdvancedDesc') }}</p>
+            <div class="form-grid">
+              <el-form-item :label="t('admin.models.timeout')">
+                <el-input-number v-model="form.timeoutSeconds" :min="1" :max="600" />
+              </el-form-item>
+              <el-form-item :label="t('admin.models.maxTokens')">
+                <el-input-number v-model="form.maxTokens" :min="1" :max="128000" :step="256" />
+              </el-form-item>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
+
         <el-alert
           v-if="testResult"
           class="form-alert"
@@ -375,7 +532,10 @@ onMounted(load)
         />
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <span v-if="isDirty" class="dirty-indicator">
+          <span class="dirty-indicator__dot" />{{ t('common.unsavedChanges') }}
+        </span>
+        <el-button @click="requestClose">{{ t('common.cancel') }}</el-button>
         <el-button :loading="testing" @click="testFormConnection">{{ t('admin.aiModels.test') }}</el-button>
         <el-button v-if="editingId" @click="loadRemoteModels">{{ t('admin.aiModels.listModels') }}</el-button>
         <el-button type="primary" :loading="saving" @click="save">{{ t('common.save') }}</el-button>
@@ -408,6 +568,21 @@ onMounted(load)
   gap: var(--isles-space-2);
 }
 
+.model-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  margin-bottom: var(--isles-space-3);
+}
+
+.model-toolbar__search {
+  flex: 1 1 240px;
+}
+
+.model-toolbar__status {
+  flex: 0 0 140px;
+}
+
 .model-list {
   display: flex;
   flex-direction: column;
@@ -437,10 +612,20 @@ onMounted(load)
   font-weight: 600;
 }
 
+.model-card--disabled .model-card__name {
+  color: var(--isles-text-muted);
+}
+
 .model-card__meta {
   margin-top: var(--isles-space-1);
-  color: var(--isles-text-muted);
+  color: var(--isles-text-secondary);
   font-size: var(--isles-font-sm);
+  word-break: break-all;
+}
+
+.model-card__url {
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
   word-break: break-all;
 }
 
@@ -470,6 +655,50 @@ onMounted(load)
 
 .form-alert {
   margin-top: var(--isles-space-2);
+}
+
+.form-alert--top {
+  margin: 0 0 var(--isles-space-2);
+}
+
+.form-group-desc {
+  margin-bottom: var(--isles-space-3);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.tab-error-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+  background: var(--isles-danger, #e5484d);
+  border-radius: 50%;
+}
+
+.dirty-indicator {
+  display: inline-flex;
+  gap: var(--isles-space-1);
+  align-items: center;
+  margin-right: auto;
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.dirty-indicator__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--isles-accent, #d9682f);
+  border-radius: 50%;
+}
+
+:deep(.el-dialog__footer) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  justify-content: flex-end;
 }
 
 @media (max-width: 720px) {

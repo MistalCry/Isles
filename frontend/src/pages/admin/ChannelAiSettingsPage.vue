@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, UserFilled } from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -63,6 +63,18 @@ const modelsLoading = ref(false)
 const creatingAccount = ref(false)
 
 const assistantConfigured = computed(() => Boolean(settings.value?.assistantUserId))
+/** 分组 tab：身份 / 自动任务 / 执行日志 */
+const activeTab = ref('identity')
+/** 加载完成时的表单快照，用于脏标记与离开提醒 */
+const formSnapshot = ref('')
+const isDirty = computed(
+  () => Boolean(settings.value) && formSnapshot.value !== '' && JSON.stringify(form.value) !== formSnapshot.value,
+)
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (!isDirty.value) return
+  event.preventDefault()
+}
 const assistantName = computed(() => form.value.nickname || t('ai.chat.assistant'))
 
 function emptyForm(): AssistantSettingsPayload {
@@ -86,6 +98,20 @@ function emptyForm(): AssistantSettingsPayload {
     autoLikePerDay: 10,
     modelConfigId: '',
   }
+}
+
+async function refreshSettings(): Promise<void> {
+  if (isDirty.value) {
+    const ok = await ElMessageBox.confirm(t('common.discardChangesHint'), t('common.discardChangesTitle'), {
+      type: 'warning',
+      confirmButtonText: t('common.discard'),
+      cancelButtonText: t('common.keepEditing'),
+    })
+      .then(() => true)
+      .catch(() => false)
+    if (!ok) return
+  }
+  await load()
 }
 
 async function load(): Promise<void> {
@@ -114,6 +140,7 @@ async function load(): Promise<void> {
       autoLikePerDay: data.autoLikePerDay ?? 10,
       modelConfigId: data.modelConfigId ?? '',
     }
+    formSnapshot.value = JSON.stringify(form.value)
     await Promise.all([loadLogs(), loadModels()])
   } catch (cause) {
     error.value = resolveErrorMessage(cause, t('assistant.page.loadFailed'))
@@ -152,6 +179,7 @@ async function save(): Promise<void> {
       modelConfigId: form.value.modelConfigId || '',
     })
     settings.value = data
+    formSnapshot.value = JSON.stringify(form.value)
     ElMessage.success(t('assistant.page.saved'))
     await loadLogs()
   } catch (cause) {
@@ -178,11 +206,9 @@ async function createAssistantAccount(): Promise<void> {
 
 async function runTask(taskType: AiTaskType): Promise<void> {
   const label = taskOptions.find((item) => item.type === taskType)?.label ?? taskType
-  const confirmed = await ElMessageBox.confirm(
-    t('assistant.page.runConfirm', { label }),
-    t('assistant.page.runTask'),
-    { type: 'info' },
-  ).catch(() => false)
+  const confirmed = await ElMessageBox.confirm(t('assistant.page.runConfirm', { label }), t('assistant.page.runTask'), {
+    type: 'info',
+  }).catch(() => false)
   if (!confirmed) return
   runningTask.value = taskType
   try {
@@ -247,7 +273,11 @@ function taskTypeLabel(type: AiTaskType): string {
   return EXTRA_TASK_LABELS[type] ?? taskOptions.find((item) => item.type === type)?.label ?? type
 }
 
-onMounted(load)
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void load()
+})
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 </script>
 
 <template>
@@ -256,16 +286,11 @@ onMounted(load)
       <div>
         <h2 class="channel-ai-settings__title">{{ t('manage.nav.assistant') }}</h2>
         <p class="channel-ai-settings__subtitle">
-          {{
-            channelName
-              ? t('assistant.page.subtitleOf', { name: channelName })
-              : t('assistant.page.subtitle')
-          }}
+          {{ channelName ? t('assistant.page.subtitleOf', { name: channelName }) : t('assistant.page.subtitle') }}
         </p>
       </div>
       <div class="channel-ai-settings__actions">
-        <el-button :icon="Refresh" :loading="loading" @click="load">{{ t('common.refresh') }}</el-button>
-        <el-button type="primary" :loading="saving" @click="save">{{ t('assistant.page.save') }}</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="refreshSettings">{{ t('common.refresh') }}</el-button>
       </div>
     </header>
 
@@ -282,224 +307,240 @@ onMounted(load)
         :description="t('assistant.page.noAccountHint')"
       />
 
-      <div class="settings-grid">
-        <section class="settings-card">
-          <h3 class="settings-card__title">{{ t('assistant.page.identity') }}</h3>
-          <div class="assistant-preview">
-            <UserAvatar :src="form.avatarUrl || null" :name="assistantName" :size="48" square />
-            <div>
-              <p class="assistant-preview__name">{{ assistantName }}</p>
-              <p class="assistant-preview__bio">{{ form.bio || t('assistant.page.noBio') }}</p>
+      <el-tabs v-model="activeTab" class="channel-ai-tabs">
+        <el-tab-pane name="identity" :label="t('assistant.page.identity')">
+          <p class="form-group-desc">{{ t('assistant.page.identityDesc') }}</p>
+          <section class="settings-card">
+            <div class="assistant-preview">
+              <UserAvatar :src="form.avatarUrl || null" :name="assistantName" :size="48" square />
+              <div>
+                <p class="assistant-preview__name">{{ assistantName }}</p>
+                <p class="assistant-preview__bio">{{ form.bio || t('assistant.page.noBio') }}</p>
+              </div>
+              <el-button size="small" :icon="UserFilled" :loading="creatingAccount" @click="createAssistantAccount">
+                {{ assistantConfigured ? t('assistant.page.fixAccount') : t('assistant.page.createAccount') }}
+              </el-button>
             </div>
-            <el-button
-              size="small"
-              :icon="UserFilled"
-              :loading="creatingAccount"
-              @click="createAssistantAccount"
+            <el-form label-position="top">
+              <div class="form-grid">
+                <el-form-item :label="t('assistant.page.nickname')">
+                  <el-input v-model="form.nickname" maxlength="32" />
+                </el-form-item>
+                <el-form-item :label="t('assistant.page.avatar')" class="assistant-avatar-item">
+                  <ImageCropUpload
+                    v-model="form.avatarUrl"
+                    :aspect-ratio="1"
+                    :max-output-width="1024"
+                    :box-width="200"
+                    :preview-width="72"
+                    shape="circle"
+                    :label="t('media.crop.avatarLabel')"
+                    :hint="t('media.crop.squareHint')"
+                  />
+                </el-form-item>
+              </div>
+              <el-form-item :label="t('assistant.page.bio')">
+                <el-input v-model="form.bio" maxlength="500" show-word-limit />
+              </el-form-item>
+              <el-form-item :label="t('assistant.page.persona')">
+                <el-input v-model="form.persona" type="textarea" :rows="4" maxlength="2000" show-word-limit />
+              </el-form-item>
+              <el-form-item :label="t('assistant.page.master')">
+                <el-switch v-model="form.enabled" />
+                <span class="form-hint">{{ t('assistant.page.masterHint') }}</span>
+              </el-form-item>
+              <el-form-item :label="t('assistant.page.model')">
+                <el-select v-model="form.modelConfigId" :loading="modelsLoading" class="model-select">
+                  <el-option :label="t('assistant.page.modelDefault')" value="" />
+                  <el-option v-for="item in models" :key="item.id" :label="modelOptionLabel(item)" :value="item.id" />
+                </el-select>
+                <span class="form-hint">
+                  {{ models.length === 0 ? t('assistant.page.modelEmpty') : t('assistant.page.modelHint') }}
+                </span>
+              </el-form-item>
+            </el-form>
+          </section>
+        </el-tab-pane>
+
+        <el-tab-pane name="tasks" :label="t('assistant.page.tasks')">
+          <p class="form-group-desc">{{ t('assistant.page.tasksDesc') }}</p>
+          <section class="settings-card">
+            <div class="task-switch">
+              <el-switch v-model="form.summaryDailyEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.daily') }}</p>
+                <small>{{ t('assistant.page.dailyHourHint', { hour: form.dailySummaryHour }) }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.summaryWeeklyEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.weekly') }}</p>
+                <small>{{ t('assistant.page.weeklyHint') }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.monthlyContributorsEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.monthly') }}</p>
+                <small>{{ t('assistant.page.monthlyHint') }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.autoPostEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.autoPost') }}</p>
+                <small>{{ t('assistant.page.autoPostHint') }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.autoCommentEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.autoComment') }}</p>
+                <small>{{ t('assistant.page.autoCommentHint') }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.autoLikeEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.autoLike') }}</p>
+                <small>{{ t('assistant.page.autoLikeHint') }}</small>
+              </div>
+            </div>
+            <div class="task-switch">
+              <el-switch v-model="form.autoReplyEnabled" />
+              <div class="task-switch__meta">
+                <p>{{ t('assistant.page.autoReply') }}</p>
+                <small>{{ t('assistant.page.autoReplyHint') }}</small>
+              </div>
+            </div>
+
+            <el-alert
+              class="task-conditions"
+              type="info"
+              :closable="false"
+              show-icon
+              :title="t('assistant.page.conditions')"
             >
-              {{ assistantConfigured ? t('assistant.page.fixAccount') : t('assistant.page.createAccount') }}
-            </el-button>
-          </div>
-          <el-form label-position="top">
-            <div class="form-grid">
-              <el-form-item :label="t('assistant.page.nickname')">
-                <el-input v-model="form.nickname" maxlength="32" />
-              </el-form-item>
-              <el-form-item :label="t('assistant.page.avatar')" class="assistant-avatar-item">
-                <ImageCropUpload
-                  v-model="form.avatarUrl"
-                  :aspect-ratio="1"
-                  :max-output-width="1024"
-                  :box-width="200"
-                  :preview-width="72"
-                  shape="circle"
-                  :label="t('media.crop.avatarLabel')"
-                  :hint="t('media.crop.squareHint')"
-                />
-              </el-form-item>
-            </div>
-            <el-form-item :label="t('assistant.page.bio')">
-              <el-input v-model="form.bio" maxlength="500" show-word-limit />
-            </el-form-item>
-            <el-form-item :label="t('assistant.page.persona')">
-              <el-input v-model="form.persona" type="textarea" :rows="4" maxlength="2000" show-word-limit />
-            </el-form-item>
-            <el-form-item :label="t('assistant.page.master')">
-              <el-switch v-model="form.enabled" />
-              <span class="form-hint">{{ t('assistant.page.masterHint') }}</span>
-            </el-form-item>
-            <el-form-item :label="t('assistant.page.model')">
-              <el-select v-model="form.modelConfigId" :loading="modelsLoading" class="model-select">
-                <el-option :label="t('assistant.page.modelDefault')" value="" />
-                <el-option v-for="item in models" :key="item.id" :label="modelOptionLabel(item)" :value="item.id" />
+              <template #default>
+                <ul class="task-conditions__list">
+                  <li>{{ t('assistant.page.cond1') }}</li>
+                  <li>{{ t('assistant.page.cond2') }}</li>
+                  <li>{{ t('assistant.page.cond3') }}</li>
+                  <li>{{ t('assistant.page.cond4') }}</li>
+                  <li>{{ t('assistant.page.cond5') }}</li>
+                </ul>
+              </template>
+            </el-alert>
+
+            <h4 class="settings-card__subtitle">{{ t('assistant.page.limits') }}</h4>
+            <el-form label-position="top" class="frequency-form" @submit.prevent>
+              <div class="form-grid">
+                <el-form-item :label="t('assistant.page.hour')">
+                  <el-input-number v-model="form.dailySummaryHour" :min="0" :max="23" controls-position="right" />
+                </el-form-item>
+                <el-form-item :label="t('assistant.page.postPerDay')">
+                  <el-input-number v-model="form.autoPostPerDay" :min="0" :max="50" controls-position="right" />
+                </el-form-item>
+                <el-form-item :label="t('assistant.page.commentPerDay')">
+                  <el-input-number v-model="form.autoCommentPerDay" :min="0" :max="100" controls-position="right" />
+                </el-form-item>
+                <el-form-item :label="t('assistant.page.likePerDay')">
+                  <el-input-number v-model="form.autoLikePerDay" :min="0" :max="200" controls-position="right" />
+                </el-form-item>
+              </div>
+            </el-form>
+            <p class="form-hint frequency-form__hint">{{ t('assistant.page.limitsHint') }}</p>
+          </section>
+        </el-tab-pane>
+
+        <el-tab-pane name="logs" :label="t('assistant.page.logs')">
+          <section class="settings-card settings-card--logs">
+            <div class="logs-head">
+              <div>
+                <h3 class="settings-card__title">{{ t('assistant.page.logs') }}</h3>
+                <p class="settings-card__desc">{{ t('assistant.page.logsHint') }}</p>
+              </div>
+              <el-select
+                v-model="logTaskType"
+                size="small"
+                :placeholder="t('assistant.page.allTasks')"
+                clearable
+                @change="loadLogs"
+              >
+                <el-option v-for="item in taskOptions" :key="item.type" :label="item.label" :value="item.type" />
               </el-select>
-              <span class="form-hint">
-                {{ models.length === 0 ? t('assistant.page.modelEmpty') : t('assistant.page.modelHint') }}
-              </span>
-            </el-form-item>
-          </el-form>
-        </section>
+            </div>
 
-        <section class="settings-card">
-          <h3 class="settings-card__title">{{ t('assistant.page.tasks') }}</h3>
-          <div class="task-switch">
-            <el-switch v-model="form.summaryDailyEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.daily') }}</p>
-              <small>{{ t('assistant.page.dailyHourHint', { hour: form.dailySummaryHour }) }}</small>
+            <div class="task-run-buttons">
+              <el-button
+                v-for="item in taskOptions"
+                :key="item.type"
+                size="small"
+                :loading="runningTask === item.type"
+                :disabled="Boolean(runningTask) && runningTask !== item.type"
+                @click="runTask(item.type)"
+              >
+                {{
+                  runningTask === item.type
+                    ? t('assistant.page.generating')
+                    : t('assistant.page.runNow', { label: item.label })
+                }}
+              </el-button>
             </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.summaryWeeklyEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.weekly') }}</p>
-              <small>{{ t('assistant.page.weeklyHint') }}</small>
-            </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.monthlyContributorsEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.monthly') }}</p>
-              <small>{{ t('assistant.page.monthlyHint') }}</small>
-            </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.autoPostEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.autoPost') }}</p>
-              <small>{{ t('assistant.page.autoPostHint') }}</small>
-            </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.autoCommentEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.autoComment') }}</p>
-              <small>{{ t('assistant.page.autoCommentHint') }}</small>
-            </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.autoLikeEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.autoLike') }}</p>
-              <small>{{ t('assistant.page.autoLikeHint') }}</small>
-            </div>
-          </div>
-          <div class="task-switch">
-            <el-switch v-model="form.autoReplyEnabled" />
-            <div class="task-switch__meta">
-              <p>{{ t('assistant.page.autoReply') }}</p>
-              <small>{{ t('assistant.page.autoReplyHint') }}</small>
-            </div>
-          </div>
 
-          <el-alert
-            class="task-conditions"
-            type="info"
-            :closable="false"
-            show-icon
-            :title="t('assistant.page.conditions')"
-          >
-            <template #default>
-              <ul class="task-conditions__list">
-                <li>{{ t('assistant.page.cond1') }}</li>
-                <li>{{ t('assistant.page.cond2') }}</li>
-                <li>{{ t('assistant.page.cond3') }}</li>
-                <li>{{ t('assistant.page.cond4') }}</li>
-                <li>{{ t('assistant.page.cond5') }}</li>
-              </ul>
-            </template>
-          </el-alert>
+            <LoadingState v-if="logsLoading && logs.length === 0" :rows="2" />
+            <ErrorState v-else-if="logsError" :message="logsError" @retry="loadLogs" />
+            <EmptyState
+              v-else-if="logs.length === 0"
+              compact
+              :title="t('assistant.page.noLogs')"
+              :description="t('assistant.page.noLogsHint')"
+            />
+            <el-table v-else :data="logs" class="logs-table" row-key="id">
+              <el-table-column :label="t('assistant.page.task')" width="120">
+                <template #default="{ row }">{{ taskTypeLabel(row.taskType) }}</template>
+              </el-table-column>
+              <el-table-column :label="t('common.status')" width="100">
+                <template #default="{ row }">
+                  <el-tag size="small" :type="taskStatusType(row.status)" effect="plain">
+                    {{ taskStatusLabel(row.status) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('assistant.page.result')" min-width="240">
+                <template #default="{ row }">
+                  <p v-if="row.resultText">{{ row.resultText }}</p>
+                  <p v-if="row.errorMessage" class="text-danger">{{ row.errorMessage }}</p>
+                  <p v-if="!row.resultText && !row.errorMessage" class="muted">—</p>
+                </template>
+              </el-table-column>
+              <el-table-column :label="t('assistant.page.periodKey')" width="140" prop="frequencyKey" />
+              <el-table-column :label="t('common.time')" width="160">
+                <template #default="{ row }">{{ formatDateTime(row.finishedAt || row.createdAt) }}</template>
+              </el-table-column>
+            </el-table>
+            <footer v-if="logsTotal > logPageSize" class="logs-pager">
+              <el-pagination
+                v-model:current-page="logPage"
+                :page-size="logPageSize"
+                layout="prev, pager, next"
+                :total="logsTotal"
+                @current-change="loadLogs"
+              />
+            </footer>
+          </section>
+        </el-tab-pane>
+      </el-tabs>
 
-          <h4 class="settings-card__subtitle">{{ t('assistant.page.limits') }}</h4>
-          <el-form label-position="top" class="frequency-form" @submit.prevent>
-            <div class="form-grid">
-              <el-form-item :label="t('assistant.page.hour')">
-                <el-input-number v-model="form.dailySummaryHour" :min="0" :max="23" controls-position="right" />
-              </el-form-item>
-              <el-form-item :label="t('assistant.page.postPerDay')">
-                <el-input-number v-model="form.autoPostPerDay" :min="0" :max="50" controls-position="right" />
-              </el-form-item>
-              <el-form-item :label="t('assistant.page.commentPerDay')">
-                <el-input-number v-model="form.autoCommentPerDay" :min="0" :max="100" controls-position="right" />
-              </el-form-item>
-              <el-form-item :label="t('assistant.page.likePerDay')">
-                <el-input-number v-model="form.autoLikePerDay" :min="0" :max="200" controls-position="right" />
-              </el-form-item>
-            </div>
-          </el-form>
-          <p class="form-hint frequency-form__hint">{{ t('assistant.page.limitsHint') }}</p>
-        </section>
+      <div class="save-bar">
+        <span v-if="isDirty" class="dirty-indicator">
+          <span class="dirty-indicator__dot" />{{ t('common.unsavedChanges') }}
+        </span>
+        <el-button type="primary" :loading="saving" :disabled="!isDirty" @click="save">
+          {{ t('assistant.page.save') }}
+        </el-button>
       </div>
-
-      <section class="settings-card settings-card--logs">
-        <div class="logs-head">
-          <div>
-            <h3 class="settings-card__title">{{ t('assistant.page.logs') }}</h3>
-            <p class="settings-card__desc">{{ t('assistant.page.logsHint') }}</p>
-          </div>
-          <el-select v-model="logTaskType" size="small" :placeholder="t('assistant.page.allTasks')" clearable @change="loadLogs">
-            <el-option v-for="item in taskOptions" :key="item.type" :label="item.label" :value="item.type" />
-          </el-select>
-        </div>
-
-        <div class="task-run-buttons">
-          <el-button
-            v-for="item in taskOptions"
-            :key="item.type"
-            size="small"
-            :loading="runningTask === item.type"
-            :disabled="Boolean(runningTask) && runningTask !== item.type"
-            @click="runTask(item.type)"
-          >
-            {{
-              runningTask === item.type
-                ? t('assistant.page.generating')
-                : t('assistant.page.runNow', { label: item.label })
-            }}
-          </el-button>
-        </div>
-
-        <LoadingState v-if="logsLoading && logs.length === 0" :rows="2" />
-        <ErrorState v-else-if="logsError" :message="logsError" @retry="loadLogs" />
-        <EmptyState
-          v-else-if="logs.length === 0"
-          compact
-          :title="t('assistant.page.noLogs')"
-          :description="t('assistant.page.noLogsHint')"
-        />
-        <el-table v-else :data="logs" class="logs-table" row-key="id">
-          <el-table-column :label="t('assistant.page.task')" width="120">
-            <template #default="{ row }">{{ taskTypeLabel(row.taskType) }}</template>
-          </el-table-column>
-          <el-table-column :label="t('common.status')" width="100">
-            <template #default="{ row }">
-              <el-tag size="small" :type="taskStatusType(row.status)" effect="plain">
-                {{ taskStatusLabel(row.status) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('assistant.page.result')" min-width="240">
-            <template #default="{ row }">
-              <p v-if="row.resultText">{{ row.resultText }}</p>
-              <p v-if="row.errorMessage" class="text-danger">{{ row.errorMessage }}</p>
-              <p v-if="!row.resultText && !row.errorMessage" class="muted">—</p>
-            </template>
-          </el-table-column>
-          <el-table-column :label="t('assistant.page.periodKey')" width="140" prop="frequencyKey" />
-          <el-table-column :label="t('common.time')" width="160">
-            <template #default="{ row }">{{ formatDateTime(row.finishedAt || row.createdAt) }}</template>
-          </el-table-column>
-        </el-table>
-        <footer v-if="logsTotal > logPageSize" class="logs-pager">
-          <el-pagination
-            v-model:current-page="logPage"
-            :page-size="logPageSize"
-            layout="prev, pager, next"
-            :total="logsTotal"
-            @current-change="loadLogs"
-          />
-        </footer>
-      </section>
     </template>
   </section>
 </template>
@@ -686,5 +727,42 @@ onMounted(load)
   .settings-grid {
     grid-template-columns: 1fr;
   }
+}
+
+.form-group-desc {
+  margin-bottom: var(--isles-space-3);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.save-bar {
+  position: sticky;
+  bottom: var(--isles-space-3);
+  z-index: 5;
+  display: flex;
+  gap: var(--isles-space-2);
+  align-items: center;
+  justify-content: flex-end;
+  padding: var(--isles-space-3) var(--isles-space-4);
+  margin-top: var(--isles-space-3);
+  background: var(--isles-surface);
+  border: 1px solid var(--isles-border);
+  border-radius: var(--isles-radius-lg);
+}
+
+.dirty-indicator {
+  display: inline-flex;
+  gap: var(--isles-space-1);
+  align-items: center;
+  margin-right: auto;
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.dirty-indicator__dot {
+  width: 6px;
+  height: 6px;
+  background: var(--isles-accent, #d9682f);
+  border-radius: 50%;
 }
 </style>

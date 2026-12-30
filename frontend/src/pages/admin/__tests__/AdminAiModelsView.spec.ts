@@ -48,6 +48,12 @@ const MODEL = {
 
 /** 局部桩：让开关可点击并回传布尔，便于断言「双向可控」 */
 const stubs = {
+  'el-select': {
+    name: 'ElSelectStub',
+    props: ['modelValue', 'placeholder', 'disabled'],
+    emits: ['update:modelValue'],
+    template: '<div class="el-select-stub"><slot /></div>',
+  },
   'el-switch': {
     props: ['modelValue'],
     emits: ['update:modelValue'],
@@ -118,5 +124,54 @@ describe('AdminAiModelsView 工具调用开关', () => {
 
     const [, payload] = mocks.updateAdminAiModel.mock.calls[0]
     expect(payload.toolCallEnabled).toBe(false)
+  })
+})
+
+describe('AdminAiModelsView 列表筛选与脏标记', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('按关键词与启用状态过滤模型卡片', async () => {
+    mocks.listAdminAiModels.mockResolvedValue([
+      MODEL,
+      {
+        ...MODEL,
+        id: 'm-2',
+        name: '云端 GPT',
+        model: 'gpt-x',
+        baseUrl: 'https://api.example.com/v1',
+        enabled: false,
+        isDefault: false,
+      },
+    ])
+    const wrapper = mount(AdminAiModelsView, { global: { stubs } })
+    await flushPromises()
+    expect(wrapper.findAll('.model-card')).toHaveLength(2)
+
+    const search = wrapper.find('.model-toolbar__search')
+    await search.setValue('gpt-x')
+    await flushPromises()
+    expect(wrapper.findAll('.model-card')).toHaveLength(1)
+    expect(wrapper.find('.model-card').text()).toContain('云端 GPT')
+
+    // 状态过滤与关键词叠加：云端 GPT 已停用，切到「启用」后无匹配
+    const statusSelect = wrapper
+      .findAllComponents({ name: 'ElSelectStub' })
+      .find((item) => item.text().includes('全部状态'))!
+    statusSelect.vm.$emit('update:modelValue', 'enabled')
+    await flushPromises()
+    expect(wrapper.findAll('.model-card')).toHaveLength(0)
+  })
+
+  it('编辑弹窗改动后出现未保存标记', async () => {
+    const wrapper = await mountView()
+    await buttonByText(wrapper, '编辑').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.dirty-indicator').exists()).toBe(false)
+
+    await wrapper.find('.tool-call-switch').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.dirty-indicator').exists()).toBe(true)
   })
 })
