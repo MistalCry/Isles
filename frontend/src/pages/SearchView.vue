@@ -15,6 +15,8 @@ import PostCard from '@/components/PostCard.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ListFooter from '@/components/ListFooter.vue'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 
 const { t } = useI18n()
 
@@ -37,17 +39,17 @@ const postSort = ref('relevance')
 
 const channelSortOptions = [
   { value: 'relevance', label: t('search.sortRelevance') },
-  { value: 'memberCount', label: t('search.sortMembers') },
-  { value: 'activity', label: t('search.sortActive') },
+  { value: 'members', label: t('search.sortMembers') },
+  { value: 'active', label: t('search.sortActive') },
 ]
 const postSortOptions = [
   { value: 'relevance', label: t('search.sortRelevance') },
-  { value: 'createdAt', label: t('search.sortTime') },
+  { value: 'latest', label: t('search.sortTime') },
 ]
 
 const allLoading = ref(false)
 const allError = ref('')
-const allResult = ref<{ channels: ChannelSummary[]; posts: Post[] } | null>(null)
+const allResult = ref<{ channels: ChannelSummary[]; posts: Post[]; channelTotal: number | null; postTotal: number | null } | null>(null)
 
 const channelList = useCursorList<ChannelSummary>((cursor) =>
   searchApi.searchChannels({
@@ -75,6 +77,36 @@ const tabs: Array<{ key: SearchTab; label: string }> = [
   { key: 'channel', label: t('common.channel') },
   { key: 'post', label: t('channel.page.posts') },
 ]
+
+const channelTotal = computed(() => channelList.total.value ?? allResult.value?.channelTotal ?? null)
+const postTotal = computed(() => postList.total.value ?? allResult.value?.postTotal ?? null)
+const allTotal = computed(() =>
+  channelTotal.value !== null && postTotal.value !== null ? channelTotal.value + postTotal.value : null,
+)
+
+function tabCount(key: SearchTab): number | null {
+  if (key === 'channel') return channelTotal.value
+  if (key === 'post') return postTotal.value
+  return allTotal.value
+}
+
+const channelSentinel = ref<HTMLElement | null>(null)
+const postSentinel = ref<HTMLElement | null>(null)
+
+useInfiniteScroll(
+  channelSentinel,
+  () => {
+    void channelList.loadMore()
+  },
+  () => activeTab.value === 'channel' && channelList.hasMore.value && !channelList.loading.value && !channelList.error.value,
+)
+useInfiniteScroll(
+  postSentinel,
+  () => {
+    void postList.loadMore()
+  },
+  () => activeTab.value === 'post' && postList.hasMore.value && !postList.loading.value && !postList.error.value,
+)
 
 const hasAnyResult = computed(() => {
   if (!allResult.value) return false
@@ -269,6 +301,7 @@ watch(
           @click="setTab(tab.key)"
         >
           {{ tab.label }}
+          <span v-if="tabCount(tab.key) !== null" class="search-tab__count">{{ tabCount(tab.key) }}</span>
         </button>
       </nav>
 
@@ -291,21 +324,22 @@ watch(
 
         <div v-else class="search-sections">
           <section v-if="allResult && allResult.channels.length > 0" class="search-section">
-            <h2 class="search-section__title">{{ t('search.channels') }}</h2>
+            <h2 class="search-section__title">{{ t('search.channels') }}<span v-if="channelTotal !== null" class="search-section__count">{{ t('search.resultCount', { n: channelTotal }) }}</span></h2>
             <div class="search-section__channels">
               <ChannelCard
                 v-for="channel in allResult.channels"
                 :key="channel.id"
                 :channel="channel"
                 layout="row"
+                :highlight="keyword"
               />
             </div>
           </section>
 
           <section v-if="allResult && allResult.posts.length > 0" class="search-section">
-            <h2 class="search-section__title">{{ t('search.posts') }}</h2>
+            <h2 class="search-section__title">{{ t('search.posts') }}<span v-if="postTotal !== null" class="search-section__count">{{ t('search.resultCount', { n: postTotal }) }}</span></h2>
             <div class="search-section__posts">
-              <PostCard v-for="post in allResult.posts" :key="post.id" :post="post" show-channel />
+              <PostCard v-for="post in allResult.posts" :key="post.id" :post="post" show-channel :highlight="keyword" />
             </div>
           </section>
         </div>
@@ -320,7 +354,7 @@ watch(
         </div>
         <LoadingState v-if="channelList.initialLoading.value" :rows="4" :tip="t('search.searchingChannels')" />
         <ErrorState
-          v-else-if="channelList.error.value"
+          v-else-if="channelList.error.value && channelList.items.value.length === 0"
           :message="channelList.error.value"
           @retry="channelList.refresh()"
         />
@@ -342,18 +376,18 @@ watch(
               :key="channel.id"
               :channel="channel"
               layout="row"
+              :highlight="keyword"
             />
           </div>
-          <div class="search-page__more">
-            <el-button
-              v-if="channelList.hasMore.value"
-              text
-              type="primary"
+          <div ref="channelSentinel">
+            <ListFooter
+              :has-more="channelList.hasMore.value"
               :loading="channelList.loading.value"
-              @click="channelList.loadMore()"
-            >
-              {{ t('search.loadMoreChannels') }}
-            </el-button>
+              :error="channelList.items.value.length > 0 ? channelList.error.value : null"
+              :load-more-label="t('search.loadMoreChannels')"
+              :end-label="t('hot.end')"
+              @load-more="channelList.loadMore()"
+            />
           </div>
         </div>
       </template>
@@ -367,7 +401,7 @@ watch(
         </div>
         <LoadingState v-if="postList.initialLoading.value" :rows="4" :tip="t('search.searchingPosts')" />
         <ErrorState
-          v-else-if="postList.error.value"
+          v-else-if="postList.error.value && postList.items.value.length === 0"
           :message="postList.error.value"
           @retry="postList.refresh()"
         />
@@ -384,18 +418,17 @@ watch(
         </EmptyState>
         <div v-else class="search-section">
           <div class="search-section__posts">
-            <PostCard v-for="post in postList.items.value" :key="post.id" :post="post" show-channel />
+            <PostCard v-for="post in postList.items.value" :key="post.id" :post="post" show-channel :highlight="keyword" />
           </div>
-          <div class="search-page__more">
-            <el-button
-              v-if="postList.hasMore.value"
-              text
-              type="primary"
+          <div ref="postSentinel">
+            <ListFooter
+              :has-more="postList.hasMore.value"
               :loading="postList.loading.value"
-              @click="postList.loadMore()"
-            >
-              {{ t('search.loadMorePosts') }}
-            </el-button>
+              :error="postList.items.value.length > 0 ? postList.error.value : null"
+              :load-more-label="t('search.loadMorePosts')"
+              :end-label="t('hot.end')"
+              @load-more="postList.loadMore()"
+            />
           </div>
         </div>
       </template>
@@ -493,10 +526,21 @@ watch(
   gap: var(--isles-space-4);
 }
 
-.search-page__more {
-  display: flex;
-  justify-content: center;
-  padding-top: var(--isles-space-3);
+
+.search-tab__count {
+  margin-left: var(--isles-space-1);
+  padding: 0 6px;
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+  background: var(--isles-hover);
+  border-radius: 999px;
+}
+
+.search-section__count {
+  margin-left: var(--isles-space-2);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+  font-weight: 400;
 }
 
 .search-discovery {

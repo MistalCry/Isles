@@ -9,6 +9,8 @@ export interface CursorListState<T> {
   errorCode: Ref<string | null>
   errorStatus: Ref<number>
   hasMore: Ref<boolean>
+  /** 后端返回的结果总数（未提供时为 null，如动态流） */
+  total: Ref<number | null>
   initialLoading: Ref<boolean>
   isEmpty: Ref<boolean>
   finished: Ref<boolean>
@@ -30,6 +32,7 @@ export function useCursorList<T>(
   const errorCode = ref<string | null>(null)
   const errorStatus = ref(0)
   const hasMore = ref(true)
+  const total = ref<number | null>(null)
 
   let cursor: string | null = null
   let requestSeq = 0
@@ -44,6 +47,7 @@ export function useCursorList<T>(
       requestSeq += 1
       cursor = null
       hasMore.value = true
+      total.value = null
       items.value = []
       error.value = null
       errorCode.value = null
@@ -59,6 +63,7 @@ export function useCursorList<T>(
       const batch = Array.isArray(page.items) ? page.items : []
       items.value = reset ? batch : [...items.value, ...batch]
       cursor = page.nextCursor ?? null
+      if (typeof page.total === 'number') total.value = page.total
       hasMore.value = Boolean(cursor) && batch.length > 0
       error.value = null
       errorCode.value = null
@@ -82,6 +87,7 @@ export function useCursorList<T>(
     errorCode,
     errorStatus,
     hasMore,
+    total,
     initialLoading,
     isEmpty,
     finished,

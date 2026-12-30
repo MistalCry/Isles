@@ -77,6 +77,20 @@ class SearchServiceTest {
     }
 
     @Test
+    void should_return_result_total_for_search_tab_counts() {
+        when(channelMapper.searchVisibleByRelevance("%camping%", 0, 11)).thenReturn(List.of(channel("ch-1")));
+        when(channelMapper.countSearchVisible("%camping%")).thenReturn(7L);
+        when(postMapper.countSearchVisiblePosts("%camping%")).thenReturn(5L);
+
+        var channelPage = searchService.search("camping", "channel", "relevance", null, 10, null);
+        assertThat(channelPage.total()).isEqualTo(7L);
+
+        when(postMapper.searchVisiblePostsByRelevance("%camping%", 0, 11)).thenReturn(List.of());
+        var postPage = searchService.search("camping", "post", "relevance", null, 10, null);
+        assertThat(postPage.total()).isEqualTo(5L);
+    }
+
+    @Test
     void should_return_cover_and_first_media_without_n_plus_one() {
         Post withMedia = post("p1", "/uploads/cover-p1.jpg");
         Post withoutMedia = post("p2", null);

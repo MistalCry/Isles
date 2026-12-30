@@ -76,6 +76,15 @@ public interface ChannelMapper extends BaseMapper<Channel> {
                                 @Param("cursorId") String cursorId,
                                 @Param("limit") int limit);
 
+    /** 全站搜索可见频道总数（与 searchVisible 同口径，供搜索 tab 计数）。 */
+    @Select("""
+            SELECT COUNT(*) FROM channels
+            WHERE status = 'ACTIVE' AND deleted_at IS NULL
+              AND (type = 'PUBLIC' OR visibility = 'PUBLIC_VISIBLE')
+              AND (name LIKE #{pattern} OR description LIKE #{pattern} OR CAST(channel_no AS CHAR) LIKE #{pattern})
+            """)
+    long countSearchVisible(@Param("pattern") String pattern);
+
     /**
      * 全站搜索用：一次性取出当前可见频道 ID。帖子搜索改为按这些 ID 过滤，
      * 可让 MySQL 走 posts 主键/状态索引顺序扫描并提前 LIMIT，避免对大表做 hash join + 全量排序。

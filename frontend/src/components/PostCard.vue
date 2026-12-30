@@ -14,6 +14,7 @@ import MediaViewer from './MediaViewer.vue'
 import QuickCommentSheet from './QuickCommentSheet.vue'
 import ShareToDmDialog from './dm/ShareToDmDialog.vue'
 import PostReferences from './PostReferences.vue'
+import HighlightText from './HighlightText.vue'
 
 const { t } = useI18n()
 
@@ -24,12 +25,15 @@ const props = withDefaults(
     showBoard?: boolean
     compact?: boolean
     adminMode?: boolean
+    /** 搜索关键词高亮（标题/摘要），普通列表不传 */
+    highlight?: string
   }>(),
   {
     showChannel: false,
     showBoard: true,
     compact: false,
     adminMode: false,
+    highlight: '',
   },
 )
 
@@ -212,8 +216,8 @@ function handleAdminAction(action: string): void {
     </RouterLink>
 
     <RouterLink :to="postPath" class="post-card__content">
-      <h2 v-if="post.title" class="post-card__title line-clamp-2">{{ post.title }}</h2>
-      <p class="post-card__excerpt" :class="post.title ? 'line-clamp-2' : 'line-clamp-3'">{{ excerptText }}</p>
+      <h2 v-if="post.title" class="post-card__title line-clamp-2"><HighlightText v-if="highlight" :text="post.title" :keyword="highlight" /><template v-else>{{ post.title }}</template></h2>
+      <p class="post-card__excerpt" :class="post.title ? 'line-clamp-2' : 'line-clamp-3'"><HighlightText v-if="highlight" :text="excerptText" :keyword="highlight" /><template v-else>{{ excerptText }}</template></p>
     </RouterLink>
 
     <!-- 整卡进详情：媒体不可点开灯箱，否则点击会被灯箱截走 -->

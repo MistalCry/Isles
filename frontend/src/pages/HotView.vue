@@ -20,6 +20,7 @@ import UserAvatar from '@/components/UserAvatar.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ListFooter from '@/components/ListFooter.vue'
 import ChannelJoinButton from '@/components/ChannelJoinButton.vue'
 
 const { t } = useI18n()
@@ -42,7 +43,7 @@ const viewerId = computed(() => isAuthenticated.value ? auth.currentUser?.id : u
 const recommendationsSeq = useRequestSeq()
 
 function canLoadMore(): boolean {
-  return !list.loading.value && list.hasMore.value
+  return !list.loading.value && list.hasMore.value && !list.error.value
 }
 
 useInfiniteScroll(
@@ -123,7 +124,7 @@ onBeforeUnmount(recommendationsSeq.invalidate)
     <div class="hot-layout">
       <section class="hot-main" :aria-label="t('manage.data.topPosts')">
         <LoadingState v-if="list.initialLoading.value" :rows="5" :tip="t('hot.loading')" />
-        <ErrorState v-else-if="list.error.value" :message="list.error.value" @retry="list.refresh()" />
+        <ErrorState v-else-if="list.error.value && list.items.value.length === 0" :message="list.error.value" @retry="list.refresh()" />
         <EmptyState
           v-else-if="list.items.value.length === 0"
           :title="t('hot.empty')"
@@ -136,17 +137,15 @@ onBeforeUnmount(recommendationsSeq.invalidate)
         </EmptyState>
         <div v-else class="hot-list">
           <PostCard v-for="post in list.items.value" :key="post.id" :post="post" show-channel />
-          <div ref="sentinel" class="hot-list__more">
-            <el-button
-              v-if="list.hasMore.value"
-              text
-              type="primary"
+          <div ref="sentinel">
+            <ListFooter
+              :has-more="list.hasMore.value"
               :loading="list.loading.value"
-              @click="list.loadMore()"
-            >
-              {{ t('hot.loadMore') }}
-            </el-button>
-            <span v-else class="muted">{{ t('hot.end') }}</span>
+              :error="list.items.value.length > 0 ? list.error.value : null"
+              :load-more-label="t('hot.loadMore')"
+              :end-label="t('hot.end')"
+              @load-more="list.loadMore()"
+            />
           </div>
         </div>
       </section>
@@ -226,14 +225,6 @@ onBeforeUnmount(recommendationsSeq.invalidate)
   display: flex;
   flex-direction: column;
   gap: var(--isles-space-4);
-}
-
-.hot-list__more {
-  display: flex;
-  justify-content: center;
-  padding: var(--isles-space-3);
-  color: var(--isles-text-muted);
-  font-size: var(--isles-font-xs);
 }
 
 .hot-side {

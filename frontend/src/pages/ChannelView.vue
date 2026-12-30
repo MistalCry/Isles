@@ -33,6 +33,7 @@ import ChannelAssistantPanel from '@/components/ai/ChannelAssistantPanel.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ListFooter from '@/components/ListFooter.vue'
 
 const { t } = useI18n()
 
@@ -135,7 +136,7 @@ const postList = useCursorList<Post>((cursor) => {
 })
 
 function canLoadMore(): boolean {
-  return !postList.loading.value && postList.hasMore.value
+  return !postList.loading.value && postList.hasMore.value && !postList.error.value
 }
 
 useInfiniteScroll(
@@ -535,7 +536,7 @@ function pinnedTitle(post: Post): string {
           <LoadingState v-if="postList.initialLoading.value" :rows="4" :tip="t('common.loadingPosts')" />
 
           <ErrorState
-            v-else-if="postList.error.value"
+            v-else-if="postList.error.value && visiblePosts.length === 0"
             :message="postList.error.value"
             @retry="postList.refresh()"
           />
@@ -559,17 +560,15 @@ function pinnedTitle(post: Post): string {
               :show-channel="false"
               :show-board="true"
             />
-            <div ref="sentinel" class="channel-posts__load-more">
-              <el-button
-                v-if="postList.hasMore.value"
-                text
-                type="primary"
+            <div ref="sentinel">
+              <ListFooter
+                :has-more="postList.hasMore.value"
                 :loading="postList.loading.value"
-                @click="postList.loadMore()"
-              >
-                {{ t('channel.page.loadMorePosts') }}
-              </el-button>
-              <span v-else class="muted">{{ t('channel.page.endOfPosts') }}</span>
+                :error="visiblePosts.length > 0 ? postList.error.value : null"
+                :load-more-label="t('channel.page.loadMorePosts')"
+                :end-label="t('channel.page.endOfPosts')"
+                @load-more="postList.loadMore()"
+              />
             </div>
           </div>
 
@@ -1005,13 +1004,6 @@ function pinnedTitle(post: Post): string {
   gap: var(--isles-space-2);
 }
 
-.channel-posts__load-more {
-  display: flex;
-  justify-content: center;
-  padding: var(--isles-space-2) 0;
-  color: var(--isles-text-muted);
-  font-size: var(--isles-font-xs);
-}
 
 .channel-composer {
   position: sticky;

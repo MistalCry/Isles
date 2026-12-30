@@ -104,16 +104,19 @@ public class SearchService {
 
         List<SearchItemResponse> items;
         String nextCursor = null;
+        long total;
         switch (typeValue) {
             case "channel" -> {
                 ChannelPage channelPage = searchChannels(pattern, sortValue, cursor, pageSize);
                 items = channelPage.items().stream().map(this::toChannelItem).toList();
                 nextCursor = channelPage.nextCursor();
+                total = channelMapper.countSearchVisible(pattern);
             }
             case "post" -> {
                 PostPage postPage = searchPosts(pattern, sortValue, cursor, pageSize, visibleChannelIds);
         items = toPostItems(postPage.items(), userId);
                 nextCursor = postPage.nextCursor();
+                total = postMapper.countSearchVisiblePosts(pattern);
             }
             case "all" -> {
                 // 综合搜索按最新合并（相关度排序对混合类型没有统一口径，前端可用 channel/post tab 精确排序）
@@ -134,12 +137,13 @@ public class SearchService {
                 boolean hasMore = merged.size() > pageSize;
                 items = hasMore ? merged.subList(0, pageSize) : merged;
                 nextCursor = hasMore && !items.isEmpty() ? items.get(items.size() - 1).id() : null;
+                total = channelMapper.countSearchVisible(pattern) + postMapper.countSearchVisiblePosts(pattern);
             }
             default -> throw new AppException(ErrorCode.VALIDATION_ERROR, "type 取值必须为 all、channel 或 post");
         }
 
         recordSearch(keyword, userId, SearchLog.Scope.GLOBAL, null, items.size());
-        return new PageResult<>(items, nextCursor);
+        return new PageResult<>(items, nextCursor, total);
     }
 
     private record ChannelPage(List<Channel> items, String nextCursor) {

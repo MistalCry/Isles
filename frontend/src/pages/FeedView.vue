@@ -12,6 +12,7 @@ import PostCard from '@/components/PostCard.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ListFooter from '@/components/ListFooter.vue'
 
 const { t } = useI18n()
 
@@ -35,7 +36,7 @@ const errorMessage = computed(() => {
 })
 
 function canLoadMore(): boolean {
-  return isAuthenticated.value && !list.loading.value && list.hasMore.value
+  return isAuthenticated.value && !list.loading.value && list.hasMore.value && !list.error.value
 }
 
 useInfiniteScroll(
@@ -101,7 +102,7 @@ function goDiscover(): void {
       <LoadingState v-if="list.initialLoading.value" :rows="4" :tip="t('channel.feedLoading')" />
 
       <ErrorState
-        v-else-if="list.error.value"
+        v-else-if="list.error.value && list.items.value.length === 0"
         :message="errorMessage"
         @retry="loadFeed"
       />
@@ -124,17 +125,15 @@ function goDiscover(): void {
           show-channel
         />
 
-        <div ref="sentinel" class="feed-page__load-more">
-          <el-button
-            v-if="list.hasMore.value"
-            text
-            type="primary"
+        <div ref="sentinel">
+          <ListFooter
+            :has-more="list.hasMore.value"
             :loading="list.loading.value"
-            @click="list.loadMore()"
-          >
-            {{ t('feed.loadMore') }}
-          </el-button>
-          <span v-else class="muted">{{ t('feed.empty') }}</span>
+            :error="list.items.value.length > 0 ? list.error.value : null"
+            :load-more-label="t('feed.loadMore')"
+            :end-label="t('feed.empty')"
+            @load-more="list.loadMore()"
+          />
         </div>
       </div>
     </template>
@@ -148,11 +147,4 @@ function goDiscover(): void {
   gap: var(--isles-space-4);
 }
 
-.feed-page__load-more {
-  display: flex;
-  justify-content: center;
-  padding: var(--isles-space-4) 0 var(--isles-space-6);
-  color: var(--isles-text-muted);
-  font-size: var(--isles-font-xs);
-}
 </style>

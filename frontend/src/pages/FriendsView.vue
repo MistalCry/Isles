@@ -3,7 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ChatDotRound, Refresh } from '@element-plus/icons-vue'
+import { ChatDotRound, Refresh, Search } from '@element-plus/icons-vue'
 import { dmApi, friendsApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { formatRelativeTime } from '@/utils/format'
@@ -27,13 +27,27 @@ const blocked = ref<FriendItem[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const actionId = ref('')
+const keyword = ref('')
+const sortBy = ref<'default' | 'name' | 'since'>('default')
 
-const tabs = [
-  { key: 'friends', label: t('dm.share.friends') },
-  { key: 'incoming', label: t('friends.tabIncoming') },
-  { key: 'outgoing', label: t('friends.tabOutgoing') },
-  { key: 'blocked', label: t('friends.tabBlocked') },
-]
+const sortOptions = computed(() => [
+  { value: 'default', label: t('friends.sortDefault') },
+  { value: 'name', label: t('friends.sortName') },
+  { value: 'since', label: t('friends.sortSince') },
+])
+
+function matchesKeyword(name: string, username: string): boolean {
+  const query = keyword.value.trim().toLowerCase()
+  if (!query) return true
+  return name.toLowerCase().includes(query) || username.toLowerCase().includes(query)
+}
+
+const tabs = computed(() => [
+  { key: 'friends', label: `${t('dm.share.friends')} (${friends.value.length})` },
+  { key: 'incoming', label: `${t('friends.tabIncoming')} (${incoming.value.length})` },
+  { key: 'outgoing', label: `${t('friends.tabOutgoing')} (${outgoing.value.length})` },
+  { key: 'blocked', label: `${t('friends.tabBlocked')} (${blocked.value.length})` },
+])
 
 const currentList = computed(() => {
   if (activeTab.value === 'friends') return friends.value
@@ -43,16 +57,35 @@ const currentList = computed(() => {
 })
 
 const friendCards = computed<FriendItem[]>(() => {
-  if (activeTab.value === 'friends') return friends.value
-  if (activeTab.value === 'blocked') return blocked.value
-  return []
+  const source =
+    activeTab.value === 'friends' ? friends.value : activeTab.value === 'blocked' ? blocked.value : []
+  const filtered = source.filter((item) => matchesKeyword(item.nickname || item.username, item.username))
+  if (sortBy.value === 'name') {
+    return [...filtered].sort((a, b) =>
+      (a.nickname || a.username).localeCompare(b.nickname || b.username, 'zh-Hans-CN'),
+    )
+  }
+  if (sortBy.value === 'since') {
+    return [...filtered].sort((a, b) => (b.since ?? '').localeCompare(a.since ?? ''))
+  }
+  return filtered
 })
 
 const requestCards = computed<FriendRequestItem[]>(() => {
-  if (activeTab.value === 'incoming') return incoming.value
-  if (activeTab.value === 'outgoing') return outgoing.value
-  return []
+  const source =
+    activeTab.value === 'incoming' ? incoming.value : activeTab.value === 'outgoing' ? outgoing.value : []
+  const filtered = source.filter((item) => {
+    const peer = activeTab.value === 'outgoing' ? item.toUser : item.fromUser
+    return matchesKeyword(peer?.nickname || peer?.username || '', peer?.username || '')
+  })
+  if (sortBy.value === 'name') {
+    return [...filtered].sort((a, b) => requestName(a).localeCompare(requestName(b), 'zh-Hans-CN'))
+  }
+  return filtered
 })
+
+const visibleCount = computed(() => friendCards.value.length + requestCards.value.length)
+const isFiltering = computed(() => keyword.value.trim().length > 0)
 
 function requestPeer(request: FriendRequestItem) {
   return activeTab.value === 'outgoing' ? request.toUser : request.fromUser
@@ -187,8 +220,31 @@ onMounted(() => {
       <el-tab-pane v-for="tab in tabs" :key="tab.key" :label="tab.label" :name="tab.key" />
     </el-tabs>
 
+    <div v-if="currentList.length > 0" class="friends-toolbar">
+      <el-input
+        v-model="keyword"
+        class="friends-toolbar__search"
+        clearable
+        :prefix-icon="Search"
+        :placeholder="t('friends.searchPlaceholder')"
+      />
+      <el-select v-model="sortBy" class="friends-toolbar__sort" :aria-label="t('search.sort')">
+        <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
+      </el-select>
+      <span class="muted friends-toolbar__count">{{ t('friends.count', { n: visibleCount }) }}</span>
+    </div>
+
     <LoadingState v-if="loading && currentList.length === 0" :rows="4" :tip="t('friends.loading')" />
     <ErrorState v-else-if="error && currentList.length === 0" :message="error" @retry="loadAll" />
+    <EmptyState
+      v-else-if="isFiltering && visibleCount === 0"
+      :title="t('friends.noMatch')"
+      :description="t('channel.memberNotFoundHint')"
+    >
+      <template #action>
+        <el-button type="primary" @click="keyword = ''">{{ t('common.reset') }}</el-button>
+      </template>
+    </EmptyState>
     <EmptyState
       v-else-if="currentList.length === 0"
       :title="activeTab === 'friends' ? t('friends.emptyFriends') : activeTab === 'blocked' ? t('friends.emptyBlocked') : t('friends.emptyRequests')"
@@ -252,6 +308,28 @@ onMounted(() => {
 </template>
 
 <style scoped lang="scss">
+.friends-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  margin-bottom: var(--isles-space-4);
+}
+
+.friends-toolbar__search {
+  flex: 1;
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.friends-toolbar__sort {
+  width: 140px;
+}
+
+.friends-toolbar__count {
+  font-size: var(--isles-font-xs);
+}
+
 .friends-list {
   display: flex;
   flex-direction: column;

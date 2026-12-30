@@ -53,6 +53,8 @@ export async function searchPosts(query: SearchQuery): Promise<PageResult<Post>>
 export interface SearchAllResult {
   channels: ChannelSummary[]
   posts: Post[]
+  channelTotal: number | null
+  postTotal: number | null
 }
 
 /**
@@ -64,7 +66,12 @@ export async function searchAll(query: string, options: { scope?: 'global' | 'ch
     searchChannels({ q: query, limit: 6, scope: options.scope, channelId: options.channelId }),
     searchPosts({ q: query, limit: 10, scope: options.scope, channelId: options.channelId }),
   ])
-  return { channels: channelsPage.items, posts: postsPage.items }
+  return {
+    channels: channelsPage.items,
+    posts: postsPage.items,
+    channelTotal: channelsPage.total ?? null,
+    postTotal: postsPage.total ?? null,
+  }
 }
 
 export async function getSearchSuggestion(q: string): Promise<SearchSuggestion> {

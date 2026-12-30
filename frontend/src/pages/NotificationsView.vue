@@ -14,6 +14,8 @@ import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
+import ListFooter from '@/components/ListFooter.vue'
+import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 
 const { t } = useI18n()
 
@@ -24,6 +26,15 @@ const { items, loading, error, unreadCount, hasMore } = storeToRefs(store)
 
 const channelId = computed(() => String(route.query.channelId ?? '').trim())
 const channelName = ref('')
+const sentinel = ref<HTMLElement | null>(null)
+
+useInfiniteScroll(
+  sentinel,
+  () => {
+    void store.loadMore()
+  },
+  () => hasMore.value && !loading.value && !error.value,
+)
 const typeFilter = ref('')
 const unreadOnly = ref(false)
 
@@ -235,11 +246,15 @@ onMounted(() => {
         <el-icon class="notification-item__arrow" :size="16"><View /></el-icon>
       </button>
 
-      <div class="notifications-more">
-        <el-button v-if="hasMore" text type="primary" :loading="loading" @click="store.loadMore()">
-          {{ t('notifications.loadMore') }}
-        </el-button>
-        <span v-else class="muted">{{ t('hot.end') }}</span>
+      <div ref="sentinel">
+        <ListFooter
+          :has-more="hasMore"
+          :loading="loading"
+          :error="items.length > 0 ? error : null"
+          :load-more-label="t('notifications.loadMore')"
+          :end-label="t('notifications.end')"
+          @load-more="store.loadMore()"
+        />
       </div>
     </div>
   </div>
@@ -377,11 +392,4 @@ onMounted(() => {
   color: var(--isles-text-muted);
 }
 
-.notifications-more {
-  display: flex;
-  justify-content: center;
-  padding: var(--isles-space-4);
-  color: var(--isles-text-muted);
-  font-size: var(--isles-font-xs);
-}
 </style>

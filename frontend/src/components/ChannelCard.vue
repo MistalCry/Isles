@@ -6,6 +6,7 @@ import { formatReportedCount } from '@/utils/format'
 import { canManageChannelSummary } from '@/utils/channelPermissions'
 import type { ChannelSummary } from '@/types/models'
 import UserAvatar from './UserAvatar.vue'
+import HighlightText from './HighlightText.vue'
 
 const { t } = useI18n()
 
@@ -13,9 +14,12 @@ const props = withDefaults(
   defineProps<{
     channel: ChannelSummary
     layout?: 'grid' | 'row'
+    /** 搜索关键词高亮（名称/简介），普通列表不传 */
+    highlight?: string
   }>(),
   {
     layout: 'grid',
+    highlight: '',
   },
 )
 
@@ -39,7 +43,7 @@ function openManage(event: Event): void {
     <UserAvatar :src="channel.avatarUrl" :name="channel.name" :size="layout === 'grid' ? 56 : 44" square />
     <div class="channel-card__body">
       <div class="channel-card__title-row">
-        <h3 class="channel-card__name line-clamp-1">{{ channel.name }}</h3>
+        <h3 class="channel-card__name line-clamp-1"><HighlightText v-if="highlight" :text="channel.name" :keyword="highlight" /><template v-else>{{ channel.name }}</template></h3>
         <el-tag v-if="isPrivate" size="small" type="info" effect="plain">{{ t('channel.private') }}</el-tag>
         <button v-if="isManager" type="button" class="channel-card__manage" :title="t('channel.settings.manageCenter')" @click="openManage">{{ t('common.manage') }}</button>
       </div>
@@ -48,7 +52,7 @@ function openManage(event: Event): void {
         <span>{{ t('common.postSuffix', { n: formatReportedCount(channel.postCount) }) }}</span>
       </p>
       <p v-if="channel.description" class="channel-card__description line-clamp-2">
-        {{ channel.description }}
+        <HighlightText v-if="highlight" :text="channel.description" :keyword="highlight" /><template v-else>{{ channel.description }}</template>
       </p>
     </div>
   </RouterLink>

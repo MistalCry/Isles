@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { Plus, Search } from '@element-plus/icons-vue'
@@ -23,6 +23,37 @@ const { myChannels, loadingMyChannels, myChannelsError } = storeToRefs(channelSt
 const { requireLogin } = useRequireLogin()
 
 const createDialogVisible = ref(false)
+const keyword = ref('')
+const sortBy = ref<'joined' | 'name' | 'members' | 'posts'>('joined')
+
+const sortOptions = computed(() => [
+  { value: 'joined', label: t('myChannels.sortJoined') },
+  { value: 'name', label: t('myChannels.sortName') },
+  { value: 'members', label: t('search.sortMembers') },
+  { value: 'posts', label: t('myChannels.sortPosts') },
+])
+
+/** 全量列表前端过滤/排序：频道无最近活跃字段，活跃度以帖子数代理（与搜索排序口径一致）。 */
+const visibleChannels = computed(() => {
+  const query = keyword.value.trim().toLowerCase()
+  const filtered = query
+    ? myChannels.value.filter(
+        (channel) =>
+          channel.name.toLowerCase().includes(query) ||
+          (channel.description ?? '').toLowerCase().includes(query),
+      )
+    : [...myChannels.value]
+  switch (sortBy.value) {
+    case 'name':
+      return filtered.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
+    case 'members':
+      return filtered.sort((a, b) => (b.memberCount ?? 0) - (a.memberCount ?? 0))
+    case 'posts':
+      return filtered.sort((a, b) => (b.postCount ?? 0) - (a.postCount ?? 0))
+    default:
+      return filtered
+  }
+})
 
 onMounted(() => {
   if (auth.isAuthenticated) {
@@ -77,9 +108,35 @@ function goSearch(): void {
       </template>
     </EmptyState>
 
-    <div v-else class="my-channels-page__grid">
-      <ChannelCard v-for="channel in myChannels" :key="channel.id" :channel="channel" layout="grid" />
-    </div>
+    <template v-else>
+      <div class="my-channels-page__toolbar">
+        <el-input
+          v-model="keyword"
+          class="my-channels-page__search"
+          clearable
+          :prefix-icon="Search"
+          :placeholder="t('myChannels.searchPlaceholder')"
+        />
+        <el-select v-model="sortBy" class="my-channels-page__sort" :aria-label="t('search.sort')">
+          <el-option v-for="option in sortOptions" :key="option.value" :label="option.label" :value="option.value" />
+        </el-select>
+        <span class="muted my-channels-page__count">{{ t('myChannels.count', { n: visibleChannels.length }) }}</span>
+      </div>
+
+      <EmptyState
+        v-if="visibleChannels.length === 0"
+        :title="t('myChannels.noMatch')"
+        :description="t('channel.memberNotFoundHint')"
+      >
+        <template #action>
+          <el-button type="primary" @click="keyword = ''">{{ t('common.reset') }}</el-button>
+        </template>
+      </EmptyState>
+
+      <div v-else class="my-channels-page__grid">
+        <ChannelCard v-for="channel in visibleChannels" :key="channel.id" :channel="channel" layout="grid" />
+      </div>
+    </template>
 
     <CreateChannelDialog v-model="createDialogVisible" @created="handleCreated" />
   </div>
@@ -89,6 +146,28 @@ function goSearch(): void {
 .my-channels-page__actions {
   display: flex;
   gap: var(--isles-space-2);
+}
+
+.my-channels-page__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  margin-bottom: var(--isles-space-4);
+}
+
+.my-channels-page__search {
+  flex: 1;
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.my-channels-page__sort {
+  width: 140px;
+}
+
+.my-channels-page__count {
+  font-size: var(--isles-font-xs);
 }
 
 .my-channels-page__grid {

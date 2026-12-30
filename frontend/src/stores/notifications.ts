@@ -43,6 +43,7 @@ export const useNotificationStore = defineStore('notifications', () => {
       items.value = [...items.value, ...page.items.filter(item => !seen.has(item.id))]
       cursor = page.nextCursor ?? null
       hasMore.value = Boolean(cursor)
+      error.value = null
       void refreshUnread()
     } catch (err) {
       if (seq !== requestSeq) return
