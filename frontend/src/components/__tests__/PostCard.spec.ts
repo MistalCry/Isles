@@ -46,14 +46,14 @@ function makeMedia(count: number): MediaItem[] {
 }
 
 describe('PostCard', () => {
-  it('展示后端浏览量，只有按评论人数补足时解释原始记录', async () => {
+  it('展示后端浏览量，估算时只提示为估算值', async () => {
     const wrapper = mount(PostCard, {
       props: { post: makePost({ viewCount: 3, recordedViewCount: 1 }) },
       shallow: true,
     })
     const views = wrapper.get('.post-card__views')
     expect(views.text()).toBe('3')
-    expect(views.attributes('title')).toContain('1 次浏览')
+    expect(views.attributes('title')).toContain('估算')
     await wrapper.setProps({ post: makePost({ viewCount: 0, recordedViewCount: 0 }) })
     expect(views.text()).toBe('0')
     expect(views.attributes('title')).toBeUndefined()
@@ -172,5 +172,21 @@ describe('PostCard', () => {
     const text = wrapper.find('.post-card__excerpt').text()
     expect(text).toContain('@岛民')
     expect(text).not.toContain('01USER0000000000000000000')
+  })
+
+  it('cover fades in on load and falls back to media on error', async () => {
+    const wrapper = mount(PostCard, {
+      props: {
+        post: makePost({ coverUrl: '/uploads/2026/11/cover.png', media: makeMedia(2) }),
+      },
+      shallow: true,
+    })
+    const cover = wrapper.get('.post-card__cover')
+    expect(cover.classes()).not.toContain('is-loaded')
+    await cover.get('img').trigger('load')
+    expect(wrapper.get('.post-card__cover').classes()).toContain('is-loaded')
+    await cover.get('img').trigger('error')
+    expect(wrapper.find('.post-card__cover').exists()).toBe(false)
+    expect(wrapper.find('.post-card__media').exists()).toBe(true)
   })
 })

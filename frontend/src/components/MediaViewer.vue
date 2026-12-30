@@ -246,7 +246,7 @@ const activeImage = computed(() => images.value[activeImageIndex.value] ?? null)
   width: 100%;
   padding: 0;
   overflow: hidden;
-  background: var(--isles-surface-muted);
+  background: var(--isles-hover);
   border: none;
   border-radius: var(--isles-radius-sm);
   cursor: pointer;

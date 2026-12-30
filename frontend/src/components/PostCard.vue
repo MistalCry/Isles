@@ -45,15 +45,24 @@ const commentCount = ref(props.post.commentCount ?? 0)
 const liking = ref(false)
 const commentsOpen = ref(false)
 const shareOpen = ref(false)
+const coverLoaded = ref(false)
+const coverError = ref(false)
+
+function onCoverImg(el: unknown): void {
+  // Cached images may finish before the load listener attaches.
+  if (el instanceof HTMLImageElement && el.complete && el.naturalWidth > 0) {
+    coverLoaded.value = true
+  }
+}
 
 const authorName = computed(
-  () => props.post.author.nickname || props.post.author.username || t('common.islander'),
+  () => props.post.author.nickname || (props.post.author.isAgent ? t('ai.chat.assistant') : props.post.author.username) || t('common.islander'),
 )
 const roleName = computed(
   () => props.post.author.channelRole?.name ?? props.post.author.roles?.[0]?.name ?? '',
 )
 /** 有封面就只展示封面，媒体区整体不渲染（避免一条多图长文占满一屏） */
-const hasCover = computed(() => Boolean(props.post.coverUrl))
+const hasCover = computed(() => Boolean(props.post.coverUrl) && !coverError.value)
 const totalMedia = computed(() => sortMedia(props.post.media).length)
 /** 无封面时最多展示 3 张，其余用「+N」提示 */
 const media = computed(() => (hasCover.value ? [] : sortMedia(props.post.media).slice(0, 3)))
@@ -88,6 +97,13 @@ const editedAtLabel = computed(() => {
   return time ? t('post.editedAtShort', { time }) : ''
 })
 
+watch(
+  () => props.post.coverUrl,
+  () => {
+    coverLoaded.value = false
+    coverError.value = false
+  },
+)
 watch(
   () => props.post.likeCount,
   (value) => {
@@ -156,7 +172,7 @@ function handleAdminAction(action: string): void {
               <strong>{{ authorName }}</strong>
               <AiBadge v-if="post.author.isAgent" kind="agent" />
             </span>
-            <small>@{{ post.author.username }}</small>
+            <small v-if="!post.author.isAgent">@{{ post.author.username }}</small>
           </span>
         </button>
       </UserCardPopover>
@@ -178,8 +194,21 @@ function handleAdminAction(action: string): void {
       <el-tag v-if="post.isEssence" size="small" type="warning" effect="plain">{{ t('post.essence') }}</el-tag>
     </div>
 
-    <RouterLink v-if="post.coverUrl" :to="postPath" class="post-card__cover">
-      <img :src="post.coverUrl" :alt="post.title || t('post.cover')" loading="lazy" />
+    <RouterLink
+      v-if="hasCover"
+      :to="postPath"
+      class="post-card__cover"
+      :class="{ 'is-loaded': coverLoaded }"
+    >
+      <img
+        :ref="onCoverImg"
+        :src="post.coverUrl ?? undefined"
+        :alt="post.title || t('post.cover')"
+        loading="lazy"
+        decoding="async"
+        @load="coverLoaded = true"
+        @error="coverError = true"
+      />
     </RouterLink>
 
     <RouterLink :to="postPath" class="post-card__content">
@@ -427,15 +456,23 @@ function handleAdminAction(action: string): void {
   display: block;
   margin: var(--isles-space-2) 0 var(--isles-space-1);
   overflow: hidden;
-  background: var(--isles-surface-muted);
+  background: var(--isles-hover);
   border-radius: var(--isles-radius-md);
   aspect-ratio: 16 / 9;
+  /* Full-width 16:9 reaches ~580px and pushes the title below the fold; cap it. */
+  max-height: 320px;
 
   img {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+
+  &.is-loaded img {
+    opacity: 1;
   }
 }
 
@@ -520,6 +557,10 @@ function handleAdminAction(action: string): void {
 @media (max-width: 767px) {
   .post-card {
     padding: var(--isles-space-4);
+  }
+
+  .post-card__cover {
+    max-height: 220px;
   }
 
   .post-card__footer {

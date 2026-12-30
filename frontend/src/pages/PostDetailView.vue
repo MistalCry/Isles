@@ -55,6 +55,13 @@ const historyOpen = ref(false)
 const historyLoading = ref(false)
 const historyError = ref('')
 const editHistory = ref<PostEditHistoryEntry[]>([])
+const coverError = ref(false)
+watch(
+  () => post.value?.coverUrl,
+  () => {
+    coverError.value = false
+  },
+)
 const auth = useAuthStore()
 const adminAccess = useAdminAccess()
 const editForm = reactive({
@@ -523,7 +530,7 @@ function goBack(): void {
 
         <!-- 正文可能为 HTML：renderContent 内部已通过 DOMPurify 白名单净化 -->
         <el-image
-          v-if="post.coverUrl"
+          v-if="post.coverUrl && !coverError"
           class="post-detail__cover"
           :src="post.coverUrl"
           :preview-src-list="[post.coverUrl]"
@@ -532,7 +539,15 @@ function goBack(): void {
           preview-teleported
           hide-on-click-modal
           :alt="post.title || t('post.cover')"
-        />
+          @error="coverError = true"
+        >
+          <template #placeholder>
+            <div class="post-detail__cover-placeholder" aria-hidden="true" />
+          </template>
+          <template #error>
+            <div class="post-detail__cover-placeholder" aria-hidden="true" />
+          </template>
+        </el-image>
 
         <div class="post-detail__content" v-html="safeHtml" />
 
@@ -919,10 +934,19 @@ function goBack(): void {
   width: 100%;
   margin: var(--isles-space-3) 0;
   overflow: hidden;
-  background: var(--isles-surface-muted);
+  background: var(--isles-hover);
   border-radius: var(--isles-radius-lg);
   aspect-ratio: 16 / 9;
+  /* Cap the hero height so a slow/large cover never owns the whole first screen. */
+  max-height: 400px;
   cursor: zoom-in;
+}
+
+.post-detail__cover-placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+  background: var(--isles-hover);
 }
 
 .post-detail__content {
@@ -938,6 +962,7 @@ function goBack(): void {
 
   :deep(img) {
     max-width: 100%;
+    height: auto;
     border-radius: var(--isles-radius-md);
   }
 
