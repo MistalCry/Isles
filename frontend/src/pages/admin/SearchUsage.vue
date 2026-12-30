@@ -27,10 +27,27 @@ const busy = ref(false)
 const error = ref('')
 const labels: Record<string, string> = {
   NATIVE: 'admin.search.nativeRoute', DEFAULT: 'admin.search.defaultRoute',
-  SITE: 'admin.search.site', CACHE: 'admin.search.cache',
+  SITE: 'admin.search.site', CACHE: 'admin.search.cache', SEARXNG: 'admin.search.providerWeb',
+}
+const outcomeLabels: Record<string, string> = {
+  OK: 'admin.search.outcomeOk', EMPTY: 'admin.search.outcomeEmpty',
+  ERROR: 'admin.search.outcomeError', HIT: 'admin.search.outcomeHit',
+  UNAVAILABLE: 'admin.search.outcomeUnavailable',
+  DISABLED_OR_PRIVATE: 'admin.search.outcomeDisabled',
 }
 function label(route: string) {
-  return labels[route] ? t(labels[route]) : route
+  return labels[route] ? t(labels[route]) : t('common.unknown')
+}
+function providerLabel(provider: string) {
+  const value = provider.trim().toUpperCase()
+  if (!value || value === 'NONE' || value === 'OFF' || value === 'DISABLED') {
+    return t('admin.search.providerOff')
+  }
+  return t('admin.search.providerWeb')
+}
+function outcomeLabel(outcome: string) {
+  const key = outcomeLabels[outcome.trim().toUpperCase()]
+  return key ? t(key) : t('common.unknown')
 }
 async function refresh(test = false) {
   if (busy.value) return
@@ -56,7 +73,7 @@ async function refresh(test = false) {
   <details class="search-usage" @toggle="($event.target as HTMLDetailsElement).open && refresh()">
     <summary>{{ t('admin.search.usage') }}</summary>
     <p v-if="report">
-      {{ report.provider }} · {{ t('admin.search.budget', {
+      {{ providerLabel(report.provider) }} · {{ t('admin.search.budget', {
         n: report.totals.today, limit: report.daily, fee: (report.totals.milli / 1000).toFixed(3),
         max: report.monthly, input: report.totals.input, output: report.totals.output,
       }) }}
@@ -72,7 +89,7 @@ async function refresh(test = false) {
     </form>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="preview">
-      <p>{{ label(preview.route) }} · {{ preview.reason }} {{ preview.model }}</p>
+      <p>{{ label(preview.route) }}</p>
       <a v-for="item in preview.results" :key="item.url" :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.title || item.url }}</a>
     </template>
     <div v-if="report?.recent.length" class="scroll">
@@ -80,7 +97,7 @@ async function refresh(test = false) {
         <thead><tr><th v-for="key in ['time','source','route','model','status','hits','fee']" :key="key">{{ t(`admin.search.${key}`) }}</th></tr></thead>
         <tbody><tr v-for="(row, index) in report.recent" :key="index">
           <td>{{ row.time }}</td><td>{{ row.origin }}</td><td>{{ label(row.route) }}</td>
-          <td>{{ row.model }} {{ row.strategy }}</td><td>{{ row.outcome }}</td>
+          <td>{{ row.model }} {{ row.strategy }}</td><td>{{ outcomeLabel(row.outcome) }}</td>
           <td>{{ row.hits }}</td><td>¥{{ (row.milli / 1000).toFixed(3) }}</td>
         </tr></tbody>
       </table>

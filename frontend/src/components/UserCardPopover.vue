@@ -42,7 +42,7 @@ const friendRequested = ref(false)
 let loadedKey = ''
 
 const isSelf = computed(() => Boolean(auth.currentUser && auth.currentUser.id === props.user.id))
-const displayName = computed(() => props.user.nickname || props.user.username)
+const displayName = computed(() => props.user.nickname || (props.user.isAgent ? t('ai.chat.assistant') : props.user.username))
 const profile = computed(() => card.value ?? props.user)
 /**
  * AI 代理标记：`/users/{id}/card` 目前不返回 isAgent，而作者数据（authorIsAgent）在 props.user 上，
@@ -128,7 +128,7 @@ async function handleAddFriend(): Promise<void> {
               <strong class="user-card__name">{{ displayName }}</strong>
               <AiBadge v-if="isAgent" kind="agent" />
             </span>
-            <span class="user-card__username">@{{ profile.username }}</span>
+            <span v-if="!isAgent" class="user-card__username">@{{ profile.username }}</span>
             <el-tag v-if="isAgent" size="small" effect="plain" type="primary">
               {{ t('ai.badge.agentAccount') }}
             </el-tag>

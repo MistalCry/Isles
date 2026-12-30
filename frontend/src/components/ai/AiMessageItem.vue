@@ -132,7 +132,6 @@ function submitEdit(): void {
 
       <footer v-if="!isUser && !streaming" class="ai-message__actions">
         <el-button v-if="canRegenerate" link size="small" :icon="RefreshRight" @click="emit('regenerate')">{{ t('ai.regenerate') }}</el-button>
-        <span v-if="message.tokenOut" class="ai-message__tokens">{{ t('ai.tokenUsage', { n: message.tokenOut }) }}</span>
       </footer>
 
       <footer v-if="isUser && !streaming && editable" class="ai-message__actions ai-message__actions--user">

@@ -882,9 +882,8 @@ function retryMessages(): void {
           <el-icon :size="12"><ChatDotRound /></el-icon>
           {{ t('ai.chat.disclaimer') }}
           <span v-if="visionFallback && selectedModelId !== visionFallback.id">
-            {{ t('ai.chat.visionBackup', { name: visionFallback.name }) }}
+            {{ t('ai.chat.visionBackup') }}
           </span>
-          <span v-if="selectedModel">{{ t('ai.chat.currentModel', { name: selectedModel.name }) }}</span>
         </p>
       </footer>
     </section>

@@ -21,7 +21,7 @@ describe('频道与帖子公共计数', () => {
     const search = searchItemToPost(raw)
     expect(search).toMatchObject({ ...counts, content: '摘要', coverUrl: '/preview.jpg', contentFormat: 'PLAIN' })
     expect(toPost(raw)).toMatchObject(counts)
-    expect(viewCountHint(search)).toContain('0 次浏览')
+    expect(viewCountHint(search)).toContain('估算')
     expect(viewCountHint(toPost({ ...raw, recordedViewCount: 7 }))).toBeUndefined()
   })
 

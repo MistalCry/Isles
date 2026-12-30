@@ -53,11 +53,11 @@ export function formatReportedCount(value?: number | null): string {
   return value == null ? '—' : formatCount(value)
 }
 
-/** 展示浏览量是下限推导（后端 PostViews）：不低于去重评论人数，有点赞或有分享时至少 1；提示文案在 i18n post.detail.viewsFloor。 */
+/** 展示浏览量与已记录值不一致时，提示该数字为估算值，不解释内部统计口径。 */
 export function viewCountHint(post: Post): string | undefined {
   const { recordedViewCount, viewCount } = post
   if (recordedViewCount == null || viewCount == null || recordedViewCount >= viewCount) return
-  return t('post.detail.viewsFloor', { n: recordedViewCount })
+  return t('post.detail.viewsFloor')
 }
 
 /** 去 HTML 标签得到纯文本摘要（帖子卡片不使用 v-html，避免用户内容注入）。 */

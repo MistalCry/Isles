@@ -1180,8 +1180,8 @@
     "Create link"
   ],
   "channel.invite.newLink": [
-    "新链接（仅本次可见完整 token）",
-    "New link (token shown only once)"
+    "新链接（仅本次可见完整链接）",
+    "New link (full link shown only once)"
   ],
   "channel.invite.copy": [
     "复制",
@@ -1244,8 +1244,8 @@
     "Used up"
   ],
   "channel.invite.noToken": [
-    "该邀请链接不包含可复制的 token，请重新生成",
-    "This link has no copyable token, please recreate it"
+    "该邀请链接无法复制，请重新生成",
+    "This invite link cannot be copied. Please create a new one."
   ],
   "channel.invite.copied": [
     "邀请链接已复制",
@@ -2116,8 +2116,8 @@
     "Images only"
   ],
   "ai.chat.configureHint": [
-    "请联系平台管理员在「平台管理后台 → AI 配置」中配置 LMStudio / OpenAI 兼容模型。",
-    "Ask a platform admin to configure an OpenAI-compatible model in Admin → AI."
+    "AI 服务尚未配置，请联系平台管理员开通。",
+    "AI service is not configured yet. Ask a platform admin to enable it."
   ],
   "ai.chat.channelScopeHint": [
     "优先参考本频道的讨论。使用帖子或网页时会显示来源。",
@@ -3852,8 +3852,8 @@
     "Accept"
   ],
   "hot.subtitle": [
-    "全站正在被讨论的内容（浏览 / 点赞 / 评论 + 时间衰减）",
-    "What the whole site is discussing (views, likes, comments with time decay)"
+    "看看大家最近在聊什么",
+    "See what everyone is talking about lately"
   ],
   "hot.end": [
     "已经到底啦",
@@ -4052,8 +4052,8 @@
     "AI models"
   ],
   "admin.aiModels.subtitle": [
-    "LMStudio / OpenAI 兼容协议；API Key 只写不读（仅返回掩码）",
-    "LM Studio / OpenAI compatible. API keys are write-only (masked on read)."
+    "管理 AI 服务连接；密钥保存后不会明文显示",
+    "Manage AI service connections. Saved keys are never shown in full."
   ],
   "admin.aiModels.create": [
     "新增配置",
@@ -4084,16 +4084,16 @@
     "Enter a name"
   ],
   "admin.aiModels.baseUrlRequired": [
-    "请填写 Base URL",
-    "Enter the Base URL"
+    "请填写服务地址",
+    "Enter the service URL"
   ],
   "admin.aiModels.modelRequired": [
     "请填写模型 ID",
     "Enter the model ID"
   ],
   "admin.aiModels.baseUrlInvalid": [
-    "Base URL 需以 http:// 或 https:// 开头",
-    "Base URL must start with http:// or https://"
+    "服务地址需以 http:// 或 https:// 开头",
+    "Service URL must start with http:// or https://"
   ],
   "admin.aiModels.updated": [
     "模型配置已更新",
@@ -4104,8 +4104,8 @@
     "Model created"
   ],
   "admin.aiModels.testFirst": [
-    "请先填写 Base URL",
-    "Fill in the Base URL first"
+    "请先填写服务地址",
+    "Fill in the service URL first"
   ],
   "admin.aiModels.testFailed": [
     "测试连接失败",
@@ -4180,7 +4180,7 @@
     "Channels"
   ],
   "admin.channels.subtitle": [
-    "封禁/解禁频道；封禁后频道对外不可见（status=BANNED）",
+    "封禁或解禁频道；封禁后频道对外不可见",
     "Ban or unban channels. Banned channels become invisible."
   ],
   "admin.channels.loadFailed": [
@@ -4352,8 +4352,8 @@
     "Active users today"
   ],
   "admin.overview.activeHint": [
-    "发帖/评论/点赞去重（UTC 自然日）",
-    "Unique users posting, commenting or liking (UTC day)"
+    "今天发过帖子、评论或点赞的人数",
+    "People who posted, commented, or liked today"
   ],
   "admin.overview.aiSessions": [
     "AI 会话",
@@ -4432,12 +4432,12 @@
     "Handled"
   ],
   "admin.reports.tableNotReady": [
-    "举报数据表尚未就绪",
-    "Reports table not ready"
+    "举报功能尚未就绪",
+    "Reports are not ready yet"
   ],
   "admin.reports.reserved": [
-    "接口已按契约预留，等待依赖：{dep}",
-    "API reserved; waiting for {dep}"
+    "举报功能尚未就绪",
+    "Reports are not ready yet"
   ],
   "admin.reports.empty": [
     "暂无举报",
@@ -4468,8 +4468,8 @@
     "Note (optional)"
   ],
   "admin.reports.reservedHint": [
-    "接口已按契约预留，等待依赖：{dep}",
-    "API reserved; waiting for {dep}"
+    "举报功能尚未就绪，数据准备好后将自动可用。",
+    "Reports are not ready yet. They will become available when the data is ready."
   ],
   "admin.reports.reportId": [
     "举报 ID：{id}",
@@ -4528,7 +4528,7 @@
     "Users"
   ],
   "admin.users.subtitle": [
-    "禁用/解禁用户账号；禁用后该用户无法登录（status=BANNED）",
+    "禁用或解禁用户账号；禁用后该用户无法登录",
     "Disable or enable accounts. Disabled users cannot sign in."
   ],
   "admin.users.loadFailed": [
@@ -4600,40 +4600,40 @@
     "No AI model configured"
   ],
   "admin.models.emptyHint": [
-    "配置 LM Studio（如 http://localhost:1234/v1）或其他 OpenAI 兼容服务后，AI 对话与频道助手即可使用。",
-    "Configure LM Studio or another OpenAI-compatible service to enable AI Chat and the channel assistant."
+    "添加 AI 服务后，AI 对话与频道助手即可使用。",
+    "Add an AI service to enable AI Chat and the channel assistant."
   ],
   "admin.models.namePlaceholder": [
     "配置名称",
     "Config name"
   ],
   "admin.models.nameExample": [
-    "如：本地 LMStudio",
-    "e.g. Local LM Studio"
+    "如：日常对话",
+    "e.g. Everyday chat"
   ],
   "admin.models.modelId": [
     "模型 ID",
     "Model ID"
   ],
   "admin.models.modelExample": [
-    "如：qwen2.5-vl-7b",
-    "e.g. qwen2.5-vl-7b"
+    "填写服务提供的模型名称",
+    "Enter the model name from your provider"
   ],
   "admin.models.apiKeyHint": [
-    "API Key（留空表示不修改/无需鉴权）",
-    "API key (leave blank to keep or skip)"
+    "密钥（留空表示不修改或无需填写）",
+    "Key (leave blank to keep or skip)"
   ],
   "admin.models.apiKeyLocal": [
-    "本地 LMStudio 通常无需填写",
-    "Local LM Studio usually needs no key"
+    "本地服务通常无需填写",
+    "Local services usually need no key"
   ],
   "admin.models.timeout": [
     "超时（秒）",
     "Timeout (s)"
   ],
   "admin.models.maxTokens": [
-    "最大输出 token",
-    "Max output tokens"
+    "最大输出长度",
+    "Max output length"
   ],
   "admin.models.defaultModel": [
     "默认模型",
@@ -4656,12 +4656,12 @@
     "Thinking parameter mode"
   ],
   "admin.models.thinkingEffort": [
-    "reasoning_effort（OpenAI / 云端推理模型）",
-    "reasoning_effort (OpenAI / cloud reasoning models)"
+    "深度思考强度（云端模型）",
+    "Reasoning effort (cloud models)"
   ],
   "admin.models.thinkingEnableThinking": [
-    "enable_thinking（阿里云百炼 / DashScope）",
-    "enable_thinking (Alibaba Cloud Bailian / DashScope)"
+    "深度思考开关（阿里云百炼）",
+    "Reasoning on/off (Alibaba Cloud Bailian)"
   ],
   "admin.models.thinkingBoth": [
     "两者都发（兼容性最好）",
@@ -4700,8 +4700,8 @@
     "No platform admin permission"
   ],
   "admin.noPermissionHint": [
-    "当前账号不是平台管理员。若需要权限，请联系平台管理员将你的账号 platform_role 设为 ADMIN，或加入配置白名单。",
-    "This account is not a platform admin. Ask an admin to set platform_role=ADMIN or add you to the allowlist."
+    "当前账号没有平台管理权限。如需开通，请联系超级管理员。",
+    "This account does not have platform admin access. Ask a super admin to enable it."
   ],
   "admin.navLabel": [
     "平台管理导航",
@@ -4916,8 +4916,8 @@
     "User ID"
   ],
   "admin.admins.userIdHint": [
-    "填写要授权的用户 ID（ULID）",
-    "User ID (ULID) to grant"
+    "填写要授权的用户 ID",
+    "Enter the user ID to grant access"
   ],
   "admin.admins.userIdRequired": [
     "请填写用户 ID",
@@ -5464,8 +5464,8 @@
     "Activity trend"
   ],
   "admin.trend.subtitle": [
-    "按天统计新增与活跃，缺失日期补零",
-    "Daily new and active counts; missing days filled with zero"
+    "最近的新增与活跃情况",
+    "Recent sign-ups and activity"
   ],
   "admin.trend.activeUsers": [
     "活跃用户",
@@ -6084,8 +6084,8 @@
     "View output"
   ],
   "admin.agents.tokens": [
-    "token {in} / {out}",
-    "tokens {in} / {out}"
+    "用量 {in} / {out}",
+    "Usage {in} / {out}"
   ],
   "admin.agents.planJson": [
     "计划 JSON",
@@ -6148,8 +6148,8 @@
     "Run skipped"
   ],
   "admin.agents.quota": [
-    "每日上限：{posts} 帖 / {tokens} tokens",
-    "Daily: {posts} posts / {tokens} tokens"
+    "每日上限：{posts} 帖 / 用量 {tokens}",
+    "Daily limit: {posts} posts / usage {tokens}"
   ],
   "admin.agents.create": [
     "新建 AI 用户",
@@ -6180,8 +6180,8 @@
     "Skipped (no reason recorded)"
   ],
   "admin.agents.searchEnabled": [
-    "联网搜索：已启用（{provider}）",
-    "Web search: enabled ({provider})"
+    "联网搜索：已启用",
+    "Web search: enabled"
   ],
   "admin.agents.searchOff": [
     "联网搜索：未配置",
@@ -6200,8 +6200,8 @@
     "Agents can only search on-site, so they cannot look up topics online."
   ],
   "admin.agents.searchUnknownHint": [
-    "读不到 agent.search.provider，请确认配置读取权限",
-    "Cannot read agent.search.provider; check config read permission."
+    "暂时无法确认联网搜索状态，请稍后重试",
+    "Web search status is temporarily unavailable. Please try again later."
   ],
   "admin.agents.toolCallUnknown": [
     "未知工具",
@@ -6284,8 +6284,8 @@
     "Web search: enabled but no base URL"
   ],
   "admin.agents.searchNoBaseUrlHint": [
-    "provider 选了 SearXNG，但 agent.search.baseUrl 为空，代理仍会退回站内检索",
-    "Provider is SearXNG but agent.search.baseUrl is empty; agents still fall back to on-site search."
+    "联网搜索尚未完成配置，当前会先查找站内内容",
+    "Web search is not fully configured yet, so on-site content is searched first."
   ],
   "assistant.page.save": [
     "保存设置",
@@ -6388,8 +6388,8 @@
     "Manual runs & logs"
   ],
   "assistant.page.logsHint": [
-    "任务执行结果落库（ai_task_logs）；同一周期任务幂等，未配置模型时会明确跳过。",
-    "Results are stored in ai_task_logs; runs are idempotent per period."
+    "任务执行结果会保留在日志中；同一周期不会重复执行，未配置模型时会明确跳过。",
+    "Run results are kept in the log. Each period runs once, and runs are skipped clearly when no model is configured."
   ],
   "assistant.page.dailyShort": [
     "日报",
@@ -7228,8 +7228,8 @@
     "Choose a JPG or PNG that can be cropped."
   ],
   "post.detail.viewsFloor": [
-    "已记录 {n} 次浏览。展示值不低于去重评论人数；有点赞时至少为 1。",
-    "{n} recorded views. The displayed count is at least the number of distinct commenters, and at least 1 when the post has likes."
+    "浏览量为估算值",
+    "Estimated view count"
   ],
   "post.detail.editedAt": [
     "编辑于 {time}",
@@ -7272,8 +7272,8 @@
     "Export personal data"
   ],
   "profile.exportHint": [
-    "导出本人资料、本人发布的帖子和评论，以及本人发送的私信。文件为 NDJSON 格式，请妥善保管。",
-    "Download your profile, posts, comments and sent direct messages as NDJSON. Keep the file private."
+    "导出本人资料、本人发布的帖子和评论，以及本人发送的私信。文件包含个人信息，请妥善保管。",
+    "Download your profile, posts, comments, and sent direct messages. The file contains personal information, so keep it private."
   ],
   "profile.closeAccount": [
     "注销账号",
@@ -7304,8 +7304,8 @@
     "Use platform default"
   ],
   "ai.chat.visionBackup": [
-    "所选模型无法读图或在输出前失败时，图片及对话将交给 {name}。",
-    "If the selected model cannot read images or fails before responding, images and context go to {name}."
+    "所选模型无法读图时，图片将交给支持图片的模型处理。",
+    "If the selected model cannot read images, they will be handled by an image-capable model."
   ],
   "dm.chat.mute": [
     "消息免打扰",
@@ -7380,8 +7380,8 @@
     "Choose one enabled vision model for image requests when needed. This leaves the default text model unchanged."
   ],
   "admin.search.native": [
-    "百炼原生搜索",
-    "Bailian web search"
+    "联网搜索",
+    "Web search"
   ],
   "admin.search.def": [
     "默认搜索模型",
@@ -7392,20 +7392,20 @@
     "Search strategy"
   ],
   "admin.search.hint": [
-    "仅支持北京地域百炼接口。所选模型没有联网能力时，由默认搜索模型提供资料，原模型继续作答。",
-    "Only for Beijing Bailian endpoints. The default search model provides sources when the selected model lacks web search."
+    "所选模型没有联网能力时，会由支持联网的模型提供资料，原模型继续作答。",
+    "When the selected model cannot browse, a web-capable model provides sources and the selected model still answers."
   ],
   "admin.search.usage": [
     "联网搜索与用量",
     "Web search and usage"
   ],
   "admin.search.budget": [
-    "今日付费请求 {n} / {limit} · 本月搜索预估 ¥{fee} / ¥{max} · 搜索输入 / 输出 {input} / {output} tokens",
-    "Paid requests today {n} / {limit} · Monthly search estimate ¥{fee} / ¥{max} · Search tokens in / out {input} / {output}"
+    "今日付费请求 {n} / {limit} · 本月搜索预估 ¥{fee} / ¥{max} · 搜索用量 {input} / {output}",
+    "Paid requests today {n} / {limit} · Monthly search estimate ¥{fee} / ¥{max} · Search usage {input} / {output}"
   ],
   "admin.search.notice": [
-    "测试会实际搜索并计入限额。预估费用不含模型 Token，按 UTC 统计。请勿输入私人信息。",
-    "Tests use the search budget. Estimates exclude model tokens. Times are UTC. Use only public queries."
+    "测试会实际搜索并计入限额，预估费用不含 AI 回答费用。请勿输入私人信息。",
+    "Tests use the search budget. Estimates exclude AI response costs. Use only public queries."
   ],
   "admin.search.query": [
     "输入公开检索词",
@@ -7420,12 +7420,12 @@
     "Time"
   ],
   "admin.search.source": [
-    "入口",
-    "Origin"
+    "来源",
+    "Source"
   ],
   "admin.search.route": [
-    "实际路径",
-    "Route"
+    "搜索方式",
+    "Search method"
   ],
   "admin.search.status": [
     "状态",
@@ -7474,5 +7474,105 @@
   "theme.toggleToLight": [
     "切换到浅色主题",
     "Switch to light theme"
+  ],
+  "nav.language": [
+    "语言",
+    "Language"
+  ],
+  "nav.switchedEn": [
+    "已切换为 English",
+    "Switched to English"
+  ],
+  "nav.languageNameZh": [
+    "简体中文",
+    "简体中文"
+  ],
+  "nav.languageNameEn": [
+    "English",
+    "English"
+  ],
+  "admin.trend.keywordDeleteConfirm": [
+    "确定删除热词「{keyword}」？删除后该词不再出现在搜索热词中。",
+    "Delete the hot keyword “{keyword}”? It will no longer appear in trending searches."
+  ],
+  "admin.users.roleUser": [
+    "普通用户",
+    "Member"
+  ],
+  "admin.search.providerWeb": [
+    "联网搜索",
+    "Web search"
+  ],
+  "admin.search.providerOff": [
+    "未启用联网搜索",
+    "Web search off"
+  ],
+  "admin.search.outcomeOk": [
+    "成功",
+    "Succeeded"
+  ],
+  "admin.search.outcomeEmpty": [
+    "无结果",
+    "No results"
+  ],
+  "admin.search.outcomeError": [
+    "失败",
+    "Failed"
+  ],
+  "admin.search.outcomeHit": [
+    "已缓存",
+    "Cached"
+  ],
+  "admin.search.outcomeUnavailable": [
+    "暂不可用",
+    "Unavailable"
+  ],
+  "admin.search.outcomeDisabled": [
+    "未启用",
+    "Disabled"
+  ],
+  "admin.search.strategyFast": [
+    "快速",
+    "Fast"
+  ],
+  "admin.search.strategyFull": [
+    "全面",
+    "Thorough"
+  ],
+  "admin.models.baseUrl": [
+    "服务地址",
+    "Service URL"
+  ],
+  "admin.models.thinkingChatTemplate": [
+    "深度思考模板（本地模型）",
+    "Reasoning template (local models)"
+  ],
+  "post.detail.editHistory": [
+    "编辑历史",
+    "Edit history"
+  ],
+  "post.detail.editHistoryEmpty": [
+    "暂无编辑历史",
+    "No edit history yet"
+  ],
+  "post.detail.editHistoryLoadFailed": [
+    "编辑历史加载失败，请稍后重试",
+    "Failed to load edit history, please try again"
+  ],
+  "post.detail.editHistoryVersion": [
+    "版本 {n}",
+    "Version {n}"
+  ],
+  "post.detail.editTypeAuthor": [
+    "作者编辑",
+    "Author edit"
+  ],
+  "post.detail.editTypeAiFollowUp": [
+    "AI 进展回填",
+    "AI follow-up update"
+  ],
+  "post.detail.editTypeAdmin": [
+    "管理员编辑",
+    "Admin edit"
   ]
 }

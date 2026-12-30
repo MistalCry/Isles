@@ -301,9 +301,10 @@ describe('AdminAgentsView', () => {
     expect(wrapper.text()).toContain('总开关已关闭')
   })
 
-  it('页头显示联网搜索已启用（SearXNG）', async () => {
+  it('页头显示联网搜索已启用（不露内部服务名）', async () => {
     const wrapper = await mountView()
-    expect(wrapper.text()).toContain('联网搜索：已启用（SearXNG）')
+    expect(wrapper.text()).toContain('联网搜索：已启用')
+    expect(wrapper.text()).not.toContain('SearXNG')
     expect(wrapper.text()).not.toContain('只能用站内检索')
   })
 
@@ -338,7 +339,8 @@ describe('AdminAgentsView', () => {
     ])
     const wrapper = await mountView()
     expect(wrapper.text()).toContain('联网搜索：已启用但未填地址')
-    expect(wrapper.text()).toContain('agent.search.baseUrl')
+    expect(wrapper.text()).toContain('联网搜索尚未完成配置')
+    expect(wrapper.text()).not.toContain('agent.search.baseUrl')
     expect(wrapper.text()).not.toContain('联网搜索：已启用（SearXNG）')
   })
 
@@ -648,7 +650,7 @@ describe('AdminAgentsView', () => {
     const text = wrapper.text()
     expect(text).toContain('被拦截')
     expect(text).toContain('命中敏感词')
-    expect(text).toContain('token 120 / 40')
+    expect(text).toContain('用量 120 / 40')
   })
 
   it('按后端 switches.followUpEnabled 展示事件跟进全局开关，不擅自补默认值', async () => {
@@ -706,7 +708,7 @@ describe('AdminAgentsView', () => {
     expect(text).toContain('有进展')
     expect(text).toContain('无变化')
     expect(text).toContain('AI 本地日期 2026-12-30')
-    expect(text).toContain('token 120 / 40')
+    expect(text).toContain('用量 120 / 40')
     expect(text).toContain('确认新进展')
     expect(text).toContain('检索超时')
     // 后续帖可跳转到帖子详情

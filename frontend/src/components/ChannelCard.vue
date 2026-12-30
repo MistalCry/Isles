@@ -20,7 +20,6 @@ const props = withDefaults(
 )
 
 const router = useRouter()
-const channelNo = computed(() => (props.channel.channelNo ? `#${props.channel.channelNo}` : ''))
 const isPrivate = computed(() => props.channel.type === 'PRIVATE')
 const isManager = computed(() => canManageChannelSummary(props.channel))
 
@@ -45,7 +44,6 @@ function openManage(event: Event): void {
         <button v-if="isManager" type="button" class="channel-card__manage" :title="t('channel.settings.manageCenter')" @click="openManage">{{ t('common.manage') }}</button>
       </div>
       <p class="channel-card__meta">
-        <span v-if="channelNo">{{ channelNo }}</span>
         <span>{{ t('common.memberSuffix', { n: formatReportedCount(channel.memberCount) }) }}</span>
         <span>{{ t('common.postSuffix', { n: formatReportedCount(channel.postCount) }) }}</span>
       </p>

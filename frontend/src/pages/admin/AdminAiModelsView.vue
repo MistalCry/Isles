@@ -241,7 +241,7 @@ onMounted(load)
             <p class="model-card__name">
               {{ model.name }}
               <el-tag v-if="model.nativeSearch" size="small" effect="plain">
-                {{ t(model.isSearchDefault ? 'admin.search.def' : 'admin.search.native') }} · {{ model.searchStrategy }}
+                {{ t(model.isSearchDefault ? 'admin.search.def' : 'admin.search.native') }}
               </el-tag>
               <el-tag v-if="model.isVisionDefault" size="small" effect="plain">{{ t('admin.models.visionDefault') }}</el-tag>
               <el-tag v-if="model.isDefault" size="small" type="success" effect="plain">{{ t('admin.aiModels.default') }}</el-tag>
@@ -282,7 +282,7 @@ onMounted(load)
             <el-input v-model="form.model" maxlength="128" :placeholder="t('admin.models.modelExample')" />
           </el-form-item>
         </div>
-        <el-form-item label="Base URL">
+        <el-form-item :label="t('admin.models.baseUrl')">
           <el-input v-model="form.baseUrl" maxlength="500" placeholder="http://localhost:1234/v1" />
         </el-form-item>
         <el-form-item :label="t('admin.models.apiKeyHint')">
@@ -317,8 +317,8 @@ onMounted(load)
         <div v-if="form.nativeSearch" class="form-row">
           <el-form-item :label="t('admin.search.strategy')">
             <el-select v-model="form.searchStrategy">
-              <el-option label="Turbo" value="turbo" />
-              <el-option label="Max" value="max" />
+              <el-option :label="t('admin.search.strategyFast')" value="turbo" />
+              <el-option :label="t('admin.search.strategyFull')" value="max" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="form.enabled" :label="t('admin.search.def')">
@@ -336,7 +336,7 @@ onMounted(load)
         <el-form-item v-if="form.reasoningEnabled" :label="t('admin.models.thinkingMode')">
           <el-select v-model="form.thinkingMode" class="thinking-mode">
             <el-option :label="t('admin.models.thinkingEffort')" value="REASONING_EFFORT" />
-            <el-option label="chat_template_kwargs（LM Studio / vLLM + Qwen3）" value="CHAT_TEMPLATE" />
+            <el-option :label="t('admin.models.thinkingChatTemplate')" value="CHAT_TEMPLATE" />
             <el-option :label="t('admin.models.thinkingEnableThinking')" value="ENABLE_THINKING" />
             <el-option :label="t('admin.models.thinkingBoth')" value="BOTH" />
             <el-option :label="t('admin.models.thinkingNone')" value="NONE" />

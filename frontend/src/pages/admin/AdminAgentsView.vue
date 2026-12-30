@@ -66,8 +66,6 @@ const searchProvider = ref<string | null>(null)
 const searchBaseUrl = ref<string | null>(null)
 const searchLoaded = ref(false)
 
-const SEARCH_PROVIDER_LABELS: Record<string, string> = { AUTO: 'Bailian + SearXNG', SEARXNG: 'SearXNG' }
-
 const searchState = computed(() => {
   if (!searchLoaded.value) {
     return { kind: 'loading', tagType: 'info' as const, label: t('admin.agents.searchLoading') }
@@ -84,8 +82,7 @@ const searchState = computed(() => {
   if (provider === 'SEARXNG' && !baseUrl) {
     return { kind: 'no-base-url', tagType: 'warning' as const, label: t('admin.agents.searchNoBaseUrl') }
   }
-  const name = SEARCH_PROVIDER_LABELS[provider] ?? provider
-  return { kind: 'on', tagType: 'success' as const, label: t('admin.agents.searchEnabled', { provider: name }) }
+  return { kind: 'on', tagType: 'success' as const, label: t('admin.agents.searchEnabled') }
 })
 
 const createOpen = ref(false)

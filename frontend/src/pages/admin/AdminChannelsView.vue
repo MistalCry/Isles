@@ -25,6 +25,13 @@ const { identity } = useAdminAccess()
 /** 封禁/解封频道走 CONTENT_TAKEDOWN，只有 CONTENT_READ 的角色点了必 403 */
 const canTakedown = computed(() => hasPermission(identity.value, 'CONTENT_TAKEDOWN'))
 
+function channelStatusLabel(value?: string | null): string {
+  if (value === 'ACTIVE') return t('admin.channels.active')
+  if (value === 'BANNED') return t('admin.channels.banned')
+  if (value === 'DISSOLVED') return t('admin.channels.dissolved')
+  return t('common.unknown')
+}
+
 const keyword = ref('')
 const status = ref('')
 const page = ref(1)
@@ -144,7 +151,7 @@ onMounted(load)
         <el-table-column :label="t('common.status')" width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'danger'" effect="plain">
-              {{ row.status }}
+              {{ channelStatusLabel(row.status) }}
             </el-tag>
           </template>
         </el-table-column>

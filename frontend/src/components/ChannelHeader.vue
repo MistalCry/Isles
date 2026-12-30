@@ -48,9 +48,6 @@ onBeforeUnmount(() => {
 const coverStyle = computed(() =>
   props.channel.coverUrl ? { backgroundImage: `url(${props.channel.coverUrl})` } : undefined,
 )
-const channelNo = computed(() =>
-  props.channel.channelNo ? `#${props.channel.channelNo}` : t('channel.noChannelNo'),
-)
 const isPrivate = computed(() => props.channel.type === 'PRIVATE')
 </script>
 
@@ -74,7 +71,6 @@ const isPrivate = computed(() => props.channel.type === 'PRIVATE')
           <el-tag v-if="isPrivate" size="small" type="info" effect="plain">{{ t('channel.private') }}</el-tag>
         </div>
         <p class="channel-header__meta">
-          <span>{{ channelNo }}</span>
           <span>{{ t('common.memberSuffix', { n: formatReportedCount(channel.memberCount) }) }}</span>
           <span>{{ t('common.postSuffix', { n: formatReportedCount(channel.postCount) }) }}</span>
         </p>

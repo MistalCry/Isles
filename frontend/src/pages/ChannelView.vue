@@ -639,13 +639,6 @@ function pinnedTitle(post: Post): string {
             >
               {{ t('channel.joined') }}
             </el-tag>
-            <p class="muted channel-about__meta">
-              {{
-                channel.channelNo
-                  ? t('channel.page.channelNo', { no: channel.channelNo })
-                  : t('channel.page.channelNoPending')
-              }}
-            </p>
           </div>
 
           <!-- 频道应用：按 sort 渲染，图标 + 名称 -->

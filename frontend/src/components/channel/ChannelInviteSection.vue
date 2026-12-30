@@ -110,7 +110,7 @@ const INVITE_STATUS_TEXT: Record<string, string> = {
 }
 
 function inviteStatusText(status: string): string {
-  return INVITE_STATUS_TEXT[status] ?? status
+  return INVITE_STATUS_TEXT[status] ?? t('common.unknown')
 }
 
 function inviteLink(invite: InviteLinkItem): string {
