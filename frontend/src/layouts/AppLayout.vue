@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, Menu, Search } from '@element-plus/icons-vue'
 import Sidebar from '@/components/Sidebar.vue'
+import LoadingState from '@/components/LoadingState.vue'
 import ThemeToggle from '@/components/ThemeToggle.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
 import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
@@ -25,7 +26,7 @@ const auth = useAuthStore()
 const notificationStore = useNotificationStore()
 const dmStore = useDmStore()
 const realtimeStore = useRealtimeStore()
-const { isAuthenticated } = storeToRefs(auth)
+const { isAuthenticated, isReady } = storeToRefs(auth)
 const { unreadCount } = storeToRefs(notificationStore)
 const mobileNavOpen = ref(false)
 const announcementOpen = ref(false)
@@ -93,11 +94,20 @@ watch(
 <template>
   <div class="app-layout">
     <aside class="app-layout__sidebar" :aria-label="t('layout.sidebarLabel')">
-      <Sidebar @open-announcements="openAnnouncements()" />
+      <!-- 会话恢复完成前绝不渲染 Sidebar（首帧会先露登录/注册再跳回）；骨架占位，不据本地缓存放行鉴权，isReady 后才挂真实侧栏 -->
+      <Sidebar v-if="isReady" @open-announcements="openAnnouncements()" />
+      <div v-else class="app-layout__sidebar-skeleton" aria-hidden="true">
+        <span class="app-layout__skeleton-brand" />
+        <span v-for="line in 5" :key="line" class="app-layout__skeleton-nav" />
+        <div class="app-layout__skeleton-user">
+          <span class="app-layout__skeleton-avatar" />
+          <span class="app-layout__skeleton-name" />
+        </div>
+      </div>
     </aside>
 
     <el-drawer v-model="mobileNavOpen" direction="ltr" size="264px" :with-header="false" class="app-nav-drawer">
-      <Sidebar @navigate="closeMobileNav" @open-announcements="openAnnouncements()" />
+      <Sidebar v-if="isReady" @navigate="closeMobileNav" @open-announcements="openAnnouncements()" />
     </el-drawer>
 
     <div class="app-layout__main">
@@ -108,7 +118,7 @@ watch(
         <RouterLink to="/feed" class="mobile-topbar__brand">{{ APP_NAME }}</RouterLink>
         <div class="mobile-topbar__actions">
           <ThemeToggle compact />
-          <button type="button" class="mobile-topbar__icon" :aria-label="t('nav.notifications')" @click="goNotifications">
+          <button v-if="isReady" type="button" class="mobile-topbar__icon" :aria-label="t('nav.notifications')" @click="goNotifications">
             <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">
               <el-icon :size="20"><Bell /></el-icon>
             </el-badge>
@@ -120,11 +130,15 @@ watch(
       </header>
 
       <!-- 后台不展示前台公告横幅：管理员看的是管理界面，公告已在「公告管理」里 -->
-      <AnnouncementBanner v-if="!route.path.startsWith('/admin')" @open="openAnnouncements($event.id)" />
+      <AnnouncementBanner v-if="isReady && !route.path.startsWith('/admin')" @open="openAnnouncements($event.id)" />
 
       <main class="app-layout__content">
+        <!-- 首帧主区骨架：路由守卫在等 bootstrap，未就绪时 RouterView 本来就是空白 -->
+        <div v-if="!isReady" class="app-layout__boot">
+          <LoadingState :rows="4" />
+        </div>
         <RouterView
-          v-if="!route.meta.requiresAuth || isAuthenticated"
+          v-else-if="!route.meta.requiresAuth || isAuthenticated"
           :key="route.name === 'voice-room' ? route.path : undefined"
         />
       </main>
@@ -160,6 +174,83 @@ watch(
   min-height: 100vh;
 }
 
+.app-layout__boot {
+  padding: var(--isles-page-padding);
+}
+
+.app-layout__sidebar-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--isles-space-4);
+  height: 100%;
+  padding: var(--isles-space-5);
+}
+
+.app-layout__skeleton-brand {
+  width: 45%;
+  height: 20px;
+  margin-bottom: var(--isles-space-4);
+  border-radius: var(--isles-radius-pill);
+}
+
+.app-layout__skeleton-nav {
+  width: 78%;
+  height: 14px;
+  border-radius: var(--isles-radius-pill);
+}
+
+.app-layout__skeleton-user {
+  display: flex;
+  gap: var(--isles-space-3);
+  align-items: center;
+  margin-top: auto;
+}
+
+.app-layout__skeleton-avatar {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.app-layout__skeleton-name {
+  width: 40%;
+  height: 14px;
+  border-radius: var(--isles-radius-pill);
+}
+
+.app-layout__skeleton-brand,
+.app-layout__skeleton-nav,
+.app-layout__skeleton-avatar,
+.app-layout__skeleton-name {
+  background: linear-gradient(
+    90deg,
+    var(--isles-skeleton-base) 25%,
+    var(--isles-skeleton-highlight) 50%,
+    var(--isles-skeleton-base) 75%
+  );
+  background-size: 200% 100%;
+  animation: app-layout-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes app-layout-skeleton-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-layout__skeleton-brand,
+  .app-layout__skeleton-nav,
+  .app-layout__skeleton-avatar,
+  .app-layout__skeleton-name {
+    animation: none;
+  }
+}
+
 .mobile-topbar {
   display: none;
 }
@@ -171,6 +262,10 @@ watch(
 
   .app-layout__main {
     margin-left: 0;
+  }
+
+  .app-layout__boot {
+    padding: var(--isles-mobile-page-padding);
   }
 
   .mobile-topbar {
