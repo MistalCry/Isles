@@ -3,6 +3,7 @@ package com.isles.media.service;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
+import com.isles.common.media.UploadStorage;
 import com.isles.common.time.ClockTimes;
 import com.isles.media.dto.MediaUploadResponse;
 import com.isles.media.entity.MediaFile;
@@ -12,6 +13,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
@@ -24,11 +27,11 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -59,8 +62,9 @@ public class MediaService {
     private static final Set<String> IMAGE_MIMES = Set.of(
             "image/jpeg", "image/png", "image/gif", "image/webp",
             "image/avif", "image/bmp", "image/heic", "image/heif");
-    private static final Set<String> VIDEO_MIMES = Set.of(
-            "video/mp4", "video/webm", "video/quicktime", "video/x-m4v");
+    private static final Set<String> BRAND_MP4 = Set.of(
+            "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "iso7", "iso8", "iso9",
+            "mp41", "mp42", "avc1", "dash", "MSNV");
     /** ISO BMFF 的 ftyp box 位置（bytes 4..7 = 'ftyp'，8..11 = major brand） */
     private static final Set<String> BRAND_AVIF = Set.of("avif", "avis");
     private static final Set<String> BRAND_HEIC = Set.of("heic", "heix", "hevc", "hevx", "heim", "heis");
@@ -77,17 +81,11 @@ public class MediaService {
     private final Path uploadRoot;
     private final String ffmpegBin;
 
-    public MediaService(MediaFileMapper mediaFileMapper,
-                        @Value("${app.upload-dir:./uploads}") String uploadDir,
+    public MediaService(MediaFileMapper mediaFileMapper, UploadStorage storage,
                         @Value("${app.media.ffmpeg:ffmpeg}") String ffmpegBin) {
         this.mediaFileMapper = mediaFileMapper;
         this.ffmpegBin = ffmpegBin;
-        this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
-        try {
-            Files.createDirectories(this.uploadRoot);
-        } catch (IOException ex) {
-            throw new IllegalStateException("无法创建上传目录: " + this.uploadRoot, ex);
-        }
+        this.uploadRoot = storage.root();
     }
 
     /**
@@ -100,7 +98,7 @@ public class MediaService {
         if (file == null || file.isEmpty()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "上传文件不能为空");
         }
-        String category = type == null ? "" : type.trim().toLowerCase();
+        String category = type == null ? "" : type.trim().toLowerCase(Locale.ROOT);
         if (!"image".equals(category) && !"video".equals(category)) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "type 必须为 image 或 video");
         }
@@ -118,13 +116,84 @@ public class MediaService {
             throw new AppException(ErrorCode.MEDIA_TOO_LARGE,
                     isImage ? "图片不能超过 10MB" : "视频不能超过 200MB");
         }
-        String declaredContentType = file.getContentType();
-        if (declaredContentType != null && !declaredContentType.isBlank()
-                && !"application/octet-stream".equals(declaredContentType)
-                && !IMAGE_MIMES.contains(declaredContentType) && !VIDEO_MIMES.contains(declaredContentType)) {
+        if (!mimeMatches(file.getContentType(), detectedMime)) {
             throw new AppException(ErrorCode.MEDIA_INVALID_TYPE);
         }
 
+        return store(file::getInputStream, file.getSize(), uploaderId, isImage, detectedMime);
+    }
+
+    /** 删除未引用的本人上传。物理删除仅在数据库提交后执行，磁盘失败允许本人重试。 */
+    @Transactional
+    public void deleteUnused(String mediaId, String userId) {
+        MediaFile file = mediaFileMapper.lockOwned(mediaId, userId);
+        if (file == null || !file.getUploaderId().equals(userId)) {
+            throw new AppException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        String id = file.getId();
+        String path = file.getStoragePath();
+        // 历史导入文件可能共用路径，只清理能确认由本服务为该记录生成的文件。
+        if (!UlidGenerator.isValid(id) || path == null
+                || !path.matches("[0-9]{4}/(?:0[1-9]|1[0-2])/" + id
+                        + "\\.(?:jpg|png|gif|webp|avif|bmp|heic|heif|mp4|webm|mov|m4v)")
+                || !("/uploads/" + path).equals(file.getUrl())) {
+            throw new AppException(ErrorCode.CONFLICT, "该媒体路径无法安全清理");
+        }
+        if (mediaFileMapper.hasReferences(id)) {
+            throw new AppException(ErrorCode.CONFLICT, "该媒体仍被引用");
+        }
+        if (!MediaFile.Status.DELETED.name().equals(file.getStatus())
+                && mediaFileMapper.markDeleted(id, userId) != 1) {
+            throw new AppException(ErrorCode.CONFLICT, "媒体状态已变化");
+        }
+        Path target = uploadRoot.resolve(path);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                try {
+                    Path directory = target.getParent();
+                    if (Files.notExists(directory)) return;
+                    if (!directory.toRealPath().startsWith(uploadRoot.toRealPath())) {
+                        throw new IOException("上传目录超出范围");
+                    }
+                    for (Path item : generatedFiles(target, id)) {
+                        Files.deleteIfExists(item);
+                    }
+                } catch (IOException ex) {
+                    log.error("清理媒体文件失败 mediaId={}", id, ex);
+                    throw new AppException(ErrorCode.INTERNAL_ERROR, "媒体文件清理失败，请重试");
+                }
+            }
+        });
+    }
+
+    private static boolean mimeMatches(String declared, String detected) {
+        if (declared == null || declared.isBlank()) return true;
+        String mime = declared.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        if (mime.equals(detected) || mime.equals("application/octet-stream")) return true;
+        return switch (mime) {
+            case "image/jpg", "image/pjpeg" -> detected.equals("image/jpeg");
+            case "image/heic", "image/heif" -> detected.equals("image/heic") || detected.equals("image/heif");
+            case "video/mp4", "video/x-m4v" -> detected.equals("video/mp4") || detected.equals("video/x-m4v");
+            default -> false;
+        };
+    }
+
+    /** 仅保存已核验来源且限制尺寸的缩略图，重编码清除外部元数据。 */
+    @org.springframework.transaction.annotation.Transactional
+    public MediaUploadResponse saveCover(BufferedImage cover, String uploaderId) {
+        try {
+            var output = new java.io.ByteArrayOutputStream();
+            ImageIO.write(cover, "png", output);
+            byte[] bytes = output.toByteArray();
+            return store(() -> new java.io.ByteArrayInputStream(bytes), bytes.length, uploaderId, true, "image/png");
+        } catch (IOException ex) {
+            throw new AppException(ErrorCode.MEDIA_UPLOAD_FAILED);
+        }
+    }
+
+    private MediaUploadResponse store(org.springframework.core.io.InputStreamSource source, long size,
+                                      String uploaderId, boolean isImage, String detectedMime) {
         String mediaId = UlidGenerator.generate();
         String extension = extensionFor(detectedMime);
         LocalDateTime now = ClockTimes.nowUtc();
@@ -134,16 +203,55 @@ public class MediaService {
             throw new AppException(ErrorCode.MEDIA_UPLOAD_FAILED);
         }
         Path target = directory.resolve(mediaId + "." + extension);
+        boolean created = false;
         try {
             Files.createDirectories(directory);
-            try (InputStream input = file.getInputStream()) {
-                Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
+            try (InputStream input = source.getInputStream();
+                 var output = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                created = true;
+                input.transferTo(output);
             }
         } catch (IOException ex) {
+            if (created) cleanupFiles(target, mediaId);
             log.error("媒体文件写入失败 mediaId={}", mediaId, ex);
             throw new AppException(ErrorCode.MEDIA_UPLOAD_FAILED);
         }
 
+        try {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        if (status == STATUS_ROLLED_BACK) cleanupFiles(target, mediaId);
+                    }
+                });
+            }
+            return saveMetadata(size, uploaderId, mediaId, extension, now, relativeDir, target, isImage, detectedMime);
+        } catch (RuntimeException ex) {
+            cleanupFiles(target, mediaId);
+            throw ex;
+        }
+    }
+
+    private List<Path> generatedFiles(Path target, String mediaId) {
+        return List.of(target, target.resolveSibling(mediaId + "_thumb.jpg"),
+                target.resolveSibling(mediaId + "_thumb.png"), target.resolveSibling(mediaId + "_poster.jpg"));
+    }
+
+    private void cleanupFiles(Path target, String mediaId) {
+        for (Path path : generatedFiles(target, mediaId)) {
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException ex) {
+                log.warn("清理未入库媒体失败 mediaId={}", mediaId, ex);
+            }
+        }
+    }
+
+    private MediaUploadResponse saveMetadata(long size, String uploaderId, String mediaId,
+                                             String extension, LocalDateTime now, String relativeDir,
+                                             Path target, boolean isImage, String detectedMime) {
+        Path directory = target.getParent();
         String storagePath = relativeDir + "/" + mediaId + "." + extension;
         String url = "/uploads/" + storagePath;
         Integer width = null;
@@ -185,7 +293,7 @@ public class MediaService {
         mediaFile.setStoragePath(storagePath);
         mediaFile.setUrl(url);
         mediaFile.setThumbUrl(thumbUrl);
-        mediaFile.setSizeBytes(file.getSize());
+        mediaFile.setSizeBytes(size);
         mediaFile.setWidth(width);
         mediaFile.setHeight(height);
         mediaFile.setDurationMs(durationMs);
@@ -193,20 +301,13 @@ public class MediaService {
         mediaFile.setCreatedAt(now);
         mediaFileMapper.insert(mediaFile);
 
-        log.info("媒体上传成功 mediaId={} mediaType={} size={}", mediaId, mediaFile.getMediaType(), file.getSize());
+        log.info("媒体上传成功 mediaId={} mediaType={} size={}", mediaId, mediaFile.getMediaType(), size);
         return new MediaUploadResponse(mediaId, url, thumbUrl, mediaFile.getMediaType(), width, height, durationMs);
     }
 
     private byte[] readHeader(MultipartFile file) {
         try (InputStream input = file.getInputStream()) {
-            byte[] buffer = new byte[HEADER_LENGTH];
-            int read = input.read(buffer);
-            if (read <= 0) {
-                throw new AppException(ErrorCode.MEDIA_INVALID_TYPE);
-            }
-            byte[] header = new byte[read];
-            System.arraycopy(buffer, 0, header, 0, read);
-            return header;
+            return input.readNBytes(HEADER_LENGTH);
         } catch (IOException ex) {
             throw new AppException(ErrorCode.MEDIA_UPLOAD_FAILED);
         }
@@ -228,10 +329,11 @@ public class MediaService {
             return "image/jpeg";
         }
         if (header.length >= 8 && (header[0] & 0xFF) == 0x89 && header[1] == 'P' && header[2] == 'N'
-                && header[3] == 'G') {
+                && header[3] == 'G' && header[4] == 13 && header[5] == 10 && header[6] == 26 && header[7] == 10) {
             return "image/png";
         }
-        if (header[0] == 'G' && header[1] == 'I' && header[2] == 'F' && header[3] == '8') {
+        if (header.length >= 6 && header[0] == 'G' && header[1] == 'I' && header[2] == 'F' && header[3] == '8'
+                && (header[4] == '7' || header[4] == '9') && header[5] == 'a') {
             return "image/gif";
         }
         if (header.length >= 4 && header[0] == 'B' && header[1] == 'M') {
@@ -276,7 +378,7 @@ public class MediaService {
             return "video/x-m4v";
         }
         // isom / mp42 / avc1 等常规 MP4 brand
-        return "video/mp4";
+        return brands.stream().anyMatch(BRAND_MP4::contains) ? "video/mp4" : null;
     }
 
     static String extensionFor(String mime) {
@@ -396,13 +498,19 @@ public class MediaService {
      */
     private VideoMeta probeVideo(Path path) {
         try {
-            ProcessBuilder builder = new ProcessBuilder(ffmpegBin, "-hide_banner", "-i", path.toString());
+            ProcessBuilder builder = new ProcessBuilder(ffmpegBin, "-nostdin", "-hide_banner", "-i", path.toString());
             builder.redirectErrorStream(true);
             Process process = builder.start();
-            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            if (!process.waitFor(10, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                return null;
+            // 读取管道本身也会阻塞，必须先启动超时保护。探测结果只保留前 64 KiB。
+            var exit = process.onExit().orTimeout(10, TimeUnit.SECONDS);
+            exit.exceptionally(error -> process.destroyForcibly());
+            String output;
+            try (InputStream stream = process.getInputStream()) {
+                byte[] data = stream.readNBytes(64 * 1024);
+                if (exit.isCompletedExceptionally()) return null;
+                output = new String(data, StandardCharsets.UTF_8);
+            } finally {
+                if (process.isAlive()) process.destroyForcibly();
             }
             Integer width = null;
             Integer height = null;
@@ -422,9 +530,6 @@ public class MediaService {
             return width == null && durationMs == null ? null : new VideoMeta(width, height, durationMs);
         } catch (IOException ex) {
             log.debug("ffmpeg 不可用，跳过视频探测: {}", ex.getMessage());
-            return null;
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
             return null;
         } catch (RuntimeException ex) {
             log.warn("视频探测失败 path={}", path, ex);

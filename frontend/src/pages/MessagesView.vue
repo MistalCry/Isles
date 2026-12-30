@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Search, UserFilled } from '@element-plus/icons-vue'
@@ -73,15 +73,6 @@ async function retryMessages(): Promise<void> {
   if (selectedId.value) await dm.loadMessages(selectedId.value)
 }
 
-async function sendMessage(payload: Parameters<typeof dm.sendMessage>[1]): Promise<void> {
-  if (!activeConversation.value) return
-  try {
-    await dm.sendMessage(activeConversation.value.id, payload)
-  } catch {
-    // 拦截器已提示
-  }
-}
-
 async function loadOlder(): Promise<void> {
   await dm.loadOlderMessages()
 }
@@ -100,7 +91,7 @@ watch(
     if (id) {
       void dm.loadMessages(id)
     } else {
-      dm.currentConversationId = ''
+      dm.closeConversation()
     }
   },
   { immediate: true },
@@ -109,6 +100,8 @@ watch(
 onMounted(() => {
   void loadConversations()
 })
+
+onBeforeUnmount(() => dm.closeConversation())
 </script>
 
 <template>
@@ -164,7 +157,8 @@ onMounted(() => {
                 </span>
                 <span class="dm-conversation__preview">
                   <span class="line-clamp-1">{{ lastMessagePreview(conversation) }}</span>
-                  <span v-if="conversation.unreadCount > 0" class="dm-conversation__unread">
+                  <span v-if="conversation.muted" class="muted">{{ t('dm.chat.mute') }}</span>
+                  <span v-else-if="conversation.unreadCount > 0" class="dm-conversation__unread">
                     {{ conversation.unreadCount > 99 ? '99+' : conversation.unreadCount }}
                   </span>
                 </span>
@@ -183,16 +177,18 @@ onMounted(() => {
       <main class="dm-chat">
         <ChatPanel
           v-if="activeConversation"
+          :key="activeConversation.id"
           :conversation="activeConversation"
           :messages="messages"
           :loading="messagesLoading"
           :error="messagesError"
           :has-more="messagesHasMore"
           :sending="sending"
-          @send="sendMessage"
           @load-older="loadOlder"
           @retry="retryMessages"
         />
+        <ErrorState v-else-if="selectedId && messagesError" :message="messagesError" @retry="retryMessages" />
+        <LoadingState v-else-if="selectedId && messagesLoading" :rows="4" />
         <EmptyState
           v-else
           :title="t('dm.pickChat')"
@@ -271,7 +267,7 @@ onMounted(() => {
 
   time {
     flex: none;
-    font-size: 10px;
+    font-size: var(--isles-font-xs);
   }
 }
 
@@ -293,10 +289,10 @@ onMounted(() => {
   min-width: 16px;
   padding: 0 5px;
   color: #fff;
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
   line-height: 16px;
   text-align: center;
-  background: var(--isles-danger);
+  background: var(--isles-danger-solid);
   border-radius: var(--isles-radius-pill);
 }
 

@@ -22,6 +22,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -79,7 +80,7 @@ class FriendServiceTest {
         assertThat(captor.getValue().getStatus()).isEqualTo(FriendRelation.Status.PENDING.name());
 
         verify(notificationService).notifyUser(eq("user-2"), eq(Notification.Type.SYSTEM), isNull(), isNull(),
-                isNull(), eq("user-1"), anyString(), anyString());
+                isNull(), eq("user-1"), anyString(), anyString(), eq(Map.of("eventType", "FRIEND_REQUEST")));
         ArgumentCaptor<RealtimeEvent> eventCaptor = ArgumentCaptor.forClass(RealtimeEvent.class);
         verify(realtimePublisher).publishNotification(eq("user-2"), eventCaptor.capture());
         assertThat(eventCaptor.getValue().type()).isEqualTo("FRIEND_REQUEST");
@@ -94,7 +95,7 @@ class FriendServiceTest {
         assertError(() -> friendService.sendRequest("user-1", "user-2"), ErrorCode.FRIEND_REQUEST_PENDING);
         verify(friendRelationMapper, never()).insert(any(FriendRelation.class));
         verify(notificationService, never()).notifyUser(anyString(), any(), any(), any(), any(), any(),
-                anyString(), anyString());
+                anyString(), anyString(), any());
     }
 
     @Test
@@ -157,7 +158,7 @@ class FriendServiceTest {
         assertThat(captor.getValue().getTargetUserId()).isEqualTo("user-1");
         assertThat(captor.getValue().getStatus()).isEqualTo(FriendRelation.Status.ACCEPTED.name());
         verify(notificationService).notifyUser(eq("user-1"), eq(Notification.Type.SYSTEM), isNull(), isNull(),
-                isNull(), eq("user-2"), anyString(), anyString());
+                isNull(), eq("user-2"), anyString(), anyString(), eq(Map.of("eventType", "FRIEND_ACCEPTED")));
     }
 
     @Test
@@ -181,7 +182,7 @@ class FriendServiceTest {
         assertThat(response.status()).isEqualTo(FriendRelation.Status.REJECTED.name());
         assertThat(request.getStatus()).isEqualTo(FriendRelation.Status.REJECTED.name());
         verify(notificationService).notifyUser(eq("user-1"), eq(Notification.Type.SYSTEM), isNull(), isNull(),
-                isNull(), eq("user-2"), anyString(), anyString());
+                isNull(), eq("user-2"), anyString(), anyString(), eq(Map.of("eventType", "FRIEND_REJECTED")));
         verify(friendRelationMapper, never()).insert(any(FriendRelation.class));
     }
 

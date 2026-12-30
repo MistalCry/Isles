@@ -15,11 +15,14 @@ import com.isles.common.pagination.PageResult;
 import com.isles.common.security.HtmlSanitizer;
 import com.isles.common.time.ClockTimes;
 import com.isles.post.dto.PostResponse;
+import com.isles.post.dto.PostReferenceResponse;
 import com.isles.post.entity.Post;
 import com.isles.post.entity.PostMedia;
 import com.isles.post.mapper.PostMapper;
 import com.isles.post.mapper.PostMediaMapper;
 import com.isles.post.service.PostService;
+import com.isles.post.service.PostReferenceService;
+import com.isles.post.service.PostViews;
 import com.isles.search.dto.HotKeywordResponse;
 import com.isles.search.dto.SearchHistoryResponse;
 import com.isles.search.dto.SearchItemResponse;
@@ -64,6 +67,8 @@ public class SearchService {
     private static final int HISTORY_LIMIT = 20;
     private static final int SUMMARY_LENGTH = 120;
     private static final int SUGGEST_LIMIT = 10;
+    /** 可见频道 ID 列表上限：超过后回退 JOIN 查询，避免超长 IN 列表。 */
+    private static final int MAX_VISIBLE_CHANNEL_IDS = 2000;
 
     private static final String SORT_RELEVANCE = "relevance";
     private static final String SORT_MEMBERS = "members";
@@ -92,6 +97,10 @@ public class SearchService {
         String typeValue = type == null || type.isBlank() ? "all" : type;
         String sortValue = sort == null || sort.isBlank() ? SORT_RELEVANCE : sort;
         int pageSize = CursorUtils.normalizeLimit(limit);
+        // 全站帖子搜索先取一次可见频道 ID：帖子查询不再 JOIN channels，MySQL 可走索引顺序扫描并提前 LIMIT。
+        // 列表为空表示没有可见频道；null 表示频道过多，回退原来的 JOIN 查询。
+        List<String> visibleChannelIds = ("all".equals(typeValue) || "post".equals(typeValue))
+                ? loadVisibleChannelIds() : null;
 
         List<SearchItemResponse> items;
         String nextCursor = null;
@@ -102,18 +111,25 @@ public class SearchService {
                 nextCursor = channelPage.nextCursor();
             }
             case "post" -> {
-                PostPage postPage = searchPosts(pattern, sortValue, cursor, pageSize);
-                items = toPostItems(postPage.items());
+                PostPage postPage = searchPosts(pattern, sortValue, cursor, pageSize, visibleChannelIds);
+        items = toPostItems(postPage.items(), userId);
                 nextCursor = postPage.nextCursor();
             }
             case "all" -> {
                 // 综合搜索按最新合并（相关度排序对混合类型没有统一口径，前端可用 channel/post tab 精确排序）
                 String cursorId = CursorUtils.validateIdCursor(cursor);
                 List<Channel> channels = channelMapper.searchVisible(pattern, cursorId, pageSize + 1);
-                List<Post> posts = postMapper.searchVisiblePosts(pattern, cursorId, pageSize + 1);
+                List<Post> posts;
+                if (visibleChannelIds == null) {
+                    posts = postMapper.searchVisiblePosts(pattern, cursorId, pageSize + 1);
+                } else if (visibleChannelIds.isEmpty()) {
+                    posts = List.of();
+                } else {
+                    posts = postMapper.searchVisiblePostsInChannels(pattern, visibleChannelIds, cursorId, pageSize + 1);
+                }
                 List<SearchItemResponse> merged = new ArrayList<>(channels.size() + posts.size());
                 channels.forEach(channel -> merged.add(toChannelItem(channel)));
-                merged.addAll(toPostItems(posts));
+        merged.addAll(toPostItems(posts, userId));
                 merged.sort(Comparator.comparing(SearchItemResponse::id).reversed());
                 boolean hasMore = merged.size() > pageSize;
                 items = hasMore ? merged.subList(0, pageSize) : merged;
@@ -161,10 +177,18 @@ public class SearchService {
     /**
      * 帖子结果排序：relevance 偏移游标，latest ULID 游标。
      */
-    private PostPage searchPosts(String pattern, String sort, String cursor, int pageSize) {
+    private PostPage searchPosts(String pattern, String sort, String cursor, int pageSize,
+                                 List<String> visibleChannelIds) {
         if (SORT_LATEST.equals(sort)) {
             String cursorId = CursorUtils.validateIdCursor(cursor);
-            List<Post> rows = postMapper.searchVisiblePosts(pattern, cursorId, pageSize + 1);
+            List<Post> rows;
+            if (visibleChannelIds == null) {
+                rows = postMapper.searchVisiblePosts(pattern, cursorId, pageSize + 1);
+            } else if (visibleChannelIds.isEmpty()) {
+                rows = List.of();
+            } else {
+                rows = postMapper.searchVisiblePostsInChannels(pattern, visibleChannelIds, cursorId, pageSize + 1);
+            }
             boolean hasMore = rows.size() > pageSize;
             List<Post> page = hasMore ? rows.subList(0, pageSize) : rows;
             String nextCursor = hasMore && !page.isEmpty() ? page.get(page.size() - 1).getId() : null;
@@ -174,6 +198,7 @@ public class SearchService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "帖子排序取值必须为 relevance 或 latest");
         }
         int offset = CursorUtils.parseOffsetCursor(cursor);
+        // 相关度需要按标题命中/点赞数排序，无法靠索引提前结束；保留 JOIN 版本（实测比大 IN 列表随机回表更稳）。
         List<Post> rows = postMapper.searchVisiblePostsByRelevance(pattern, offset, pageSize + 1);
         boolean hasMore = rows.size() > pageSize;
         List<Post> page = hasMore ? rows.subList(0, pageSize) : rows;
@@ -288,6 +313,17 @@ public class SearchService {
         }
     }
 
+    /**
+     * 全站可见频道 ID：空列表是合法结果；频道数超过上限时返回 null，调用方回退 JOIN 查询。
+     */
+    private List<String> loadVisibleChannelIds() {
+        List<String> ids = channelMapper.selectPublicVisibleIds();
+        if (ids == null) {
+            return null;
+        }
+        return ids.size() > MAX_VISIBLE_CHANNEL_IDS ? null : ids;
+    }
+
     private Map<String, Channel> loadChannels(List<Post> posts) {
         List<String> channelIds = posts.stream().map(Post::getChannelId).distinct().toList();
         if (channelIds.isEmpty()) {
@@ -319,32 +355,42 @@ public class SearchService {
         return new SearchItemResponse(
                 "CHANNEL", channel.getId(), channel.getName(), channel.getDescription(),
                 channel.getId(), channel.getName(), channel.getAvatarUrl(), channel.getAvatarUrl(),
-                channel.getMemberCount(), null, null, null, null, null, null, null, null,
+                channel.getMemberCount(), channel.getPostCount(), null, null, null,
+                null, null, null, null, null, null, null, null,
                 ClockTimes.toInstant(channel.getCreatedAt()),
                 // 频道没有帖子封面语义：用频道封面/头像给前端做背景图
                 channel.getCoverUrl(), List.of(),
                 // 频道结果不是内容，AI 标识一律 false（代理账号建频道属 P3，本轮不做）
-                false, false);
+        false, false, null, List.of(), 0, List.of());
     }
 
     /**
      * 批量组装帖子搜索结果：频道/作者/板块/首图各查一次，避免逐帖查询（N+1）。
      */
-    private List<SearchItemResponse> toPostItems(List<Post> posts) {
+    private List<SearchItemResponse> toPostItems(List<Post> posts, String viewerId) {
         if (posts == null || posts.isEmpty()) {
             return List.of();
         }
         SearchContext context = loadContext(posts);
+        PostReferenceService.ReferenceBundle bundle = postService.referenceBundleFor(
+                posts.stream().map(Post::getId).toList(), viewerId);
+        if (bundle == null) {
+            bundle = PostReferenceService.ReferenceBundle.empty();
+        }
+        PostReferenceService.ReferenceBundle finalBundle = bundle;
         List<SearchItemResponse> items = new ArrayList<>(posts.size());
         for (Post post : posts) {
-            items.add(toPostItem(post, context));
+            items.add(toPostItem(post, context,
+                    finalBundle.manual().getOrDefault(post.getId(), List.of()),
+                    finalBundle.followUp().getOrDefault(post.getId(), List.of())));
         }
         return items;
     }
 
     private SearchContext loadContext(List<Post> posts) {
         Map<String, PostMedia> firstMedia = loadFirstMedia(posts);
-        return new SearchContext(loadChannels(posts), loadAuthors(posts), loadBoards(posts), firstMedia);
+        return new SearchContext(loadChannels(posts), loadAuthors(posts), loadBoards(posts), firstMedia,
+                PostViews.participants(postMapper, posts.stream().map(Post::getId).toList()));
     }
 
     /**
@@ -363,7 +409,9 @@ public class SearchService {
         return first;
     }
 
-    private SearchItemResponse toPostItem(Post post, SearchContext context) {
+    private SearchItemResponse toPostItem(Post post, SearchContext context,
+                                          List<PostReferenceResponse> references,
+                                          List<PostReferenceResponse> followUpReferences) {
         Channel channel = context.channels().get(post.getChannelId());
         User author = context.authors().get(post.getAuthorId());
         Board board = context.boards().get(post.getBoardId());
@@ -377,26 +425,33 @@ public class SearchService {
                 ? List.of()
                 : List.of(new MediaItem(firstMedia.getMediaType(), firstMedia.getUrl(), firstMedia.getThumbUrl(),
                         firstMedia.getWidth(), firstMedia.getHeight(), firstMedia.getDurationMs()));
+        PostViews views = PostViews.of(post, context.participants());
         return new SearchItemResponse(
                 "POST", post.getId(), title, summary,
                 post.getChannelId(), channel == null ? null : channel.getName(),
                 channel == null ? null : channel.getAvatarUrl(),
-                null, null, post.getLikeCount(), post.getCommentCount(),
+                null, null, null, views.displayed(), views.recorded(), post.getShareCount(),
+                post.getLikeCount(), post.getCommentCount(),
                 post.getAuthorId(), author == null ? null : author.getUsername(),
                 author == null ? null : author.getNickname(),
                 author == null ? null : author.getAvatarUrl(),
                 post.getBoardId(), board == null ? null : board.getName(),
                 ClockTimes.toInstant(post.getCreatedAt()),
-                post.getCoverUrl(), media,
-                Boolean.TRUE.equals(post.getIsAiGenerated()),
-                author != null && Boolean.TRUE.equals(author.getIsAgent()));
+        post.getCoverUrl(), media,
+        Boolean.TRUE.equals(post.getIsAiGenerated()),
+        author != null && Boolean.TRUE.equals(author.getIsAgent()),
+        ClockTimes.toInstant(post.getEditedAt()),
+        references,
+        post.getContentVersion() == null ? 0 : post.getContentVersion(),
+        followUpReferences);
     }
 
     /** 搜索结果一次查询出来的关联数据。 */
     private record SearchContext(Map<String, Channel> channels,
                                  Map<String, User> authors,
                                  Map<String, Board> boards,
-                                 Map<String, PostMedia> firstMedia) {
+                                 Map<String, PostMedia> firstMedia,
+                                 Map<String, Long> participants) {
     }
 
     private String requireKeyword(String q) {

@@ -38,7 +38,8 @@ class NotificationServiceTest {
         notificationMapper = mock(NotificationMapper.class);
         userMapper = mock(UserMapper.class);
         service = new NotificationService(notificationMapper, userMapper, new JsonSupport(),
-                mock(RealtimePublisher.class), mock(RealtimeDispatch.class));
+                mock(RealtimePublisher.class), mock(RealtimeDispatch.class),
+                mock(com.isles.realtime.service.RealtimeEventLog.class));
     }
 
     @Test

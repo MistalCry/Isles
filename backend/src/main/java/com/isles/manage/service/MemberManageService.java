@@ -283,8 +283,8 @@ public class MemberManageService {
                 user == null ? null : user.getAvatarUrl(),
                 member.getRoleId(),
                 role == null ? null : role.getName(),
-                member.getStatus(),
-                ClockTimes.toInstant(member.getMutedUntil()),
+                muted ? ChannelMember.Status.MUTED.name() : ChannelMember.Status.ACTIVE.name(),
+                muted ? ClockTimes.toInstant(member.getMutedUntil()) : null,
                 muted,
                 ClockTimes.toInstant(member.getJoinedAt()));
     }

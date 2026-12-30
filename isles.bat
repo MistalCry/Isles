@@ -18,7 +18,7 @@ rem    - 日志写入 .run\backend.log、.run\frontend.log
 rem    - 进程 PID 写入 .run\*.pid，停止时按 PID + 端口双重清理
 rem    - 设 ISLES_NO_BROWSER=1 可禁止启动后自动打开浏览器
 rem    - 注意：stop 会结束占用指定端口的进程（默认 8081/5173），请确认端口归属
-rem    - 公网模式：自动构建前端、启动 vite preview 与 cloudflared（配置在 .run\cloudflared-config.yml）
+rem    - 公网模式：构建后端 jar 与前端、原子发布到 .run\public-dist，再启动 jar 后端、vite preview 与 cloudflared（配置在 .run\cloudflared-config.yml）
 rem    - 平台后台入口：http://127.0.0.1:5173/admin（需平台管理员账号）
 rem ============================================================================
 chcp 936 >nul
@@ -49,6 +49,8 @@ if not defined ISLES_PREVIEW_PORT set "ISLES_PREVIEW_PORT=4173"
 if not defined ISLES_PUBLIC_HOST set "ISLES_PUBLIC_HOST=isles.mistalcry.dpdns.org"
 if not defined ISLES_PUBLIC_ORIGIN set "ISLES_PUBLIC_ORIGIN=https://%ISLES_PUBLIC_HOST%"
 if not defined ISLES_TUNNEL_NAME set "ISLES_TUNNEL_NAME=isles-demo"
+rem 公网版本校验默认直连；若 .env.local 配了本机代理端口，则自动走代理（直连 Cloudflare 偶发 TLS 握手失败）。
+if defined ISLES_COVER_PROXY_PORT set "ISLES_VERIFY_PROXY=http://127.0.0.1:%ISLES_COVER_PROXY_PORT%"
 
 if /i "%ACTION%"=="lan" goto run_lan
 if /i "%ACTION%"=="public" goto run_public
@@ -139,6 +141,22 @@ if errorlevel 1 (
 
 if defined ISLES_PUBLIC (
   echo.
+  echo [0/4] 构建后端 jar 与前端候选，并发布到 .run\public-dist ...
+  pushd "%ROOT%"
+  node tools\dev\build-release.mjs > "%RUNDIR%\release-build.log" 2>&1
+  if errorlevel 1 (
+    popd
+    echo [错误] 构建或发布失败，日志末尾：
+    powershell -NoProfile -Command "if (Test-Path '.run\release-build.log') { Get-Content '.run\release-build.log' -Tail 35 }"
+    exit /b 1
+  )
+  popd
+  echo       构建与发布完成：
+  node tools\dev\publish-preview.mjs brief
+)
+
+if defined ISLES_PUBLIC (
+  echo.
   echo [1/4] 启动后端（端口 %BACKEND_PORT%）...
 ) else (
   echo.
@@ -149,7 +167,11 @@ set "VITE_API_TARGET=http://127.0.0.1:%BACKEND_PORT%"
 rem 浏览器用 localhost 或 127.0.0.1 访问属不同 Origin，必须同时放行，否则后端 CORS 返回 403
 rem 公网模式还需要放行 Cloudflare 域名；隧道经本机代理转发，WebSocket 握手同样校验 Origin
 set "CORS_ALLOWED_ORIGINS=http://localhost:%FRONTEND_PORT%,http://127.0.0.1:%FRONTEND_PORT%,http://localhost:*,http://127.0.0.1:*,http://192.168.*:*,http://10.*:*,http://172.*:*,%ISLES_PUBLIC_ORIGIN%"
-start "isles-backend" /min cmd /c "%ROOT%\tools\dev\run-backend.cmd"
+if defined ISLES_PUBLIC (
+  start "isles-backend" /min cmd /c "%ROOT%\tools\dev\run-backend-jar.cmd"
+) else (
+  start "isles-backend" /min cmd /c "%ROOT%\tools\dev\run-backend.cmd"
+)
 echo       等待健康检查 http://127.0.0.1:%BACKEND_PORT%/actuator/health ...
 call :wait_http "http://127.0.0.1:%BACKEND_PORT%/actuator/health" 150
 if errorlevel 1 (
@@ -198,22 +220,7 @@ exit /b 0
 
 :start_public_frontend
 echo.
-echo [2/4] 构建并启动生产预览（端口 %FRONTEND_PORT%）...
-if not exist "%ROOT%\frontend\node_modules" (
-  echo       首次运行，安装前端依赖（pnpm install）...
-  pushd "%ROOT%\frontend"
-  call pnpm install
-  popd
-)
-pushd "%ROOT%\frontend"
-call pnpm build > "%RUNDIR%\frontend-build.log" 2>&1
-if errorlevel 1 (
-  popd
-  echo [错误] 前端构建失败，日志末尾：
-  powershell -NoProfile -Command "if (Test-Path '.run\frontend-build.log') { Get-Content '.run\frontend-build.log' -Tail 25 }"
-  exit /b 1
-)
-popd
+echo [2/4] 启动已发布的前端预览（端口 %FRONTEND_PORT%）...
 set "ISLES_PREVIEW_ALLOWED_HOSTS=%ISLES_PUBLIC_HOST%"
 start "isles-frontend-preview" /min cmd /c "%ROOT%\tools\dev\run-frontend-preview.cmd" %FRONTEND_PORT%
 echo       等待前端预览 http://127.0.0.1:%FRONTEND_PORT%/ ...
@@ -236,6 +243,24 @@ if errorlevel 1 (
 )
 
 echo.
+echo [3.5/4] 校验本地与公网构建版本 ...
+node tools\dev\publish-preview.mjs verify http://127.0.0.1:%FRONTEND_PORT% > "%RUNDIR%\release-verify-local.log" 2>&1
+if errorlevel 1 (
+  echo [错误] 本地版本校验失败，日志末尾：
+  powershell -NoProfile -Command "if (Test-Path '.run\release-verify-local.log') { Get-Content '.run\release-verify-local.log' -Tail 20 }"
+  exit /b 1
+)
+echo       本地版本校验通过。
+if not defined ISLES_TUNNEL_FAILED (
+  node tools\dev\publish-preview.mjs verify %ISLES_PUBLIC_ORIGIN% > "%RUNDIR%\release-verify-public.log" 2>&1
+  if errorlevel 1 (
+    echo [警告] 公网版本校验暂未通过，日志见 .run\release-verify-public.log
+  ) else (
+    echo       公网版本校验通过：%ISLES_PUBLIC_ORIGIN%/build.json
+  )
+)
+
+echo.
 echo [4/4] 打开浏览器 ...
 if not defined ISLES_NO_BROWSER start "" "http://127.0.0.1:%FRONTEND_PORT%"
 echo.
@@ -250,7 +275,8 @@ if not defined ISLES_TUNNEL_FAILED (
   echo   公网：未启动（查看 .run\cloudflared.log）
 )
 if not defined PLATFORM_ADMIN_USERNAMES echo   提示：未配置平台管理员，执行 isles.bat admin 你的用户名
-echo   日志：.run\backend.log / .run\frontend-preview.log / .run\cloudflared.log
+echo   版本：.run\public-dist\build.json
+echo   日志：.run\backend.log / .run\release-build.log / .run\frontend-preview.log / .run\cloudflared.log
 echo   停止：isles.bat stop
 echo   提示：公网体验期间请保持本机开机、后端/预览/隧道不要关闭
 echo ==========================================
@@ -359,6 +385,10 @@ if exist "%RUNDIR%\cloudflared-config.yml" echo   公网地址    : %ISLES_PUBLIC_OR
 echo   后台入口    : http://127.0.0.1:%FRONTEND_PORT%/admin
 if not "%FRONTEND_PORT%"=="%ISLES_PREVIEW_PORT%" echo   后台入口(预览): http://127.0.0.1:%ISLES_PREVIEW_PORT%/admin
 if defined PLATFORM_ADMIN_USERNAMES (echo   管理员白名单: %PLATFORM_ADMIN_USERNAMES%) else (echo   管理员白名单: 未配置（isles.bat admin 用户名）)
+if exist "%RUNDIR%\public-dist\build.json" (
+  echo   线上构建版本:
+  node tools\dev\publish-preview.mjs brief
+)
 echo ------------------
 goto pause_end
 
@@ -386,6 +416,11 @@ if errorlevel 1 (
 where curl >nul 2>&1
 if errorlevel 1 (
   echo [错误] 未找到 curl（Windows 10 1803+ 自带），无法做健康检查。
+  exit /b 1
+)
+where node >nul 2>&1
+if errorlevel 1 (
+  echo [错误] 未找到 node，请安装 Node.js 20+。
   exit /b 1
 )
 if not exist "%ROOT%\tools\dev\run-backend.cmd" (

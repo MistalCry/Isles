@@ -46,6 +46,21 @@ function makeMedia(count: number): MediaItem[] {
 }
 
 describe('PostCard', () => {
+  it('展示后端浏览量，只有按评论人数补足时解释原始记录', async () => {
+    const wrapper = mount(PostCard, {
+      props: { post: makePost({ viewCount: 3, recordedViewCount: 1 }) },
+      shallow: true,
+    })
+    const views = wrapper.get('.post-card__views')
+    expect(views.text()).toBe('3')
+    expect(views.attributes('title')).toContain('1 次浏览')
+    await wrapper.setProps({ post: makePost({ viewCount: 0, recordedViewCount: 0 }) })
+    expect(views.text()).toBe('0')
+    expect(views.attributes('title')).toBeUndefined()
+    await wrapper.setProps({ post: makePost({ viewCount: undefined }) })
+    expect(views.text()).toBe('—')
+  })
+
   it('有封面时渲染 16:9 封面图（P0-3：封面不能只写不读）', () => {
     const wrapper = mount(PostCard, {
       props: { post: makePost({ coverUrl: '/uploads/2026/11/cover.png' }) },

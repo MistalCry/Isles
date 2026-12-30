@@ -1,5 +1,6 @@
 package com.isles.config;
 
+import com.isles.realtime.RealtimeDeliveryGuard;
 import com.isles.realtime.StompAuthChannelInterceptor;
 import com.isles.realtime.StompErrorFrameHandler;
 import org.springframework.beans.factory.annotation.Value;
@@ -40,11 +41,13 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     private static final int SEND_TIME_LIMIT_MILLIS = 10_000;
 
     private final StompAuthChannelInterceptor authChannelInterceptor;
+    private final RealtimeDeliveryGuard deliveryGuard;
     private final String[] allowedOrigins;
 
-    public WebSocketConfig(StompAuthChannelInterceptor authChannelInterceptor,
+    public WebSocketConfig(StompAuthChannelInterceptor authChannelInterceptor, RealtimeDeliveryGuard deliveryGuard,
                            @Value("${app.cors.allowed-origins:http://localhost:5173}") String allowedOrigins) {
         this.authChannelInterceptor = authChannelInterceptor;
+        this.deliveryGuard = deliveryGuard;
         this.allowedOrigins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
@@ -71,6 +74,11 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
     @Override
     public void configureClientInboundChannel(ChannelRegistration registration) {
         registration.interceptors(authChannelInterceptor);
+    }
+
+    @Override
+    public void configureClientOutboundChannel(ChannelRegistration registration) {
+        registration.interceptors(deliveryGuard);
     }
 
     @Override

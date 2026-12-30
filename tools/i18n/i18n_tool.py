@@ -74,8 +74,8 @@ def dump_ts(obj, indent=0):
 def gen():
     zh = nested({k: v[0] for k, v in CATALOG.items()})
     en = nested({k: v[1] for k, v in CATALOG.items()})
-    header = ('/**\n * 由 .run/i18n_tool.py 从 i18n_catalog.json 生成，请勿手改。\n'
-              ' * 新增文案：改 catalog → `python .run/i18n_tool.py gen`。\n */\n')
+    header = ('/**\n * 由 tools/i18n/i18n_tool.py 从 tools/i18n/catalog.json 生成，请勿手改。\n'
+              ' * 新增文案：改 tools/i18n/catalog.json → `python tools/i18n/i18n_tool.py gen`。\n */\n')
     io.open(os.path.join(SRC, 'i18n', 'zh-CN.ts'), 'w', encoding='utf-8').write(
         header + 'export default {\n' + dump_ts(zh) + '\n} as const\n')
     io.open(os.path.join(SRC, 'i18n', 'en-US.ts'), 'w', encoding='utf-8').write(

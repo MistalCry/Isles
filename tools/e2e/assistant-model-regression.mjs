@@ -4,29 +4,18 @@
  *   1. 频道设置里选非默认模型 → 任务确实用该模型执行（用 mock-openai 的请求日志证明）；
  *   2. 该模型被禁用 → 任务回落平台默认模型，任务不失败。
  *
- * 关于「任务日志记录模型 id」：当前 `ai_task_logs` 表与 `TaskLogResponse` 都没有 model 字段，
- * 脚本会把这一条标为 SKIP 并在结尾提示，等后端补字段后取消跳过即可（不要为此改业务代码）。
- *
- * 依赖：mock-openai 在 1235（`node tools/mock-openai/server.mjs 1235`）、平台超管账号。
- * 自造数据：临时模型配置（跑完删除）、测试用户与频道（跑完解散）。
- * 注意：第 2 步会真实调用平台默认模型（本地 LM Studio），耗时约 1 分钟；LM Studio 未启动时会失败，
- * 这属于环境问题而不是用例问题。
+ * 任务日志的 modelConfigId 和 model 必须与实际模型一致。
+ * 依赖平台测试超管与 mock-openai。空库会创建临时兜底，已有默认模型时会调用它。
+ * 仅在无外部模型的一次性环境运行，详见 README.md。
  */
-
-import { execFileSync } from 'node:child_process'
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = (process.env.MOCK_URL || 'http://127.0.0.1:1235').replace(/\/$/, '')
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 /**
  * 清理本脚本造的任务日志。频道解散后接口读不到这些行，只能走库；
@@ -34,12 +23,7 @@ const DB = {
  */
 function deleteTaskLogs(channelId) {
   try {
-    execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`, DB.name, '-N', '-B',
-        '-e', `DELETE FROM ai_task_logs WHERE channel_id='${channelId}'`],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    runSql(`DELETE FROM ai_task_logs WHERE channel_id='${channelId}'`)
     console.log(`  ✓ 任务日志已清理 ${channelId}`)
   } catch (error) {
     console.error(`  ! 清理任务日志失败（缺 mysql 客户端？）：${String(error.message).split('\n')[0]}`)
@@ -180,9 +164,9 @@ async function runCleanup() {
       console.error(`  ! 解散频道失败：${error.message}`)
     }
   }
-  if (cleanup.modelId) {
+  for (const id of [cleanup.modelId, cleanup.fallbackId].filter(Boolean)) {
     try {
-      await api('DELETE', `/admin/ai/models/${cleanup.modelId}`, {
+      await api('DELETE', `/admin/ai/models/${id}`, {
         token: cleanup.adminToken,
         expect: [204, 404],
       })
@@ -216,6 +200,14 @@ async function main() {
     const login = await api('POST', '/auth/login', { body: { username: ADMIN_USERNAME, password: ADMIN_PASSWORD } })
     admin = { token: login.accessToken }
     cleanup.adminToken = admin.token
+    // An empty disposable database needs a second model to exercise fallback.
+    if (!await resolvePlatformDefaultModel(admin.token)) {
+      const fallback = await api('POST', '/admin/ai/models', {
+        token: admin.token, expect: [201],
+        body: { name: 'E2E fallback ' + suffix(), ...modelPayload({ isDefault: true, model: 'mock-default' }) },
+      })
+      cleanup.fallbackId = fallback.id
+    }
     model = await api('POST', '/admin/ai/models', {
       token: admin.token,
       expect: [201],
@@ -333,7 +325,9 @@ async function main() {
     assert(taskLog.status === 'SUCCESS', `回落默认后任务应成功，实际 ${taskLog.status} ${taskLog.errorMessage ?? ''}`)
     const requests = await mockRequests()
     assert(
-      requests.length === 0,
+      cleanup.fallbackId
+        ? requests.length > 0 && requests.every(req => req.model === defaultModel.model && req.model !== model.model)
+        : requests.length === 0,
       `已禁用的模型不应再被调用，实际仍收到 ${requests.length} 次请求`,
     )
     // 日志要如实记录「实际用的是默认模型」，且必须是那个具体模型——

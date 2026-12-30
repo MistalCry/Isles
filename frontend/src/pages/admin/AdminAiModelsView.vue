@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Plus, Refresh } from '@element-plus/icons-vue'
+import SearchUsage from './SearchUsage.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import LoadingState from '@/components/LoadingState.vue'
@@ -47,9 +48,13 @@ function emptyForm(): ModelConfigPayload {
     toolCallEnabled: false,
     thinkingMode: 'REASONING_EFFORT',
     isDefault: false,
+    isVisionDefault: false,
+    nativeSearch: false,
+    isSearchDefault: false,
+    searchStrategy: 'turbo',
     enabled: true,
     timeoutSeconds: 60,
-    maxTokens: 2048,
+    maxTokens: 8192,
   }
 }
 
@@ -86,6 +91,10 @@ function openEdit(model: AiModel): void {
     toolCallEnabled: Boolean(model.toolCallEnabled),
     thinkingMode: model.thinkingMode ?? 'REASONING_EFFORT',
     isDefault: model.isDefault,
+    isVisionDefault: Boolean(model.isVisionDefault),
+    nativeSearch: Boolean(model.nativeSearch),
+    isSearchDefault: Boolean(model.isSearchDefault),
+    searchStrategy: model.searchStrategy ?? 'turbo',
     enabled: model.enabled,
     timeoutSeconds: model.timeoutSeconds ?? 60,
     maxTokens: model.maxTokens ?? 2048,
@@ -111,6 +120,8 @@ async function save(): Promise<void> {
   try {
     const payload: ModelConfigPayload = {
       ...form.value,
+      isSearchDefault: Boolean(form.value.enabled && form.value.nativeSearch && form.value.isSearchDefault),
+      isVisionDefault: Boolean(form.value.enabled && form.value.visionEnabled && form.value.isVisionDefault),
       name: form.value.name.trim(),
       baseUrl: form.value.baseUrl.trim(),
       model: form.value.model.trim(),
@@ -211,6 +222,7 @@ onMounted(load)
       </div>
     </header>
 
+    <SearchUsage :models="models" />
     <LoadingState v-if="loading && models.length === 0" :rows="3" :tip="t('admin.models.loading')" />
     <ErrorState v-else-if="error" :message="error" @retry="load" />
     <EmptyState
@@ -228,6 +240,10 @@ onMounted(load)
           <div>
             <p class="model-card__name">
               {{ model.name }}
+              <el-tag v-if="model.nativeSearch" size="small" effect="plain">
+                {{ t(model.isSearchDefault ? 'admin.search.def' : 'admin.search.native') }} · {{ model.searchStrategy }}
+              </el-tag>
+              <el-tag v-if="model.isVisionDefault" size="small" effect="plain">{{ t('admin.models.visionDefault') }}</el-tag>
               <el-tag v-if="model.isDefault" size="small" type="success" effect="plain">{{ t('admin.aiModels.default') }}</el-tag>
               <el-tag v-if="!model.enabled" size="small" type="info" effect="plain">{{ t('admin.aiModels.disabled') }}</el-tag>
             </p>
@@ -294,6 +310,25 @@ onMounted(load)
             <el-switch v-model="form.reasoningEnabled" />
           </el-form-item>
         </div>
+        <el-form-item :label="t('admin.search.native')">
+          <el-switch v-model="form.nativeSearch" />
+          <p class="form-hint">{{ t('admin.search.hint') }}</p>
+        </el-form-item>
+        <div v-if="form.nativeSearch" class="form-row">
+          <el-form-item :label="t('admin.search.strategy')">
+            <el-select v-model="form.searchStrategy">
+              <el-option label="Turbo" value="turbo" />
+              <el-option label="Max" value="max" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="form.enabled" :label="t('admin.search.def')">
+            <el-switch v-model="form.isSearchDefault" />
+          </el-form-item>
+        </div>
+        <el-form-item v-if="form.enabled && form.visionEnabled" :label="t('admin.models.visionDefault')">
+          <el-switch v-model="form.isVisionDefault" />
+          <p class="form-hint">{{ t('admin.models.visionDefaultHint') }}</p>
+        </el-form-item>
         <el-form-item :label="t('admin.models.toolCall')">
           <el-switch v-model="form.toolCallEnabled" class="tool-call-switch" />
           <p class="form-hint">{{ t('admin.models.toolCallHint') }}</p>

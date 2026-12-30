@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref } from 'vue'
+import { SYSTEM_ROLE_NAMES, isBoardAdminRole } from '@/utils/channelPermissions'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRequestSeq } from '@/composables/useRequestSeq'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { manageApi } from '@/api'
@@ -48,6 +50,10 @@ const keyword = ref('')
 const page = ref(1)
 const total = ref(0)
 const mutingIds = ref<Set<string>>(new Set())
+const memberRequests = useRequestSeq()
+const now = ref(Date.now())
+const clock = window.setInterval(() => { now.value = Date.now() }, 1000)
+onBeforeUnmount(() => window.clearInterval(clock))
 
 const hasMore = computed(() => members.value.length < total.value)
 const mutedDurations = [
@@ -58,6 +64,7 @@ const mutedDurations = [
 ]
 
 async function load(reset = false): Promise<void> {
+  const seq = memberRequests.next()
   if (reset) {
     page.value = 1
     members.value = []
@@ -70,12 +77,15 @@ async function load(reset = false): Promise<void> {
       page: page.value,
       size: props.pageSize,
     })
+    if (!memberRequests.isLatest(seq)) return
     members.value = reset ? result.items : [...members.value, ...result.items]
     total.value = result.total ?? members.value.length
   } catch (err) {
+    if (!memberRequests.isLatest(seq)) return
+    if (!reset) page.value--
     error.value = resolveErrorMessage(err, t('mention.loadFailed'))
   } finally {
-    loading.value = false
+    if (memberRequests.isLatest(seq)) loading.value = false
   }
 }
 
@@ -94,12 +104,11 @@ function memberName(member: ChannelMemberItem): string {
 }
 
 function isMuted(member: ChannelMemberItem): boolean {
-  if (member.status === 'MUTED') return true
-  return Boolean(member.mutedUntil && new Date(member.mutedUntil).getTime() > Date.now())
+  return member.mutedUntil ? Date.parse(member.mutedUntil) > now.value : member.status === 'MUTED'
 }
 
 function isOwnerRow(member: ChannelMemberItem): boolean {
-  return member.roleName === t('channel.role.owner')
+  return member.roleName === SYSTEM_ROLE_NAMES.owner
 }
 
 async function assignRole(member: ChannelMemberItem, roleId: string): Promise<void> {
@@ -243,7 +252,7 @@ defineExpose({ reload: () => load(true) })
                   v-for="role in roles"
                   :key="role.id"
                   :command="role.id"
-                  :disabled="role.id === member.roleId || isOwnerRow(member)"
+                  :disabled="role.id === member.roleId || isOwnerRow(member) || role.name === SYSTEM_ROLE_NAMES.owner || (isBoardAdminRole(role) && !role.scopeBoardId)"
                 >
                   {{ role.name }}
                 </el-dropdown-item>

@@ -19,6 +19,15 @@ class ApiKeyCipherTest {
     }
 
     @Test
+    void should_check_production_secret_length_in_utf8_bytes() {
+        assertThatThrownBy(() -> new ApiKeyCipher("a".repeat(31), true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("AI_API_KEY_SECRET");
+        assertThat(new ApiKeyCipher("密".repeat(10) + "ab", true).enabled()).isTrue();
+        assertThat(new ApiKeyCipher("dev-only", false).enabled()).isTrue();
+    }
+
+    @Test
     void should_allow_plaintext_fallback_in_development() {
         ApiKeyCipher cipher = new ApiKeyCipher("", false);
 
@@ -28,7 +37,7 @@ class ApiKeyCipherTest {
 
     @Test
     void should_encrypt_and_decrypt_with_configured_secret() {
-        ApiKeyCipher cipher = new ApiKeyCipher("unit-test-secret", true);
+        ApiKeyCipher cipher = new ApiKeyCipher("unit-test-secret".repeat(2), true);
 
         String encrypted = cipher.encrypt("sk-test");
 
@@ -39,7 +48,7 @@ class ApiKeyCipherTest {
 
     @Test
     void should_keep_legacy_plaintext_readable() {
-        ApiKeyCipher cipher = new ApiKeyCipher("unit-test-secret", true);
+        ApiKeyCipher cipher = new ApiKeyCipher("unit-test-secret".repeat(2), true);
 
         assertThat(cipher.decrypt("sk-legacy-plain")).isEqualTo("sk-legacy-plain");
     }

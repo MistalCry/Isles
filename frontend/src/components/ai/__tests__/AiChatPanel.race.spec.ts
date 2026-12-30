@@ -117,6 +117,17 @@ beforeEach(() => {
 })
 
 describe('AiChatPanel 切会话竞态', () => {
+  it('切换到没有会话的频道后，旧消息列表不得写回', async () => {
+    const wrapper = await mountPanel()
+    mocks.listConversations.mockResolvedValueOnce({ items: [], nextCursor: null })
+    await wrapper.setProps({ scope: 'CHANNEL', channelId: 'another' })
+    await flushPromises()
+    messageCalls.c1.resolve(messagesOf('c1'))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('c1 的消息')
+    wrapper.unmount()
+  })
+
   it('先点 B 再回来 A 的响应，不会覆盖 B 的消息', async () => {
     const wrapper = await mountPanel()
     // 挂载时会自动选中第一个会话 c1，请求悬着

@@ -10,9 +10,8 @@ import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Link, Picture, VideoCamera } from '@element-plus/icons-vue'
-import { IMAGE_ACCEPT, VIDEO_ACCEPT } from '@/constants/app'
-import { mediaApi } from '@/api'
-import { resolveErrorMessage } from '@/api/client'
+import { IMAGE_ACCEPT, VIDEO_ACCEPT, MAX_MEDIA_COUNT } from '@/constants/app'
+import { useMediaBatch } from '@/composables/useMediaBatch'
 
 const { t } = useI18n()
 
@@ -22,18 +21,21 @@ const props = withDefaults(
     placeholder?: string
     minHeight?: number
     maxLength?: number
+    attachmentCount?: number
     disabled?: boolean
   }>(),
   {
     placeholder: '',
     minHeight: 240,
     maxLength: 50_000,
+    attachmentCount: 0,
     disabled: false,
   },
 )
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
+  busy: [value: boolean]
 }>()
 
 const editorRef = ref<HTMLElement>()
@@ -41,7 +43,24 @@ const fileInput = ref<HTMLInputElement>()
 const videoInput = ref<HTMLInputElement>()
 /** 打开系统文件框后选区会丢失，这里先存一份 Range，插入前再恢复 */
 const savedRange = ref<Range | null>(null)
-const uploading = ref(false)
+const { uploading, pending, failedUpload, uploadPercent, handleFiles, retryUpload, resetUploads } = useMediaBatch(
+  () => mediaCount() + props.attachmentCount,
+  (uploaded, file) => {
+    if (!editorRef.value) return
+    const node = document.createElement(uploaded.type === 'VIDEO' ? 'video' : 'img')
+    node.setAttribute('src', uploaded.url)
+    if (uploaded.type === 'VIDEO') {
+      node.setAttribute('controls', 'controls')
+      node.setAttribute('preload', 'metadata')
+      node.setAttribute('width', '480')
+    } else {
+      node.setAttribute('alt', file.name.replace(/\.[^.]+$/, '') || t('common.image'))
+    }
+    insertNodeAtCaret(node)
+  },
+  () => props.disabled,
+)
+watch(pending, value => emit('busy', value), { flush: 'sync' })
 const focused = ref(false)
 const activeMarks = ref<Record<string, boolean>>({})
 
@@ -139,7 +158,11 @@ function captureSelection(): void {
 function restoreSelection(): void {
   editorRef.value?.focus()
   const selection = window.getSelection()
-  if (!selection || !savedRange.value) return
+  if (!selection) return
+  if (!savedRange.value || !editorRef.value?.contains(savedRange.value.commonAncestorContainer)) {
+    selection.removeAllRanges()
+    return
+  }
   selection.removeAllRanges()
   selection.addRange(savedRange.value)
 }
@@ -160,6 +183,7 @@ function insertNodeAtCaret(node: Node): void {
   range.collapse(true)
   selection.removeAllRanges()
   selection.addRange(range)
+  savedRange.value = range.cloneRange()
   syncFromDom()
 }
 
@@ -168,52 +192,12 @@ function mediaCount(): number {
 }
 
 function triggerMediaPick(kind: 'image' | 'video'): void {
-  if (props.disabled || uploading.value) return
+  if (props.disabled || pending.value) return
   captureSelection()
   if (kind === 'video') {
     videoInput.value?.click()
   } else {
     fileInput.value?.click()
-  }
-}
-
-async function handleMediaPick(event: Event, kind: 'image' | 'video'): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  if (files.length === 0) return
-  uploading.value = true
-  try {
-    for (const file of files) {
-      const invalid = mediaApi.validateMediaFile(file)
-      if (invalid) {
-        ElMessage.warning(invalid)
-        continue
-      }
-      if (mediaApi.isPreviewUnsupported(file)) {
-        ElMessage.info(t('media.heicNoPreview'))
-      }
-      const before = mediaCount()
-      const uploaded = await mediaApi.uploadMedia(file)
-      const node = document.createElement(kind === 'video' ? 'video' : 'img')
-      if (kind === 'video') {
-        node.setAttribute('src', uploaded.url)
-        node.setAttribute('controls', 'controls')
-        node.setAttribute('preload', 'metadata')
-        node.setAttribute('width', '480')
-      } else {
-        node.setAttribute('src', uploaded.url)
-        node.setAttribute('alt', file.name.replace(/\.[^.]+$/, '') || t('common.image'))
-      }
-      insertNodeAtCaret(node)
-      if (mediaCount() <= before) {
-        ElMessage.warning(t('editor.insertFailed'))
-      }
-    }
-  } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, kind === 'video' ? t('editor.videoUploadFailed') : t('editor.imageUploadFailed')))
-  } finally {
-    uploading.value = false
   }
 }
 
@@ -248,6 +232,10 @@ function handlePaste(event: ClipboardEvent): void {
       }
     }
     walk(template.content)
+    const available = Math.max(0, MAX_MEDIA_COUNT - props.attachmentCount - mediaCount())
+    const excess = [...template.content.querySelectorAll('img')].slice(available)
+    if (excess.length) ElMessage.warning(t('comment.mediaLimit', { n: MAX_MEDIA_COUNT }))
+    excess.forEach(image => image.remove())
     document.execCommand('insertHTML', false, template.innerHTML)
   } else {
     document.execCommand('insertText', false, text)
@@ -312,7 +300,7 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
         type="button"
         class="rich-editor__btn"
         :title="uploading ? t('common.uploading') : t('editor.insertImage')"
-        :disabled="disabled || uploading"
+        :disabled="disabled || pending"
         @mousedown.prevent
         @click="triggerMediaPick('image')"
       >
@@ -322,7 +310,7 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
         type="button"
         class="rich-editor__btn"
         :title="t('editor.insertVideo')"
-        :disabled="disabled || uploading"
+        :disabled="disabled || pending"
         @mousedown.prevent
         @click="triggerMediaPick('video')"
       >
@@ -338,11 +326,12 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
       ref="editorRef"
       class="rich-editor__content"
       :style="{ minHeight: `${minHeight}px` }"
-      :contenteditable="!disabled"
+      :contenteditable="!disabled && !pending"
       role="textbox"
       aria-multiline="true"
       :aria-label="resolvedPlaceholder"
       spellcheck="false"
+      @drop.prevent
       @input="syncFromDom"
       @blur="focused = false; syncFromDom()"
       @focus="focused = true"
@@ -352,6 +341,13 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
     />
     <p v-if="isEmpty" class="rich-editor__placeholder">{{ resolvedPlaceholder }}</p>
 
+    <div v-if="pending" class="rich-editor__footer" role="status">
+      <span v-if="uploading">{{ t('media.uploadPercent', { percent: uploadPercent }) }}</span>
+      <template v-if="failedUpload">
+        <button type="button" @click="retryUpload">{{ t('media.uploadRetry') }}</button>
+        <button type="button" @click="resetUploads">{{ t('media.discardPending') }}</button>
+      </template>
+    </div>
     <div class="rich-editor__footer">
       <span class="muted">{{ t('editor.hint') }}</span>
       <span class="muted">{{ plainText.length }} / {{ maxLength }}</span>
@@ -363,7 +359,7 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
       :accept="IMAGE_ACCEPT"
       multiple
       class="visually-hidden"
-      @change="handleMediaPick($event, 'image')"
+      @change="handleFiles"
     />
     <input
       ref="videoInput"
@@ -371,7 +367,7 @@ defineExpose({ insertText, focus: () => editorRef.value?.focus() })
       :accept="VIDEO_ACCEPT"
       multiple
       class="visually-hidden"
-      @change="handleMediaPick($event, 'video')"
+      @change="handleFiles"
     />
   </div>
 </template>

@@ -315,7 +315,7 @@ const activeImage = computed(() => images.value[activeImageIndex.value] ?? null)
   align-items: center;
   padding: 2px 8px;
   color: #fff;
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
   background: rgba(10, 24, 31, 0.6);
   border-radius: var(--isles-radius-pill);
   pointer-events: none;

@@ -17,7 +17,8 @@ public interface ChannelViewLogMapper extends BaseMapper<ChannelViewLog> {
 
     @Select("""
             SELECT COUNT(*) FROM channel_view_logs
-            WHERE channel_id = #{channelId} AND created_at >= #{from} AND created_at < #{to}
+            WHERE channel_id = #{channelId} AND post_id IS NOT NULL
+              AND created_at >= #{from} AND created_at < #{to}
             """)
     Long countViews(@Param("channelId") String channelId,
                     @Param("from") LocalDateTime from,
@@ -25,7 +26,8 @@ public interface ChannelViewLogMapper extends BaseMapper<ChannelViewLog> {
 
     @Select("""
             SELECT COUNT(DISTINCT user_id) FROM channel_view_logs
-            WHERE channel_id = #{channelId} AND created_at >= #{from} AND created_at < #{to}
+            WHERE channel_id = #{channelId} AND post_id IS NULL
+              AND created_at >= #{from} AND created_at < #{to}
             """)
     Long countDistinctViewers(@Param("channelId") String channelId,
                               @Param("from") LocalDateTime from,

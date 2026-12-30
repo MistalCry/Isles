@@ -14,6 +14,10 @@ import java.util.List;
 @Mapper
 public interface JoinRequestMapper extends BaseMapper<JoinRequest> {
 
+    /** 同一申请的通过与拒绝串行，避免重复入群、重复通知或覆盖已处理状态。 */
+    @Select("SELECT * FROM join_requests WHERE id = #{id} FOR UPDATE")
+    JoinRequest selectForReview(@Param("id") String id);
+
     /**
      * 加入审批列表（按状态筛选，ULID 游标分页）。
      */

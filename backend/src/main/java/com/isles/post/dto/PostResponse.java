@@ -31,6 +31,7 @@ public record PostResponse(
         String coverUrl,
         List<MediaItem> media,
         long viewCount,
+        long recordedViewCount,
         long likeCount,
         long commentCount,
         long shareCount,
@@ -41,5 +42,18 @@ public record PostResponse(
         Instant createdAt,
         TopCommentResponse topComment,
         boolean isAiGenerated,
-        boolean authorIsAgent) {
+        boolean authorIsAgent,
+        /** 作者最近一次实际编辑时间（V22）；未编辑过为 null。 */
+        Instant editedAt,
+        /** 内容版本号（V22）：编辑时随 PATCH 回传，冲突返回 409。 */
+        int contentVersion,
+        /** 作者手动引用（V22）：不可见引用只返回 id + available=false。 */
+        List<PostReferenceResponse> references,
+        /** 系统追加的后续帖引用（V23）：时间倒序，独立于人工引用，不可见仅 id+available=false。 */
+        List<PostReferenceResponse> followUpReferences) {
+
+    public PostResponse {
+        references = references == null ? List.of() : List.copyOf(references);
+        followUpReferences = followUpReferences == null ? List.of() : List.copyOf(followUpReferences);
+    }
 }

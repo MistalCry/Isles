@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 
 // 举报页的状态列是 D1/D2 修复后的对外表现：后端统一为 PENDING/ACCEPTED/REJECTED，
 // 页面必须把三个枚举都映射成中文标签，且未知值不能渲染成空白。
+// 本文件加载完整 Element Plus，由插件注册 v-loading。
+config.global.directives = {}
+
 const mocks = vi.hoisted(() => ({
   identity: { value: null as unknown },
   listAdminReports: vi.fn(),

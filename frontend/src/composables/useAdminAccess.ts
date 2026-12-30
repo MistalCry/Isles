@@ -10,18 +10,26 @@ import { getAdminIdentity, type AdminIdentity } from '@/pages/admin/adminApi'
 const identity = ref<AdminIdentity | null>(null)
 const loaded = ref(false)
 let pending: Promise<void> | null = null
+let generation = 0
 
 async function ensure(force = false): Promise<void> {
   if (loaded.value && !force) return
   if (pending) return pending
+  const ticket = generation
   pending = (async () => {
     try {
-      identity.value = await getAdminIdentity()
+      const result = await getAdminIdentity()
+      if (ticket === generation) {
+        identity.value = result
+        loaded.value = true
+      }
     } catch {
-      identity.value = null
+      if (ticket === generation) {
+        identity.value = null
+        loaded.value = false
+      }
     } finally {
-      loaded.value = true
-      pending = null
+      if (ticket === generation) pending = null
     }
   })()
   return pending
@@ -29,6 +37,7 @@ async function ensure(force = false): Promise<void> {
 
 /** 退出登录时清空，避免换账号后仍显示后台入口 */
 function reset(): void {
+  generation++
   identity.value = null
   loaded.value = false
   pending = null

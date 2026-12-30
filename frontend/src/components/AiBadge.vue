@@ -50,12 +50,12 @@ const tip = computed(() => (props.kind === 'agent' ? t('ai.badge.agentTip') : t(
 .ai-badge--sm {
   height: 16px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .ai-badge--md {
   height: 20px;
   padding: 0 6px;
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
 }
 </style>

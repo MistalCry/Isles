@@ -42,6 +42,24 @@ class PenaltyServiceTest {
     }
 
     @Test
+    void cannotBanOwnAccountViaGenericPenaltyEndpoint() {
+        assertThatThrownBy(() -> service.create("admin-1",
+                new PenaltyDtos.CreatePenaltyRequest("BAN", "测试", 1, null), "admin-1"))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
+                        .isEqualTo(ErrorCode.BUSINESS_RULE_VIOLATION));
+    }
+
+    @Test
+    void expiryUsesOneCutoffAndRestoresBeforeClosingRecords() {
+        service.expirePenalties();
+        var cutoff = org.mockito.ArgumentCaptor.forClass(LocalDateTime.class);
+        var order = org.mockito.Mockito.inOrder(penaltyMapper);
+        order.verify(penaltyMapper).restoreExpiredBans(eq(null), cutoff.capture());
+        order.verify(penaltyMapper).expireDue(cutoff.getValue());
+    }
+
+    @Test
     void should_ban_user_and_sync_status() {
         when(userMapper.selectById("user-1")).thenReturn(user("user-1"));
         when(penaltyMapper.countActive("user-1", "BAN")).thenReturn(0L);

@@ -1,9 +1,8 @@
 import { t } from '@/i18n'
 import axios, { type AxiosError, type AxiosInstance, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
-import { pinia } from '@/stores'
 import type { ApiErrorEnvelope } from '@/types/models'
-import { getAccessToken } from './token'
+import { getAccessToken, getSessionVersion, refreshCurrentSession } from './token'
 
 /** 统一业务错误：页面据此渲染错误态，拦截器据此提示。 */
 export class AppError extends Error {
@@ -38,12 +37,13 @@ declare module 'axios' {
     silent?: boolean
     /** 内部标记：401 刷新后是否已重试过一次 */
     retried?: boolean
+    sessionVersion?: number
   }
 }
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/api/v1'
 const NETWORK_ERROR_MESSAGE = t('error.network')
-const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/refresh']
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout']
 
 const STATUS_MESSAGES: Record<number, string> = {
   400: t('error.badRequest'),
@@ -111,22 +111,12 @@ export function resolveErrorMessage(error: unknown, fallback = t('error.generic'
   return fallback
 }
 
-let refreshPromise: Promise<string | null> | null = null
-
-/** 单飞刷新：并发 401 只触发一次 /auth/refresh，避免刷新令牌竞态。 */
-function refreshAccessTokenOnce(): Promise<string | null> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const { useAuthStore } = await import('@/stores/auth')
-        const auth = useAuthStore(pinia)
-        return await auth.refresh()
-      } finally {
-        refreshPromise = null
-      }
-    })()
-  }
-  return refreshPromise
+/** Axios 与 SSE 共用认证 store 中的刷新请求。旧账号的请求不能在新账号下重放。 */
+export async function refreshForRetry(session: number, authorization: unknown): Promise<string | null> {
+  const current = getAccessToken()
+  if (session !== getSessionVersion() || !current || !authorization) return null
+  if (authorization !== `Bearer ${current}`) return current
+  return refreshCurrentSession()
 }
 
 function attachToken(config: InternalAxiosRequestConfig): void {
@@ -144,6 +134,10 @@ function createHttp(): AxiosInstance {
   })
 
   instance.interceptors.request.use((config) => {
+    if (config.sessionVersion !== undefined && config.sessionVersion !== getSessionVersion()) {
+      throw new axios.CanceledError('Session changed')
+    }
+    config.sessionVersion = getSessionVersion()
     attachToken(config)
     return config
   })
@@ -156,25 +150,22 @@ function createHttp(): AxiosInstance {
       const url = config?.url ?? ''
       const isAuthEndpoint = AUTH_ENDPOINTS.some((endpoint) => url.includes(endpoint))
 
-      if (status === 401 && config && !config.retried && !isAuthEndpoint) {
+      if (status === 401 && config?.sessionVersion !== undefined && !config.retried && !isAuthEndpoint) {
         config.retried = true
-        try {
-          const token = await refreshAccessTokenOnce()
-          if (token) {
-            config.headers.Authorization = `Bearer ${token}`
-            return instance.request(config)
-          }
-        } catch {
-          // 刷新失败：清理会话，按普通错误继续提示
-        }
-        try {
-          const { useAuthStore } = await import('@/stores/auth')
-          useAuthStore(pinia).clearSession()
-        } catch {
-          // store 尚未初始化（启动阶段）时忽略，避免错误处理自身抛异常
+        const token = await refreshForRetry(config.sessionVersion, config.headers.Authorization)
+        if (token) {
+          return instance.request(config)
         }
       }
 
+      // 下载接口的业务错误也是 JSON 信封，axios 会按成功响应的 blob 配置读取它。
+      if (error.response?.data instanceof Blob && error.response.data.type.includes('json')) {
+        try {
+          error.response.data = JSON.parse(await error.response.data.text())
+        } catch {
+          // 代理返回的内容不完整时按 HTTP 状态提示。
+        }
+      }
       const appError = toAppError(error)
       if (!config?.silent) {
         showError(appError.message)

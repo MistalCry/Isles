@@ -12,6 +12,7 @@ import {
   createVoiceRoom,
   getVoiceRoom,
   joinVoiceRoom,
+  leaveVoiceRoom,
   listOpenVoiceRooms,
   releaseVoiceSeat,
   setSeatMuted,
@@ -61,6 +62,7 @@ interface Peer {
 const peers = new Map<string, Peer>()
 const unsubscribers: Array<() => void> = []
 const signalingReady = ref(false)
+let disposed = false
 
 const mySeat = computed<VoiceSeat | null>(() => {
   if (!room.value || !myId.value) return null
@@ -71,7 +73,7 @@ const isOwner = computed(() => {
   if (!room.value || !myId.value) return false
   return room.value.ownerId === myId.value
 })
-/** 在麦上的人（契约里没有听众列表，mesh 只在麦位之间建连） */
+/** 快照只有说话人，听众会主动向说话人协商接收音频。 */
 const speakers = computed(() => (room.value?.seats ?? []).filter((seat) => Boolean(seat.userId)))
 
 /** 固定 id 比较决定谁发 offer，避免双方同时 offer 造成 glare */
@@ -80,7 +82,7 @@ function isInitiator(peerId: string): boolean {
 }
 
 function sendSignal(to: string, type: 'offer' | 'answer' | 'ice' | 'renegotiate', payload: unknown): void {
-  if (!room.value) return
+  if (disposed || !room.value) return
   realtime.publish(`/app/voice/${room.value.id}/signal`, { to, type, payload })
 }
 
@@ -96,11 +98,16 @@ function ensurePeer(peerId: string): Peer {
   const peer: Peer = { pc, audio }
 
   const stream = localStream.value
-  if (stream) {
+  if (seated.value && stream) {
     for (const track of stream.getAudioTracks()) pc.addTrack(track, stream)
+  } else {
+    pc.addTransceiver('audio', { direction: 'recvonly' })
   }
   pc.onicecandidate = (event) => {
     if (event.candidate) sendSignal(peerId, 'ice', { candidate: event.candidate.toJSON() })
+  }
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' && peers.get(peerId)?.pc === pc) dropPeer(peerId)
   }
   pc.ontrack = (event) => {
     audio.srcObject = event.streams[0] ?? new MediaStream([event.track])
@@ -130,6 +137,7 @@ async function callPeer(peerId: string): Promise<void> {
  * `{ id, type: 'VOICE_SIGNAL', ts, version, data: { roomId, from, data } }`。
  */
 async function handleSignal(message: unknown): Promise<void> {
+  if (disposed || !room.value) return
   const envelope = (message ?? {}) as Record<string, unknown>
   const data = (envelope.data ?? envelope) as Record<string, unknown>
   const from = String(data.from ?? '')
@@ -137,7 +145,7 @@ async function handleSignal(message: unknown): Promise<void> {
   const to = String(inner.to ?? '')
   const type = String(inner.type ?? '')
   const payload = (inner.payload ?? {}) as Record<string, unknown>
-  if (!from || from === myId.value) return
+  if (!from || from === myId.value || (data.roomId && data.roomId !== room.value.id)) return
   if (to && to !== myId.value) return
   try {
     if (type === 'offer') {
@@ -186,21 +194,26 @@ async function refreshRoom(): Promise<void> {
       return
     }
     room.value = next
+    if (!seatBusy.value && !mySeat.value && localStream.value) stopMicrophone()
+    if (mySeat.value?.muted) setLocalMute(true)
     void reconcilePeers()
   } catch {
     // 刷新失败保留当前快照
   }
 }
 
-/** 麦位变化时对齐连接：新上麦的建连、下麦的拆掉 */
+/** 说话人需保留听众发起的连接，听众之间则无须建连。 */
 async function reconcilePeers(): Promise<void> {
+  if (disposed || !room.value || !signalingReady.value) return
   const ids = speakers.value.map((seat) => seat.userId as string).filter((id) => id && id !== myId.value)
   for (const peerId of [...peers.keys()]) {
-    if (!ids.includes(peerId)) dropPeer(peerId)
+    if (!seated.value && !ids.includes(peerId)) dropPeer(peerId)
   }
   for (const peerId of ids) {
-    if (!peers.has(peerId) && isInitiator(peerId)) {
-      await callPeer(peerId).catch(() => undefined)
+    if (disposed || !room.value) return
+    if (!peers.has(peerId)) {
+      if (isInitiator(peerId)) await callPeer(peerId).catch(() => dropPeer(peerId))
+      else if (!seated.value) sendSignal(peerId, 'renegotiate', {})
     }
   }
 }
@@ -244,7 +257,24 @@ function unsubscribeAll(): void {
   }
 }
 
-async function ensureLocalStream(): Promise<boolean> {
+function setLocalMute(value: boolean): void {
+  muted.value = value
+  for (const track of localStream.value?.getAudioTracks() ?? []) track.enabled = !value
+}
+
+function stopMicrophone(): void {
+  for (const track of localStream.value?.getTracks() ?? []) track.stop()
+  for (const { pc } of peers.values()) {
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind === 'audio') pc.removeTrack(sender)
+    }
+  }
+  localStream.value = null
+  micReady.value = false
+  muted.value = false
+}
+
+async function ensureLocalStream(roomId: string): Promise<boolean> {
   if (localStream.value) return true
   if (!navigator.mediaDevices?.getUserMedia) {
     ElMessage.error(t('voice.micUnsupported'))
@@ -252,6 +282,12 @@ async function ensureLocalStream(): Promise<boolean> {
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+    if (disposed || room.value?.id !== roomId) {
+      for (const track of stream.getTracks()) track.stop()
+      return false
+    }
+    // 抢麦成功之前禁止发送音频，避免等待接口期间的信令把本地声音带出去。
+    for (const track of stream.getAudioTracks()) track.enabled = false
     localStream.value = stream
     micReady.value = true
     return true
@@ -262,7 +298,11 @@ async function ensureLocalStream(): Promise<boolean> {
 }
 
 async function enterRoom(target: VoiceRoom): Promise<void> {
-  const joined = await joinVoiceRoom(target.id).catch(() => null)
+  const joined = await joinVoiceRoom(target.id)
+  if (disposed) {
+    await leaveVoiceRoom(target.id).catch(() => undefined)
+    return
+  }
   room.value = joined ?? target
   subscribeRoom(target.id)
   startPolling()
@@ -282,6 +322,7 @@ async function load(): Promise<void> {
   error.value = null
   try {
     const rooms = await listOpenVoiceRooms(channelId.value)
+    if (disposed) return
     if (rooms.length > 0) {
       await enterRoom(rooms[0])
     } else {
@@ -315,22 +356,32 @@ async function createRoom(): Promise<void> {
 }
 
 async function takeSeat(seat: VoiceSeat): Promise<void> {
-  if (!room.value) return
+  if (!room.value || seatBusy.value) return
   if (!myId.value) {
     void router.push({ name: 'login', query: { redirect: route.fullPath } })
     return
   }
-  const micOk = await ensureLocalStream()
-  if (!micOk) return
+  const id = room.value.id
   seatBusy.value = true
   try {
-    const updated = await takeVoiceSeat(room.value.id, seat.index)
-    if (updated) room.value = updated
+    if (!await ensureLocalStream(id)) return
+    const updated = await takeVoiceSeat(id, seat.index)
+    if (disposed || room.value?.id !== id) {
+      await releaseVoiceSeat(id).catch(() => undefined)
+      await leaveVoiceRoom(id).catch(() => undefined)
+      return
+    }
+    roomSeq.invalidate()
+    if (!updated) throw new Error(t('voice.seatFailed'))
+    room.value = updated
+    if (!mySeat.value) throw new Error(t('voice.seatFailed'))
+    setLocalMute(muted.value || Boolean(mySeat.value.muted))
     // 先按最新麦位把连接建起来，再补音轨（否则「先建连、后上麦」的一侧没有对端）
     await reconcilePeers()
     await syncTracksAndRenegotiate()
     ElMessage.success(t('voice.seated'))
   } catch (cause) {
+    if (!seated.value) stopMicrophone()
     ElMessage.error(resolveErrorMessage(cause, t('voice.seatFailed')))
   } finally {
     seatBusy.value = false
@@ -338,14 +389,15 @@ async function takeSeat(seat: VoiceSeat): Promise<void> {
 }
 
 async function leaveSeat(): Promise<void> {
-  if (!room.value) return
+  if (!room.value || seatBusy.value) return
   seatBusy.value = true
+  stopMicrophone()
   try {
     const updated = await releaseVoiceSeat(room.value.id)
+    if (disposed || !room.value) return
+    roomSeq.invalidate()
     if (updated) room.value = updated
-    muted.value = false
     await reconcilePeers()
-    await syncTracksAndRenegotiate()
     ElMessage.success(t('voice.leftSeat'))
   } catch (cause) {
     ElMessage.error(resolveErrorMessage(cause, t('voice.seatFailed')))
@@ -355,7 +407,7 @@ async function leaveSeat(): Promise<void> {
 }
 
 /**
- * 上/下麦后本地音轨变化：给已有连接补轨道并重新协商。
+ * 上麦后本地音轨变化：给已有连接补轨道并重新协商。
  *
  * <p>只有 initiator 能发 offer（避免双方同时 offer 造成 glare），
  * 非 initiator 一侧补完轨道后发 `renegotiate` 请对端重新协商——
@@ -365,10 +417,11 @@ async function syncTracksAndRenegotiate(): Promise<void> {
   const stream = localStream.value
   if (!stream) return
   for (const [peerId, { pc }] of peers) {
+    if (disposed || !seated.value || stream !== localStream.value) return
     const senders = pc.getSenders()
-    for (const track of stream.getAudioTracks()) {
-      if (!senders.some((sender) => sender.track === track)) pc.addTrack(track, stream)
-    }
+    const added = stream.getAudioTracks().filter(track => !senders.some(sender => sender.track === track))
+    if (!added.length) continue
+    for (const track of added) pc.addTrack(track, stream)
     if (isInitiator(peerId)) await callPeer(peerId).catch(() => undefined)
     else sendSignal(peerId, 'renegotiate', {})
   }
@@ -378,10 +431,7 @@ async function toggleMute(): Promise<void> {
   const seat = mySeat.value
   if (!room.value || !seat) return
   const next = !muted.value
-  muted.value = next
-  for (const track of localStream.value?.getAudioTracks() ?? []) {
-    track.enabled = !next
-  }
+  setLocalMute(next)
   try {
     await setSeatMuted(room.value.id, seat.index, next)
   } catch {
@@ -414,10 +464,7 @@ async function exitRoom(): Promise<void> {
   }
   leaving.value = true
   try {
-    // 契约里没有「退出房间」接口：下麦 + 断开本地连接即可
-    if (mySeat.value) await releaseVoiceSeat(room.value.id).catch(() => undefined)
-    cleanup()
-    room.value = null
+    await leaveCurrentRoom()
     backToChannel()
   } finally {
     leaving.value = false
@@ -428,19 +475,29 @@ function backToChannel(): void {
   void router.push({ name: 'channel', params: { id: channelId.value } })
 }
 
+async function leaveCurrentRoom(): Promise<void> {
+  const id = room.value?.id
+  const wasSeated = seated.value
+  cleanup()
+  room.value = null
+  if (!id) return
+  if (wasSeated) await releaseVoiceSeat(id).catch(() => undefined)
+  await leaveVoiceRoom(id).catch(() => undefined)
+}
+
 function cleanup(): void {
+  roomSeq.invalidate()
   unsubscribeAll()
   for (const peerId of [...peers.keys()]) dropPeer(peerId)
-  for (const track of localStream.value?.getTracks() ?? []) track.stop()
-  localStream.value = null
-  micReady.value = false
-  muted.value = false
+  stopMicrophone()
 }
 
 watch(
   () => realtime.connected,
   (connected) => {
     signalingReady.value = connected
+    if (connected) void reconcilePeers()
+    else for (const id of [...peers.keys()]) dropPeer(id)
   },
   { immediate: true },
 )
@@ -448,11 +505,12 @@ watch(
 onMounted(async () => {
   realtime.connect()
   await loadChannel()
-  await load()
+  if (!disposed) await load()
 })
 
 onBeforeUnmount(() => {
-  cleanup()
+  disposed = true
+  void leaveCurrentRoom()
 })
 </script>
 
@@ -632,7 +690,7 @@ onBeforeUnmount(() => {
   top: 6px;
   left: 8px;
   color: var(--isles-text-muted);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .voice-seat__mic {

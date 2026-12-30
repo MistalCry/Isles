@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
+import { formStubs } from '@/test/formStubs'
+
+Object.assign(config.global.stubs!, formStubs)
 
 /**
  * 回归：编辑模型并保存时，toolCallEnabled 必须原样回传。
@@ -77,7 +80,7 @@ describe('AdminAiModelsView 工具调用开关', () => {
     await buttonByText(wrapper, '编辑').trigger('click')
     await flushPromises()
 
-    // el-form-item 在测试里是未解析的自定义元素，label 只存在于 props，
+    // el-form-item 测试桩不渲染 label 文本，
     // 因此这里断言「说明文案」与开关本身，而不是标签文字。
     expect(wrapper.text()).toContain('开启后模型可自行调用检索工具')
     // 工具调用开关有独立 class，避免和「启用/视觉/深度思考」混淆

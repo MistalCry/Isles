@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRequestSeq } from '@/composables/useRequestSeq'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { manageApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
@@ -17,25 +18,28 @@ const props = defineProps<{
   channelId: string
 }>()
 
-const actionOptions = [
-  { value: 'POST_CREATE', label: t('manage.logs.actionPostCreate') },
-  { value: 'POST_DELETE', label: t('manage.content.deleteTitle') },
-  { value: 'POST_PIN', label: t('post.pinned') },
-  { value: 'POST_UNPIN', label: t('manage.content.unpin') },
-  { value: 'POST_ESSENCE', label: t('post.feature') },
-  { value: 'POST_UNESSENCE', label: t('manage.content.unfeature') },
-  { value: 'COMMENT_DELETE', label: t('comment.deleteTitle') },
-  { value: 'MEMBER_JOIN', label: t('manage.logs.actionMemberJoin') },
-  { value: 'MEMBER_LEAVE', label: t('manage.logs.actionMemberLeave') },
-  { value: 'MEMBER_REMOVE', label: t('channel.member.remove') },
-  { value: 'MEMBER_MUTE', label: t('manage.logs.actionMute') },
-  { value: 'MEMBER_UNMUTE', label: t('channel.member.unmute') },
-  { value: 'MUTE_ALL', label: t('channel.settings.tabMuteAll') },
-  { value: 'ROLE_UPDATE', label: t('manage.logs.actionRoleChange') },
-  { value: 'PROFILE_UPDATE', label: t('manage.logs.actionProfileUpdate') },
-  { value: 'JOIN_APPROVE', label: t('manage.logs.actionJoinApprove') },
-  { value: 'JOIN_REJECT', label: t('manage.logs.actionJoinReject') },
-]
+const request = useRequestSeq()
+const actionOptions = computed(() => [
+  { value: 'post.create', label: t('manage.logs.actionPostCreate') },
+  { value: 'post.delete', label: t('manage.content.deleteTitle') },
+  { value: 'post.pin', label: t('post.pinned') },
+  { value: 'post.unpin', label: t('manage.content.unpin') },
+  { value: 'post.essence', label: t('post.feature') },
+  { value: 'post.unessence', label: t('manage.content.unfeature') },
+  { value: 'comment.delete', label: t('comment.deleteTitle') },
+  { value: 'member.join', label: t('manage.logs.actionMemberJoin') },
+  { value: 'member.leave', label: t('manage.logs.actionMemberLeave') },
+  { value: 'member.remove', label: t('channel.member.remove') },
+  { value: 'member.mute', label: t('manage.logs.actionMute') },
+  { value: 'member.unmute', label: t('channel.member.unmute') },
+  { value: 'channel.mute_all', label: t('channel.settings.tabMuteAll') },
+  { value: 'channel.unmute_all', label: t('channel.settings.unmuteAll') },
+  { value: 'member.role_change', label: t('manage.logs.actionRoleChange') },
+  { value: 'role.update', label: t('manage.role.edit') },
+  { value: 'channel.settings', label: t('manage.logs.actionProfileUpdate') },
+  { value: 'join.approve', label: t('manage.logs.actionJoinApprove') },
+  { value: 'join.reject', label: t('manage.logs.actionJoinReject') },
+])
 
 const filters = reactive({
   actorId: '',
@@ -50,10 +54,11 @@ const page = ref(1)
 const pageSize = 20
 
 function actionLabel(action: string): string {
-  return actionOptions.find((item) => item.value === action)?.label ?? action
+  return actionOptions.value.find((item) => item.value === action)?.label ?? action
 }
 
 async function load(reset = false): Promise<void> {
+  const seq = request.next()
   if (reset) page.value = 1
   loading.value = true
   error.value = null
@@ -66,12 +71,13 @@ async function load(reset = false): Promise<void> {
       page: page.value,
       size: pageSize,
     })
+    if (!request.isLatest(seq)) return
     logs.value = result.items
     total.value = result.total ?? result.items.length
   } catch (err) {
-    error.value = resolveErrorMessage(err, t('manage.logs.loadFailed'))
+    if (request.isLatest(seq)) error.value = resolveErrorMessage(err, t('manage.logs.loadFailed'))
   } finally {
-    loading.value = false
+    if (request.isLatest(seq)) loading.value = false
   }
 }
 

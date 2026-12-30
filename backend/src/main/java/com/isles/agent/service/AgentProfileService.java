@@ -13,6 +13,7 @@ import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
 import com.isles.common.json.JsonSupport;
 import com.isles.common.time.ClockTimes;
+import com.isles.media.service.MediaAccessService;
 import com.isles.platform.audit.PlatformAuditActions;
 import com.isles.platform.audit.PlatformAuditService;
 import com.isles.platform.setting.PlatformSettingService;
@@ -31,6 +32,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * AI 代理人设与账号管理（V13 / docs/12 §3、§7）。
@@ -59,6 +61,7 @@ public class AgentProfileService {
     private final PlatformAuditService auditService;
     private final PlatformSettingService settingService;
     private final AgentModelService modelService;
+    private final MediaAccessService mediaAccessService;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -94,6 +97,7 @@ public class AgentProfileService {
 
     @Transactional
     public AgentDtos.AgentView create(AgentDtos.SaveAgentRequest request, String operatorId) {
+        mediaAccessService.assertOwnedUpload(blankToNull(request.avatarUrl()), operatorId);
         String username = resolveUsername(request.username());
         LocalDateTime now = ClockTimes.nowUtc();
         User user = new User();
@@ -113,6 +117,7 @@ public class AgentProfileService {
         AgentProfile profile = new AgentProfile();
         profile.setId(UlidGenerator.generate());
         profile.setUserId(user.getId());
+        profile.setTimezone("UTC");
         applyEditableFields(profile, request);
         profile.setStatus(AgentProfile.Status.ACTIVE.name());
         profileMapper.insert(profile);
@@ -137,6 +142,10 @@ public class AgentProfileService {
 
         User user = userMapper.selectById(agentUserId);
         if (user != null) {
+            String avatarUrl = blankToNull(request.avatarUrl());
+            if (request.avatarUrl() != null && !Objects.equals(avatarUrl, user.getAvatarUrl())) {
+                mediaAccessService.assertOwnedUpload(avatarUrl, operatorId);
+            }
             user.setNickname(request.displayName().trim());
             user.setAvatarUrl(blankToNull(request.avatarUrl()));
             user.setUpdatedAt(ClockTimes.nowUtc());
@@ -192,11 +201,7 @@ public class AgentProfileService {
      * 记录一次运行结束时间（调度器用来做「最久没跑的优先」）。
      */
     public void touchLastRun(String agentUserId) {
-        AgentProfile profile = profileMapper.selectByUserId(agentUserId);
-        if (profile != null) {
-            profile.setLastRunAt(ClockTimes.nowUtc());
-            profileMapper.updateById(profile);
-        }
+        profileMapper.touch(agentUserId, ClockTimes.nowUtc());
     }
 
     // ------------------------------------------------------------------
@@ -209,12 +214,25 @@ public class AgentProfileService {
         profile.setInterests(toJson(request.interests()));
         profile.setTone(request.tone() == null ? TONE_DEFAULT : request.tone());
         profile.setActiveHours(toJson(request.activeHours()));
+        if (request.timezone() != null) {
+            profile.setTimezone(normalizeTimezone(request.timezone()));
+        } else if (profile.getTimezone() == null || profile.getTimezone().isBlank()) {
+            profile.setTimezone("UTC");
+        }
         profile.setPostsPerDay(request.postsPerDay() == null ? 2 : request.postsPerDay());
         profile.setCommentsPerDay(request.commentsPerDay() == null ? 8 : request.commentsPerDay());
         profile.setChannels(toJson(request.channels()));
-        profile.setToolsEnabled(toJson(request.toolsEnabled() == null || request.toolsEnabled().isEmpty()
-                ? List.copyOf(AgentToolbox.ALLOWED_ACTIONS)
-                : request.toolsEnabled()));
+        // 兼容旧客户端 [] 表示默认工具，显式 ["none"] 禁用所有工具。编辑时省略则保留原配置。
+        if (request.toolsEnabled() != null || profile.getToolsEnabled() == null) {
+            List<String> tools = request.toolsEnabled();
+            if (tools == null || tools.isEmpty()) {
+                tools = AgentToolbox.DEFAULT_TOOLS;
+            }
+            if (tools.stream().anyMatch(tool -> tool == null || !AgentToolbox.ALLOWED_ACTIONS.contains(tool))) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, "包含未知的代理工具");
+            }
+            profile.setToolsEnabled(toJson(tools.stream().distinct().toList()));
+        }
         // 指定模型：非空必须存在且启用，否则 422（不能存一个跑不起来的 id）
         profile.setModelConfigId(modelService.requireUsable(request.modelConfigId()) == null
                 ? null
@@ -335,6 +353,7 @@ public class AgentProfileService {
                 parseStringList(profile.getInterests()),
                 profile.getTone(),
                 parseHourRanges(profile.getActiveHours()),
+                profile.getTimezone() == null || profile.getTimezone().isBlank() ? "UTC" : profile.getTimezone(),
                 profile.getPostsPerDay() == null ? 0 : profile.getPostsPerDay(),
                 profile.getCommentsPerDay() == null ? 0 : profile.getCommentsPerDay(),
                 parseStringList(profile.getChannels()),
@@ -362,10 +381,23 @@ public class AgentProfileService {
         // 间隔也是「平台级节奏开关」，后台页头一并展示（0 = 不限）
         values.put("minPostIntervalMinutes", settingService.getInt(AgentGuard.SETTING_MIN_POST_INTERVAL));
         values.put("minCommentIntervalMinutes", settingService.getInt(AgentGuard.SETTING_MIN_COMMENT_INTERVAL));
+        values.put("followUpEnabled", settingService.getBoolean("agent.followUp.enabled"));
         return values;
     }
 
     private String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String normalizeTimezone(String value) {
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.isEmpty()) {
+            return "UTC";
+        }
+        try {
+            return java.time.ZoneId.of(trimmed).getId();
+        } catch (RuntimeException ex) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "时区不合法：" + trimmed);
+        }
     }
 }

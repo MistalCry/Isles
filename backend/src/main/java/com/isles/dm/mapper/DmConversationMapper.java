@@ -27,6 +27,22 @@ public interface DmConversationMapper extends BaseMapper<DmConversation> {
             """)
     DmConversation selectByPair(@Param("lowId") String lowId, @Param("highId") String highId);
 
+    // 当前读，避免并发创建时在 MySQL REPEATABLE READ 下重复命中旧快照。
+    @Select("SELECT * FROM dm_conversations WHERE user_low_id = #{lowId} AND user_high_id = #{highId} FOR SHARE")
+    DmConversation selectCommittedPair(@Param("lowId") String lowId, @Param("highId") String highId);
+
+    // 同一会话的发送与标记已读以相同顺序锁定，避免消息和计数跨事务错位。
+    @Select("SELECT * FROM dm_conversations WHERE id = #{id} FOR UPDATE")
+    DmConversation lockById(@Param("id") String id);
+
+    @Update("""
+            UPDATE dm_conversations
+            SET muted_low = CASE WHEN user_low_id = #{userId} THEN #{muted} ELSE muted_low END,
+                muted_high = CASE WHEN user_high_id = #{userId} THEN #{muted} ELSE muted_high END
+            WHERE id = #{id} AND (user_low_id = #{userId} OR user_high_id = #{userId})
+            """)
+    int setMuted(@Param("id") String id, @Param("userId") String userId, @Param("muted") boolean muted);
+
     /**
      * 我的会话列表：按最后消息时间倒序，{@code (last_message_at, id)} 组合游标。
      */
@@ -53,7 +69,8 @@ public interface DmConversationMapper extends BaseMapper<DmConversation> {
     @Select("""
             SELECT COALESCE(SUM(CASE WHEN user_low_id = #{userId} THEN unread_low ELSE unread_high END), 0)
             FROM dm_conversations
-            WHERE user_low_id = #{userId} OR user_high_id = #{userId}
+            WHERE (user_low_id = #{userId} AND muted_low = 0)
+               OR (user_high_id = #{userId} AND muted_high = 0)
             """)
     Long selectTotalUnread(@Param("userId") String userId);
 

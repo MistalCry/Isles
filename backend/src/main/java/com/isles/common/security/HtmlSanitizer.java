@@ -22,7 +22,7 @@ public final class HtmlSanitizer {
      * 属性仅保留必要项，Jsoup 会同时做协议白名单校验。
      */
     private static final Safelist SAFELIST = Safelist.relaxed()
-            .addTags("p", "br", "h1", "h2", "h3", "h4", "s", "u", "video", "source")
+            .addTags("p", "br", "hr", "h1", "h2", "h3", "h4", "s", "u", "video", "source")
             .addAttributes("a", "href", "title")
             .addAttributes("img", "src", "alt", "width", "height", "loading")
             .addAttributes("video", "src", "poster", "controls", "width", "height",

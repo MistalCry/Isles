@@ -15,6 +15,14 @@ import java.util.List;
 @Mapper
 public interface CommentMapper extends BaseMapper<Comment> {
 
+    @Select("""
+            SELECT EXISTS (SELECT 1 FROM comments
+                WHERE parent_id = #{parentId} AND post_id = #{postId} AND author_id = #{authorId}
+                  AND status = 'PUBLISHED' AND deleted_at IS NULL)
+            """)
+    boolean hasPublishedReply(@Param("parentId") String parentId, @Param("postId") String postId,
+                              @Param("authorId") String authorId);
+
     /**
      * 顶级评论 - 最新。
      */
@@ -22,6 +30,7 @@ public interface CommentMapper extends BaseMapper<Comment> {
             <script>
             SELECT * FROM comments
             WHERE post_id = #{postId} AND parent_id IS NULL AND status = 'PUBLISHED'
+              AND deleted_at IS NULL
             <if test="cursorId != null">AND id &lt; #{cursorId}</if>
             ORDER BY id DESC
             LIMIT #{limit}
@@ -38,6 +47,7 @@ public interface CommentMapper extends BaseMapper<Comment> {
             <script>
             SELECT * FROM comments
             WHERE post_id = #{postId} AND parent_id IS NULL AND status = 'PUBLISHED'
+              AND deleted_at IS NULL
             <if test="cursorScore != null">
               AND (like_count &lt; #{cursorScore} OR (like_count = #{cursorScore} AND id &lt; #{cursorId}))
             </if>

@@ -14,6 +14,7 @@ import com.isles.notification.entity.Notification;
 import com.isles.realtime.RealtimeDispatch;
 import com.isles.realtime.RealtimePublisher;
 import com.isles.realtime.dto.RealtimeEvent;
+import com.isles.realtime.service.RealtimeEventLog;
 import com.isles.notification.mapper.NotificationMapper;
 import com.isles.notification.mapper.row.UnreadCategoryRow;
 import com.isles.user.entity.User;
@@ -47,13 +48,21 @@ public class NotificationService {
     private final JsonSupport jsonSupport;
     private final RealtimePublisher realtimePublisher;
     private final RealtimeDispatch realtimeDispatch;
+    private final RealtimeEventLog realtimeEventLog;
 
     /**
      * 写入互动通知（旧签名，兼容 M1 调用方）：分类按类型自动判定。
      */
     public void notifyUser(String userId, Notification.Type type, String channelId, String postId,
                            String commentId, String actorId, String title, String content) {
-        Map<String, Object> payload = new LinkedHashMap<>();
+        notifyUser(userId, type, channelId, postId, commentId, actorId, title, content, Map.of());
+    }
+
+    /** 保留通知触发者，同时提供可用于跳转的结构化事件类型。 */
+    public void notifyUser(String userId, Notification.Type type, String channelId, String postId,
+                           String commentId, String actorId, String title, String content,
+                           Map<String, Object> extraPayload) {
+        Map<String, Object> payload = new LinkedHashMap<>(extraPayload);
         putIfPresent(payload, "channelId", channelId);
         putIfPresent(payload, "postId", postId);
         putIfPresent(payload, "commentId", commentId);
@@ -159,7 +168,9 @@ public class NotificationService {
     private void pushRealtime(Notification notification) {
         User actor = notification.getActorId() == null ? null : userMapper.selectById(notification.getActorId());
         RealtimeEvent event = RealtimeEvent.of("NOTIFICATION", toResponse(notification, actor, null));
-        realtimeDispatch.execute(() -> realtimePublisher.publishNotification(notification.getUserId(), event));
+        event = event.withSeq(realtimeEventLog.append(notification.getUserId(), event));
+        RealtimeEvent finalEvent = event;
+        realtimeDispatch.execute(() -> realtimePublisher.publishNotification(notification.getUserId(), finalEvent));
     }
 
     /**

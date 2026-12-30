@@ -1,15 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessage } from 'element-plus'
 
 // AI 用户页是 Agent P0 的运维入口：列表字段、总开关提示、三个关键动作都要锁住，
 // 避免以后改接口时页面静默变成空表。
+// 本文件加载完整 Element Plus，由插件注册 v-loading。
+config.global.directives = {}
+
 const mocks = vi.hoisted(() => ({
   identity: { value: null as unknown },
   listAdminAgents: vi.fn(),
   getAgentSwitches: vi.fn(),
   createAdminAgent: vi.fn(),
   listAdminAgentRuns: vi.fn(),
+  listAdminAgentFollowUps: vi.fn(),
   listAdminSettings: vi.fn(),
   listAdminChannels: vi.fn(),
   listAdminAiModels: vi.fn(),
@@ -34,6 +38,7 @@ vi.mock('@/pages/admin/agentApi', async () => {
     getAgentSwitches: mocks.getAgentSwitches,
     createAdminAgent: mocks.createAdminAgent,
     listAdminAgentRuns: mocks.listAdminAgentRuns,
+    listAdminAgentFollowUps: mocks.listAdminAgentFollowUps,
     pauseAdminAgent: mocks.pauseAdminAgent,
     resumeAdminAgent: mocks.resumeAdminAgent,
     runAdminAgentNow: mocks.runAdminAgentNow,
@@ -93,6 +98,65 @@ const MODELS = [
   { id: 'm-3', name: '已停用模型', model: 'llama3-8b', enabled: false, isDefault: false },
 ]
 
+const FOLLOW_TASK = {
+  id: 'follow-task-1',
+  agentId: AGENT.userId,
+  channelId: 'ch1',
+  boardId: 'b1',
+  rootPostId: 'root1',
+  title: '海岛新地标后续',
+  searchTopic: '海岛新地标',
+  horizon: 'LONG',
+  status: 'TRACKING',
+  expiresAt: '2027-01-05T08:00:00Z',
+  nextCheckAt: '2026-12-31T20:00:00Z',
+  lastCheckedAt: '2026-12-30T20:00:00Z',
+  lastCheckOutcome: 'PROGRESS',
+  lastCheckError: null,
+  progressCount: 2,
+  lastProgressAt: '2026-12-30T20:00:00Z',
+  lastFollowPostId: 'follow2',
+  sources: [
+    {
+      url: 'https://example.com/news',
+      title: 'Example 报道',
+      publisher: 'example.com',
+      firstSeenAt: '2026-12-29T08:00:00Z',
+      lastSeenAt: '2026-12-30T08:00:00Z',
+      lastUsedAt: '2026-12-30T08:00:00Z',
+      usedCount: 3,
+    },
+  ],
+  posts: [
+    { postId: 'root1', kind: 'ROOT', createdAt: '2026-12-28T08:00:00Z' },
+    { postId: 'follow2', kind: 'FOLLOW_UP', createdAt: '2026-12-30T08:00:00Z' },
+  ],
+  recentChecks: [
+    {
+      id: 'check2',
+      checkedAt: '2026-12-30T08:00:00Z',
+      localDate: '2026-12-30',
+      outcome: 'PROGRESS',
+      followPostId: 'follow2',
+      summary: '确认新进展',
+      error: null,
+      tokensIn: 120,
+      tokensOut: 40,
+    },
+    {
+      id: 'check1',
+      checkedAt: '2026-12-29T08:00:00Z',
+      localDate: '2026-12-29',
+      outcome: 'NO_CHANGE',
+      followPostId: null,
+      summary: '暂无变化',
+      error: '检索超时',
+      tokensIn: 0,
+      tokensOut: 0,
+    },
+  ],
+}
+
 async function mountView() {
   const wrapper = mount(AdminAgentsView, {
     global: {
@@ -103,7 +167,11 @@ async function mountView() {
       stubs: {
         teleport: true,
         'el-input-number': true,
-        'el-drawer': { template: '<div class="el-drawer-stub"><slot /><slot name="footer" /></div>' },
+        'el-drawer': {
+          props: ['modelValue', 'title', 'size'],
+          template:
+            '<div class="el-drawer-stub"><h3 class="el-drawer-stub__title">{{ title }}</h3><slot /><slot name="footer" /></div>',
+        },
         // 下拉只在展开后才渲染选项，用桩把「选项标签」直接落到 DOM 上
         'el-select': {
           name: 'ElSelectStub',
@@ -143,6 +211,7 @@ beforeEach(() => {
     page: 1,
     size: 20,
   })
+  mocks.listAdminAgentFollowUps.mockResolvedValue({ items: [], nextCursor: null })
   mocks.getAgentSwitches.mockResolvedValue({ enabled: true, dailyPostLimit: 20, dailyTokenBudget: 200000 })
   mocks.listAdminSettings.mockResolvedValue([
     {
@@ -580,5 +649,136 @@ describe('AdminAgentsView', () => {
     expect(text).toContain('被拦截')
     expect(text).toContain('命中敏感词')
     expect(text).toContain('token 120 / 40')
+  })
+
+  it('按后端 switches.followUpEnabled 展示事件跟进全局开关，不擅自补默认值', async () => {
+    mocks.getAgentSwitches.mockResolvedValue({
+      enabled: true,
+      dailyPostLimit: 20,
+      dailyTokenBudget: 200000,
+      followUpEnabled: true,
+    })
+    let wrapper = await mountView()
+    expect(wrapper.text()).toContain('事件跟进已开启')
+    expect(wrapper.text()).not.toContain('事件跟进已关闭')
+
+    mocks.getAgentSwitches.mockResolvedValue({
+      enabled: true,
+      dailyPostLimit: 20,
+      dailyTokenBudget: 200000,
+      followUpEnabled: false,
+    })
+    wrapper = await mountView()
+    expect(wrapper.text()).toContain('事件跟进已关闭')
+    expect(wrapper.text()).not.toContain('事件跟进已开启')
+
+    // 旧后端未返回该字段时保持「未知」，不默认成开启或关闭
+    mocks.getAgentSwitches.mockResolvedValue({ enabled: true, dailyPostLimit: 20, dailyTokenBudget: 200000 })
+    wrapper = await mountView()
+    expect(wrapper.text()).not.toContain('事件跟进已开启')
+    expect(wrapper.text()).not.toContain('事件跟进已关闭')
+  })
+
+  it('事件跟进抽屉读取代理 follow-ups 并展示任务状态、进展、来源与检查记录', async () => {
+    mocks.listAdminAgentFollowUps.mockResolvedValue({ items: [FOLLOW_TASK], nextCursor: null })
+    const wrapper = await mountView()
+
+    const followBtn = wrapper.findAll('button').find((b) => b.text().trim() === '事件跟进')
+    expect(followBtn).toBeTruthy()
+    await followBtn!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.listAdminAgentFollowUps).toHaveBeenCalledWith(AGENT.userId)
+    const text = wrapper.text()
+    expect(text).toContain('事件跟进 · 岛上小助手')
+    expect(text).toContain('追踪中')
+    expect(text).toContain('长线（14 天）')
+    expect(text).toContain('海岛新地标后续')
+    expect(text).toContain('已记录 2 次进展')
+    expect(text).toContain('检索主题：海岛新地标')
+    expect(text).toContain('关联帖子')
+    expect(text).toContain('原帖')
+    expect(text).toContain('后续帖')
+    expect(text).toContain('来源（1）')
+    expect(text).toContain('Example 报道')
+    expect(text).toContain('example.com · 引用 3 次')
+    expect(text).toContain('最近检查（2）')
+    expect(text).toContain('有进展')
+    expect(text).toContain('无变化')
+    expect(text).toContain('AI 本地日期 2026-12-30')
+    expect(text).toContain('token 120 / 40')
+    expect(text).toContain('确认新进展')
+    expect(text).toContain('检索超时')
+    // 后续帖可跳转到帖子详情
+    const links = wrapper.findAll('.agent-follow__posts a')
+    expect(links.some((link) => (link.attributes('data-to') ?? '').includes('follow2'))).toBe(true)
+    expect(links.some((link) => (link.attributes('data-to') ?? '').includes('root1'))).toBe(true)
+  })
+
+  it('事件跟进加载失败展示错误并可重试', async () => {
+    mocks.listAdminAgentFollowUps
+      .mockRejectedValueOnce(new Error('follow boom'))
+      .mockResolvedValueOnce({ items: [], nextCursor: null })
+    const wrapper = await mountView()
+
+    await wrapper.findAll('button').find((b) => b.text().trim() === '事件跟进')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('follow boom')
+
+    await wrapper.get('.error-state button').trigger('click')
+    await flushPromises()
+    expect(mocks.listAdminAgentFollowUps).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('还没有跟进任务')
+  })
+
+  it('列表正确展示代理时区与活跃时段（含全天）', async () => {
+    mocks.listAdminAgents.mockResolvedValue({
+      items: [
+        {
+          ...AGENT,
+          profile: { ...AGENT.profile, timezone: 'Asia/Shanghai', activeHours: [[20, 24], [0, 1]] },
+        },
+        {
+          ...AGENT,
+          id: 'p2',
+          userId: 'u2',
+          displayName: '全天代理',
+          profile: { ...AGENT.profile, timezone: 'Asia/Tokyo', activeHours: [] },
+        },
+      ],
+      total: 2,
+      page: 1,
+      size: 20,
+    })
+    const wrapper = await mountView()
+    const text = wrapper.text()
+    expect(text).toContain('20:00–24:00, 00:00–01:00（Asia/Shanghai）')
+    expect(text).toContain('全天（Asia/Tokyo）')
+  })
+
+  it('人设抽屉可配置 timezone 并随保存写入后端', async () => {
+    const wrapper = await mountView()
+    await wrapper.findAll('button').find((b) => b.text().trim() === '编辑')!.trigger('click')
+    await flushPromises()
+
+    const timezoneSelect = wrapper
+      .findAllComponents({ name: 'ElSelectStub' })
+      .find((item) => item.text().includes('Asia/Shanghai'))!
+    expect(timezoneSelect).toBeTruthy()
+    timezoneSelect.vm.$emit('update:modelValue', 'Asia/Shanghai')
+    await flushPromises()
+    expect(wrapper.text()).toContain('按 Asia/Shanghai 计算')
+
+    await wrapper.findAll('button').find((b) => b.text().trim() === '保存')!.trigger('click')
+    await flushPromises()
+    expect(mocks.updateAdminAgent).toHaveBeenCalledWith(
+      AGENT.userId,
+      expect.objectContaining({
+        profile: expect.objectContaining({
+          timezone: 'Asia/Shanghai',
+          activeHours: [[20, 24]],
+        }),
+      }),
+    )
   })
 })

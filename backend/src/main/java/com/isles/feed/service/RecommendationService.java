@@ -6,6 +6,7 @@ import com.isles.channel.mapper.ChannelMapper;
 import com.isles.channel.mapper.ChannelMemberMapper;
 import com.isles.channel.mapper.ChannelRecommendationMapper;
 import com.isles.channel.mapper.row.CommonMemberRow;
+import com.isles.channel.service.ChannelAccessService;
 import com.isles.common.time.ClockTimes;
 import com.isles.feed.dto.RecommendationResponse;
 import com.isles.feed.entity.ChannelRecommendation;
@@ -49,6 +50,7 @@ public class RecommendationService {
     private static final double POST_COUNT_WEIGHT = 0.005;
 
     private final ChannelMapper channelMapper;
+    private final ChannelAccessService accessService;
     private final ChannelMemberMapper channelMemberMapper;
     private final PostMapper postMapper;
     private final ChannelRecommendationMapper channelRecommendationMapper;
@@ -71,8 +73,8 @@ public class RecommendationService {
     public List<RecommendationResponse> recommendations(String userId, String channelId, Integer limit, Long seed) {
         int size = normalizeLimit(limit);
         List<String> baseChannelIds = channelId == null || channelId.isBlank()
-                ? channelMapper.selectJoinedChannels(userId).stream().map(Channel::getId).toList()
-                : List.of(channelId);
+                ? channelMapper.selectJoinedChannelIds(userId)
+                : List.of(accessService.requireVisibleChannel(channelId, userId).getId());
         List<Channel> candidates = channelMapper.selectRecommendationCandidates(userId,
                 Math.min(MAX_CANDIDATES, size * CANDIDATE_MULTIPLIER));
         if (candidates.isEmpty()) {

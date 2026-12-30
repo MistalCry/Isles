@@ -236,7 +236,7 @@ async function handleAddFriend(): Promise<void> {
 
 .user-card__error {
   margin-top: var(--isles-space-2);
-  color: var(--isles-warning);
+  color: var(--isles-warning-text);
   font-size: var(--isles-font-xs);
 }
 

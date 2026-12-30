@@ -1,6 +1,7 @@
 package com.isles.search.dto;
 
 import com.isles.common.dto.MediaItem;
+import com.isles.post.dto.PostReferenceResponse;
 
 import java.time.Instant;
 import java.util.List;
@@ -27,6 +28,10 @@ public record SearchItemResponse(
         String channelAvatarUrl,
         String avatarUrl,
         Long memberCount,
+        Long postCount,
+        Long viewCount,
+        Long recordedViewCount,
+        Long shareCount,
         Long likeCount,
         Long commentCount,
         String authorId,
@@ -39,9 +44,19 @@ public record SearchItemResponse(
         String coverUrl,
         List<MediaItem> media,
         boolean isAiGenerated,
-        boolean authorIsAgent) {
+        boolean authorIsAgent,
+        /** 最近一次实际编辑时间（V22）；未编辑过为 null。 */
+        Instant editedAt,
+        /** 一层引用摘要（V22，批量填充，不递归）。 */
+        List<PostReferenceResponse> references,
+        /** 内容版本号（V22）。 */
+        int contentVersion,
+        /** 系统追加的后续帖引用（V23，时间倒序）。 */
+        List<PostReferenceResponse> followUpReferences) {
 
     public SearchItemResponse {
         media = media == null ? List.of() : List.copyOf(media);
+        references = references == null ? List.of() : List.copyOf(references);
+        followUpReferences = followUpReferences == null ? List.of() : List.copyOf(followUpReferences);
     }
 }

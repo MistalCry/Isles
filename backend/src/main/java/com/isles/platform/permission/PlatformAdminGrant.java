@@ -1,6 +1,8 @@
 package com.isles.platform.permission;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
@@ -26,5 +28,6 @@ public class PlatformAdminGrant {
     private String role;
     private String grantedBy;
     private LocalDateTime grantedAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime expiresAt;
 }

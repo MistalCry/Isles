@@ -28,5 +28,9 @@ public record CreatePostRequest(
         String coverUrl,
 
         @Size(max = 9, message = "最多 9 个媒体文件")
-        List<MediaItem> media) {
+        List<MediaItem> media,
+
+        /** 引用帖子 id 列表（可选）；省略/空数组表示不引用。 */
+        @Size(max = 10, message = "最多引用 10 篇帖子")
+        List<@Size(max = 64, message = "引用帖子 id 过长") String> referencePostIds) {
 }

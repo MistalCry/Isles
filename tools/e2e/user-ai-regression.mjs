@@ -12,10 +12,12 @@
  *   MOCK_URL=http://127.0.0.1:1235 BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/user-ai-regression.mjs
  */
 
+import { required } from './lib/fixture.mjs'
+
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = (process.env.MOCK_URL || 'http://127.0.0.1:1235').replace(/\/$/, '')
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 /** 1x1 透明 PNG：可直接被 ImageIO 解码，上传后能拿到可解析的 /uploads 地址 */
 const TINY_PNG = Buffer.from(

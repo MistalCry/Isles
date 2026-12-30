@@ -94,6 +94,40 @@ class ContentManageServiceTest {
     }
 
     @Test
+    void pin_limit_is_checked_under_lock_for_single_and_bulk_changes() {
+        when(postMapper.selectById("post-1")).thenReturn(post());
+        Post other = post();
+        other.setId("post-2");
+        when(postMapper.selectById("post-2")).thenReturn(other);
+        var reserved = java.util.stream.IntStream.range(0, 20).mapToObj(i -> "old-" + i).toList();
+        when(postMapper.selectReservedPinIds("ch-1")).thenReturn(reserved).thenReturn(reserved.subList(0, 19));
+
+        assertThatThrownBy(() -> service.pin("ch-1", "post-1", true, "admin-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.BUSINESS_RULE_VIOLATION));
+        var order = org.mockito.Mockito.inOrder(channelMapper, postMapper);
+        order.verify(channelMapper).lockPinScope("ch-1");
+        order.verify(postMapper).selectReservedPinIds("ch-1");
+        assertThatThrownBy(() -> service.batch("ch-1",
+                new BatchPostRequest("PIN", List.of("post-1", "post-2")), "admin-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.BUSINESS_RULE_VIOLATION));
+        verify(postMapper, never()).updatePinned(anyString(), eq(true), any());
+    }
+
+    @Test
+    void existing_pins_can_be_removed_without_available_capacity() {
+        Post existing = post();
+        existing.setIsPinned(true);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updatePinned("post-1", false, null)).thenReturn(1);
+        when(postService.toResponses(any(), eq("admin-1"))).thenReturn(List.of(postResponse()));
+        service.pin("ch-1", "post-1", false, "admin-1");
+        verify(postMapper, never()).selectReservedPinIds(anyString());
+        verify(postMapper).updatePinned("post-1", false, null);
+    }
+
+    @Test
     void should_allow_author_delete_without_admin_permission() {
         Post post = post();
         post.setAuthorId("user-1");
@@ -201,6 +235,7 @@ class ContentManageServiceTest {
     private PostResponse postResponse() {
         return new PostResponse("post-1", "ch-1", "频道", "/avatar.png", "board-1", "综合讨论",
                 "author-1", "作者", null, null, "帖子正文", "PLAIN", null, List.of(),
-                1, 0, 0, 0, false, true, false, "PUBLISHED", Instant.now(), null, false, false);
+                1, 1, 0, 0, 0, false, true, false, "PUBLISHED", Instant.now(), null, false, false, null,
+                0, List.of(), List.of());
     }
 }

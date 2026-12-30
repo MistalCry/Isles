@@ -1,6 +1,8 @@
 package com.isles.apps.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
@@ -23,12 +25,18 @@ public class ChannelActivity {
     private String id;
     private String channelId;
     private String title;
+    // PUT 的空值表示清除原值。默认 NOT_NULL 会导致返回成功、重读仍为旧值。
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String description;
     private LocalDateTime startAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime endAt;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String location;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private Integer capacity;
     private String status;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private LocalDateTime reminderSentAt;
     private String createdBy;
     private LocalDateTime createdAt;

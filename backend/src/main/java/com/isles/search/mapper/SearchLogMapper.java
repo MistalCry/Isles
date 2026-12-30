@@ -21,12 +21,13 @@ public interface SearchLogMapper extends BaseMapper<SearchLog> {
      */
     @Select("""
             SELECT keyword FROM search_logs
-            WHERE keyword LIKE #{pattern}
+            WHERE scope = 'GLOBAL' AND created_at >= #{since} AND keyword LIKE #{pattern}
             GROUP BY keyword
             ORDER BY COUNT(*) DESC, MAX(created_at) DESC
             LIMIT #{limit}
             """)
-    List<String> selectPopularKeywords(@Param("pattern") String pattern, @Param("limit") int limit);
+    List<String> selectPopularKeywords(@Param("pattern") String pattern, @Param("limit") int limit,
+                                       @Param("since") LocalDateTime since);
 
     /**
      * 热词聚合数据源：时间窗内按关键词统计次数与最近时间。
@@ -34,7 +35,7 @@ public interface SearchLogMapper extends BaseMapper<SearchLog> {
     @Select("""
             SELECT keyword, COUNT(*) AS search_count, MAX(created_at) AS last_searched_at
             FROM search_logs
-            WHERE created_at >= #{since}
+            WHERE scope = 'GLOBAL' AND created_at >= #{since}
             GROUP BY keyword
             ORDER BY search_count DESC, last_searched_at DESC
             LIMIT #{limit}

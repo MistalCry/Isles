@@ -4,16 +4,16 @@ title: API 设计
 version: 0.4.0
 status: approved
 owner: lead
-last_updated: 2026-11-14
+last_updated: 2026-12-30
 reviewers: []
 related: [REQ-03, ARC-02, DB-06, ADR-0005]
 ---
 
 # API 设计
 
-> 状态：**全量契约已实现**（M1 核心闭环 + M2 管理与运营 + M3 智能与增长）。
+> 状态：**已核对 REST 路由覆盖范围，字段和业务语义仍需分项回归**（M1 核心闭环 + M2 管理与运营 + M3 智能与增长）。
 > 机器可读契约见 [`backend/src/main/resources/openapi/isles-api.yaml`](../backend/src/main/resources/openapi/isles-api.yaml)，
-> 本文是设计说明与约定；两者不一致时以 OpenAPI 文件为准并同步修正本文。
+> 本文说明接口设计与约定。当前 222 个 HTTP 操作的方法和路径由 OpenApiCoverageTest 对照控制器检查。若字段、行为或权限有出入，需结合需求与运行结果同时校正代码和契约。
 > 接口变更必须先改 OpenAPI 与本文，再改代码（规范 §7）。
 
 ## 1. 全局约定
@@ -21,7 +21,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | 项 | 约定 |
 | --- | --- |
 | Base URL | `/api/v1` |
-| 认证 | `Authorization: Bearer <accessToken>`；刷新令牌走 HttpOnly Cookie `refresh_token` |
+| 认证 | `Authorization: Bearer <accessToken>`；刷新令牌走 HttpOnly Cookie `refresh_token`；读取 `/uploads/**` 时浏览器使用仅限该路径的 HttpOnly Cookie `media_token`（登录/刷新下发，登出/注销清除，默认 12 小时），API 客户端也可用 Bearer |
 | 内容类型 | `application/json`；上传 `multipart/form-data`；AI 流式 `text/event-stream` |
 | 时间 | ISO 8601 UTC，如 `2026-11-14T01:15:37Z` |
 | ID | ULID 字符串（26 位，不可猜测、可排序）；频道对外另有数字 `channelNo` |
@@ -79,12 +79,14 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | POST | `/auth/register` | 注册（5 次/小时/IP） | 🔓 |
-| POST | `/auth/login` | 登录（10 次/分钟/IP），返回 accessToken + Set-Cookie | 🔓 |
+| POST | `/auth/login` | 登录（IP 和规范化用户名各 10 次/分钟），返回 accessToken + Set-Cookie | 🔓 |
 | POST | `/auth/refresh` | 刷新 accessToken（读取 Cookie，轮换） | 🔓 |
 | POST | `/auth/logout` | 登出并撤销 refreshToken | 登录 |
 | GET | `/auth/me` | 当前用户信息 | 登录 |
 | GET | `/users/{id}` | 用户公开资料 | 🔓 |
 | GET | `/users/{id}/card` | 用户卡片（`?channelId=` 返回加入时间/身份组） | 🔓 |
+| POST | `/users/me/export` | 再验证 `{password}`，以 NDJSON 下载本人资料、未删除的帖子和评论、本人发出的私信（不含分享卡片快照），每行 `{kind,data}` | 登录 |
+| POST | `/users/me/close` | 再验证 `{password}`，停用账号并匿名化资料，撤销刷新令牌并清 Cookie，204。频道归属、在用成员关系或管理授权未处理返回 422 | 登录 |
 | PATCH | `/users/me` | 修改头像/昵称/签名/性别/地区 | 登录 |
 | POST / DELETE | `/users/{userId}/block` | 拉黑 / 解除拉黑 | 登录 |
 | GET | `/users/blocked` | 黑名单列表 | 登录 |
@@ -114,8 +116,8 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
-| GET | `/channels/{id}/posts` | 频道帖子流：`tab=latest\|hot\|essence`、`boardId`、游标；`latest` 置顶帖固定在最前 | 🔓 |
-| GET | `/channels/{id}/posts/pinned` | 频道置顶帖：`pinned_at DESC`，最多 20 条（`limit` 可调小） | 🔓 |
+| GET | `/channels/{id}/posts` | 频道帖子流：`tab=latest\|hot\|essence`、`boardId`、游标；`latest` 与 `essence` 排除置顶，使用单独的置顶接口 | 🔓 |
+| GET | `/channels/{id}/posts/pinned` | 频道置顶帖：`pinned_at DESC`，最多 20 条（`limit` 可调小）；下架但保留置顶的帖子占名额，历史超量可取消 | 🔓 |
 | POST | `/channels/{id}/posts` | 发帖（10 次/分钟/用户） | 成员（受禁言限制） |
 | GET | `/posts/{id}` | 帖子详情（浏览量 +1） | 🔓 |
 | DELETE | `/posts/{id}` | 删除帖子（作者或管理员） | 作者 / `post.delete` |
@@ -151,7 +153,8 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
-| POST | `/media/upload` | 上传图片/视频（`file`、`type=image\|video`，30 次/小时）；响应 `{ id, url, thumbUrl, mediaType: IMAGE\|VIDEO, width, height, durationMs }` | 登录 |
+| DELETE | `/media/{id}` | 删除本人未引用的媒体及派生图，幂等 204。非本人或不存在 404，已引用 409 | 登录 |
+| POST | `/media/upload` | 上传图片/视频（`file`、`type=image\|video`，按单文件大小限制）；响应 `{ id, url, thumbUrl, mediaType: IMAGE\|VIDEO, width, height, durationMs }` | 登录 |
 
 **支持格式**（按文件头 magic number 判定，不信任扩展名；单图 ≤10MB，视频 ≤200MB）
 
@@ -163,6 +166,24 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 > ISO BMFF 家族（mp4/mov/m4v/avif/heic/heif）按 `ftyp` 的 major brand + 兼容 brand 区分，避免 HEIC 被误判为 mp4。
 > 缩略图：ImageIO 可解码的走内置缩放；AVIF/HEIC 等交给 ffmpeg 解码。
 > **没有 ffmpeg 时降级为「原图直出 + `thumbUrl=null` + `width/height=null`」，上传仍返回 200**（不报 500），前端按原始宽高比渲染。
+
+**媒体读取（`/uploads/**`）**
+
+上传目录不再作为公开静态资源直接暴露；每次读取都按当前内容关系鉴权，无权限统一返回 404（不区分「不存在」与「无权限」）。
+
+| 顺序 | 条件 | 结果 |
+| --- | --- | --- |
+| 1 | 附件仍被已发布帖子/评论引用 | 需能访问所属频道（公开或公开可见频道对游客开放；仅成员可见频道要求有效成员）；内容作者须为上传者 |
+| 2 | 附件被私信引用 | 仅会话双方可读；消息发送者须为上传者 |
+| 3 | 附件被 AI 会话引用 | 仅会话所有者可读；所有者须为上传者 |
+| 4 | 内容已不可见（频道解散、帖子/评论删除等） | 上传者本人仍可读自己的文件，其他查看者拒绝 |
+| 5 | 未被受限内容引用，且是公开素材（默认头像、未注销用户头像、ACTIVE 频道头像/封面、ACTIVE 频道应用图标、ACTIVE 频道助手素材、平台设置引用） | 允许匿名读取 |
+| 6 | 其他文件（上传后未发布、已被移除引用） | 仅上传者本人可读 |
+
+- 公开素材判断位于受限引用之后：把私有附件改挂为头像/封面不能绕过权限。
+- 修改本人头像、频道资料或创建频道，以及设置频道应用图标、频道助手素材、AI 代理头像时，新挂载的本地 `/uploads/**` 必须由操作者本人上传；外部 `http(s)` 地址不在此列。
+- 支持 `Range`（返回 206）；响应 `Cache-Control: no-store`，且不缓存资源解析结果（同一 URL 对不同查看者权限不同）。
+- 历史文件可能没有 `media_files` 行：只要被已发布内容引用，仍按受限附件鉴权；未被引用且不是公开素材的历史文件不对外可读。
 
 ### 2.7 通知
 
@@ -188,11 +209,14 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | GET | `/dm/conversations/{id}` | 会话详情 | 参与者 |
 | GET | `/dm/conversations/{id}/messages` | 历史消息（时间正序，游标向前翻页） | 参与者 |
 | POST | `/dm/conversations/{id}/messages` | 发送 `TEXT` / `IMAGE` / `POST`（分享帖子） | 参与者 |
+| PUT | `/dm/conversations/{id}/mute` | `{muted: boolean}` 仅修改本人的提醒，返回更新的会话。会话未读和实时消息保留 | 参与者 |
 | POST | `/dm/conversations/{id}/read` | 标记已读 | 参与者 |
-| GET | `/dm/unread-count` | 私信未读总数 | 登录 |
+| GET | `/dm/unread-count` | 私信未读总数 `{total}`，排除本人开启免打扰的会话 | 登录 |
 
 > 实时推送：STOMP over WebSocket，端点 `/ws`，用户队列 `/user/queue/dm`、`/user/queue/notifications`，
 > 连接需在 `CONNECT` 帧携带 `Authorization: Bearer <accessToken>`（见 ADR-0003）。
+>
+> 断线恢复：`GET /api/v1/realtime/events?after=<seq>&limit=`（登录，仅返回当前用户事件）。不传 `after` 只返回最新游标，用于首次连接；带 `after` 返回其后事件，按 `seq` 升序，`limit` 默认 100、上限 200。响应 `{ events, nextCursor, hasMore, expired }`；事件信封含 `id/type/ts/version/seq/data`，与 WebSocket 推送同一事件使用同一 `id`/`seq`。客户端按 `id` 去重；`expired=true` 时改为全量刷新。私信、已读回执与通知事件与业务数据同事务写入，系统群发通知不逐条写事件日志，由重连后的通知列表/未读刷新兜底。
 
 ### 2.9 频道管理中心
 
@@ -237,7 +261,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/ai/status` | AI 能力状态（是否已配置模型） | 登录 |
-| GET | `/ai/models` | 可用模型（仅启用项） | 登录 |
+| GET | `/ai/models` | 可用模型（仅启用项），`isDefault` 表示文本默认，`isVisionDefault` 表示视觉兜底 | 登录 |
 | GET | `/ai/conversations` | 会话列表（`scope=GLOBAL\|CHANNEL`） | 登录 |
 | POST | `/ai/conversations` | 新建会话 | 登录 |
 | GET / PATCH / DELETE | `/ai/conversations/{id}` | 详情 / 重命名 / 删除 | 本人 |
@@ -337,8 +361,8 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | 方法 | 路径 | 说明 | 权限 |
 | --- | --- | --- | --- |
 | GET | `/admin/ai/models` | 模型配置列表 | `AI_MANAGE` |
-| POST | `/admin/ai/models` | 新建模型配置（API Key 加密落库） | `AI_MANAGE` |
-| PUT / DELETE | `/admin/ai/models/{id}` | 更新 / 删除 | `AI_MANAGE` |
+| POST | `/admin/ai/models` | 新建模型配置（API Key 加密落库）。`isVisionDefault=true` 要求模型已启用且支持视觉 | `AI_MANAGE` |
+| PUT / DELETE | `/admin/ai/models/{id}` | 更新 / 删除。更新时省略 `isVisionDefault` 保留原标记，停用模型或关闭视觉会取消该标记 | `AI_MANAGE` |
 | POST | `/admin/ai/models/{id}/test` | 连通性测试（已保存配置） | `AI_MANAGE` |
 | POST | `/admin/ai/test-connection` | 连通性测试（未保存配置） | `AI_MANAGE` |
 | GET | `/admin/ai/models/{id}/remote-models` | 拉取远端模型列表 | `AI_MANAGE` |
@@ -393,17 +417,17 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | --- | --- | --- |
 | GET | `/channels/{id}/activities` | 活动列表（`status`/`page`/`size`；非管理员强制只看 `PUBLISHED`） |
 | POST | `/channels/{id}/activities` | 新建（草稿） |
-| GET | `/activities/{activityId}` | 详情（含报名人数与本人是否已报名） |
-| PUT | `/activities/{activityId}` | 编辑（已取消不可编辑） |
+| GET | `/activities/{activityId}` | 详情含报名人数与本人是否已报名。无管理权限时仅可查看已发布活动，其余返回 404 `ACTIVITY_NOT_FOUND` |
+| PUT | `/activities/{activityId}` | 已取消不可编辑。可清空描述、结束时间、地点与上限。上限小于已报名人数时返回 400 `VALIDATION_ERROR` |
 | DELETE | `/activities/{activityId}` | 删除（已发布需先取消） |
 | POST | `/activities/{activityId}/publish` | 发布 |
 | POST | `/activities/{activityId}/cancel` | 取消 |
-| POST | `/activities/{activityId}/signup` | 报名（幂等；满员 422 `ACTIVITY_FULL`） |
-| DELETE | `/activities/{activityId}/signup` | 取消报名 |
+| POST | `/activities/{activityId}/signup` | 幂等报名，并发满员返回 422 `ACTIVITY_FULL`。成功时返回更新后的活动详情 |
+| DELETE | `/activities/{activityId}/signup` | 取消报名，返回更新后的活动详情，可见范围与详情相同 |
 | GET | `/activities/{activityId}/signups` | 报名名单（管理端） |
 
 > 活动开始前 **30 分钟**由定时任务（每 10 分钟扫描）给报名者发站内通知；
-> 幂等依赖 `channel_activities.reminder_sent_at`（先抢占再发送，多实例不会重复）。
+> 幂等依赖 `channel_activities.reminder_sent_at`（先抢占再发送，多实例不会重复）。仅改期才重置提醒标记。
 
 ### 2.15 AI 用户代理（V13，平台后台）
 
@@ -451,6 +475,12 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 > `avatarUrl` 与 `displayName` 会同步写进 `users.avatar_url` / `users.nickname`（社区里看到的就是这张图与这个名字）；
 > 传空串表示清空头像。`AgentView` 会回显 `avatarUrl` 与 `nickname`。
 
+**代理工具授权**
+
+创建时省略 `toolsEnabled` 或传空数组沿用历史默认工具（不含本地配图）。更新时省略保留原值。
+全部停用传 `["none"]`，未知工具返回 422。每一步均检查人设授权，回退检索也受约束。
+指定频道全部不可用时记 `SKIPPED`，不调用模型。详细流程见 [运行说明](14-项目与AI运行说明.md)。
+
 **模型（V14）**
 
 - `modelConfigId`：人设指定模型；`null`/空串 = 跟随平台默认。
@@ -468,7 +498,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 
 > 状态取值：`SUCCESS` / `GUARDED`（限额、白名单、敏感词拦截、**发帖/评论间隔不足**）/ `FAILED`（模型或工具异常）/ `SKIPPED`
 > （kill switch、token 预算用尽、**没有可用模型**）。没有模型时只记 `SKIPPED`，不抛异常。
-> `run.model` 是本次**实际使用**的模型名（两阶段两次调用共用同一个）；指定模型被禁用时
+> `run.model` 是本次**实际使用**的模型名（研究、产出和重写共用同一个）；指定模型被禁用时
 > `run.error` 会带「指定模型不可用，已回落默认」，`run.model` 是回落后的模型。
 
 **代理动作清单**（`AgentToolbox.ALLOWED_ACTIONS`，越界直接 `FORBIDDEN`）
@@ -477,16 +507,17 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | --- | --- | --- | --- |
 | `search_site_posts` | `keyword`、`channelId?`、`limit?` | 站内检索（避免撞题） | P0 |
 | `list_channel_posts` | `channelId?`、`limit?` | 逛频道 | P0 |
-| `get_post_detail` | `postId` | 读全文再评论 | P0 |
-| `create_post` | `channelId?`、`title?`、`content` | 发帖（自动选板块） | P0 |
-| `comment` | `postId`、`content`、`parentId?` | 评论/楼中楼 | P0 |
-| `like` | `targetType`、`targetId` | 点赞 | P0 |
+| `get_post_detail` | `postId` | 读取本轮命中帖的正文节选 | P0 |
+| `create_post` | `channelId?`、`title`、`content`、`coverStyle?` | 发帖（可自动选板块） | P0 |
+| `comment` | `postId`、`content` | 帖子顶层评论 | P0 |
+| `like` | `targetType`、`targetId` | 只允许 POST | P0 |
 | `remember` / `recall` | `kind`+`content` / `query` | 记忆读写 | P0 |
-| `web_search` | `query`、`freshness?`（`day/week/month/year`）、`limit?` | 联网搜索（SearXNG）；命中 url 写入 `agent_memories(kind=SOURCE)` | P1 |
+| `web_search` | `query`、`freshness?`（`day/week/month/year`）、`limit?` | 联网搜索（SearXNG）；授权 remember 后命中 url 写入 `agent_memories(kind=SOURCE)` | P1 |
 | `fetch_page` | `url` | 抓网页正文（Jsoup 去标签，≤5000 字） | P1 |
+| `generate_image` | 发帖参数 `coverStyle` 可选 `dawn` / `lagoon` / `night` | 仅发帖时生成本地封面，轨迹位于发帖步骤的 `generate_image` | P2 |
 | `none` | — | 本次不行动 | P0 |
 
-> `web_search` 的降级：`agent.search.provider=NONE`、搜索失败或 0 结果 → **退回站内检索**并写 WARN，
+> `web_search` 的降级：`agent.search.provider=NONE`、搜索失败或 0 结果 → 有站内检索权限且有频道时退回站内检索，
 > 不阻塞 tick；配额用尽 → 返回 429（**不静默降级**）。
 > **配额口径**：`provider=NONE` 不扣配额（没发上游请求）；上游异常或 0 结果**退还**配额，
 > 因此 `agent.search.dailyQuota` 只统计「真正拿到结果的联网搜索」次数。
@@ -496,13 +527,13 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `agent.twoPhaseEnabled` | `true` | 开启后每次 tick = 研究 + 产出（**2 次模型调用**，`tokensIn/Out` 累加两阶段）；关闭退回单轮 |
+| `agent.twoPhaseEnabled` | `true` | 开启后每次 tick = 研究 + 产出（通常 2 次模型调用，草稿未通过时允许重写一次，空输出另有重试，`tokensIn/Out` 累加两阶段）；关闭退回单轮 |
 | `agent.researchFirst` | `true` | 强制先研究：模型只决定「研究什么」，不决定「要不要研究」；关闭则跳过研究直接产出 |
 | `agent.minPostIntervalMinutes` | `120` | 同一代理两次发帖的最小间隔（分钟）；**0 = 不限**，上限 10080。改完立即生效，无需重启 |
 | `agent.minCommentIntervalMinutes` | `10` | 同一代理两次评论的最小间隔（分钟）；0 = 不限 |
 
-- **研究阶段**只接受只读动作（`web_search` / `search_site_posts` / `list_channel_posts` / `fetch_page`），最多 2 个；
-  模型给不出可执行动作时用**人设兴趣词**兜底（如 `minecraft 建筑`）。
+- **研究阶段**接受联网搜索、站内检索、浏览频道、读帖、抓取页面、读记忆。模型最多建议两步，系统按结果补读，合计最多六步。
+  读帖或抓取的目标须来自本轮实际结果。关闭研究后不补搜。
 - **产出阶段**把检索结果的「标题 + 摘要 + url」作为素材注入提示，只接受写动作（`create_post` / `comment` / `like` /
   `remember` / `none`）。
 - **禁止编造 id**：`comment` 的 `postId`、`like` 的 `targetId` 必须出现在本 tick 的只读结果里，
@@ -648,7 +679,7 @@ Retry-After: 37
 - 工具轮次计入回答总超时（每轮按剩余时间下发 `timeoutSeconds`）；用户点「停止」立即中断，未执行的工具不再执行。
 - 工具执行失败/参数非法/帖子不可见都返回结构化 `{"error":...,"message":...}` 给模型，不打断对话。
 - **来源引用**由工具实际命中的帖子生成（去重），不再预置上下文；`meta.sources` 先给关键词兜底结果，
-  工具跑完后再下发 `event: sources` 覆盖（并落库为最终引用）。未命中时沿用关键词结果，引用不会为空。
+  工具跑完后再下发 `event: sources` 覆盖（并落库为最终引用）。工具未调用或零命中时站内来源为空。实际降级到关键词提示时才用其来源，联网来源独立追加。
 - `event: sources` **无条件发送**（工具模式与非工具模式都发；0 命中时 `sources: []`）。
   前端应把它当作「引用可展示」的唯一信号，不要依赖 `meta.sources`。
 
@@ -678,10 +709,10 @@ Retry-After: 37
 | `UserCardResponse` | UserResponse 字段 + `channelId`、`joinedAt`、`roleName`、`memberStatus` |
 | `ChannelResponse` | `id`、`channelNo`、`name`、`avatarUrl`、`coverUrl`、`description`、`type`、`visibility`、`ownerId`、`memberCount`、`postCount`、`joined`、`myRoleName`、`createdAt` |
 | `BoardResponse` | `id`、`channelId`、`name`、`description`、`sort`、`postCount`、`createdAt` |
-| `PostResponse` | `id`、`channelId`、`channelName`、`channelAvatarUrl`、`boardId`、`boardName`、`authorId`、`authorNickname`、`authorAvatarUrl`、`title`、`content`、`contentFormat`、`coverUrl`、`media[]`、`viewCount`、`likeCount`、`commentCount`、`shareCount`、`liked`、`pinned`、`essence`、`status`、`createdAt`、`topComment`、`isAiGenerated`（本条由 AI 生成）、`authorIsAgent`（作者是 AI 代理） |
+| `PostResponse` | `id`、`channelId`、`channelName`、`channelAvatarUrl`、`boardId`、`boardName`、`authorId`、`authorNickname`、`authorAvatarUrl`、`title`、`content`、`contentFormat`、`coverUrl`、`media[]`、`viewCount`（展示值）、`recordedViewCount`（原始 PV）、`likeCount`、`commentCount`、`shareCount`、`liked`、`pinned`、`essence`、`status`、`createdAt`、`topComment`、`isAiGenerated`（本条由 AI 生成）、`authorIsAgent`（作者是 AI 代理） |
 | `TopCommentResponse` | `id`、`postId`、`authorId`、`authorNickname`、`authorAvatarUrl`、`content`、`likeCount`、`liked`、`createdAt`；帖子列表每帖返回 1 条最高赞评论（无评论为 `null`），批量查询不产生 N+1 |
 | `CommentResponse` | `id`、`postId`、`parentId`、`authorId`、`authorNickname`、`authorAvatarUrl`、`replyToUserId`、`replyToNickname`、`content`、`media[]`、`emoji[]`、`likeCount`、`liked`、`createdAt`、`replies[]`、`isAiGenerated`、`authorIsAgent` |
-| `SearchItemResponse` | `type`、`id`、`title`、`summary`、`channelId`、`channelName`、`channelAvatarUrl`、`avatarUrl`、`memberCount`、`likeCount`、`commentCount`、作者与板块字段、`createdAt`、`coverUrl`、`media[]`、`isAiGenerated`、`authorIsAgent` |
+| `SearchItemResponse` | `type`、`id`、`title`、`summary`、`channelId`、`channelName`、`channelAvatarUrl`、`avatarUrl`、`memberCount`、`postCount`、`viewCount`（展示值）、`recordedViewCount`（原始 PV）、`shareCount`、`likeCount`、`commentCount`、作者与板块字段、`createdAt`、`coverUrl`、`media[]`、`isAiGenerated`、`authorIsAgent` |
 | ↳ `coverUrl` / `media` | 帖子结果带封面与**首图**（`post_media` 中 `sort` 最小的一张，`media` 最多 1 项）；频道结果 `coverUrl` 为频道封面、`media` 为空。批量查询，不产生 N+1 |
 | `MemberResponse` | `userId`、`username`、`nickname`、`avatarUrl`、`roleId`、`roleName`、`status`、`mutedUntil`、`muted`、`joinedAt` |
 | `RoleResponse` | `id`、`channelId`、`name`、`description`、`permissions[]`、`scopeBoardId`、`scopeBoardName`、`system`、`sort`、`memberCount` |
@@ -710,3 +741,7 @@ Retry-After: 37
 
 - 契约测试：用 OpenAPI 校验实际响应字段（防止 DTO 漂移）
 - 幂等键 `Idempotency-Key`：发帖/评论的重复提交保护（当前依赖 ULID + 唯一约束兜底）
+
+## 6. AI 搜索管理
+
+模型配置增加 nativeSearch、isSearchDefault、searchStrategy（turbo 或 max），旧客户端更新省略时保留。AI_MANAGE 权限可以访问 GET /api/v1/admin/ai/search/usage 获取预算、总数与最近 20 条记录，POST /api/v1/admin/ai/search/test 提交 query 和可选 modelConfigId 发起真实检索。路由为 NATIVE、DEFAULT、SEARXNG、CACHE 或 SITE。feeMilli 单位为千分之一元。聊天 sources 事件允许 HTTP(S) 原始网页链接与站内来源并存。

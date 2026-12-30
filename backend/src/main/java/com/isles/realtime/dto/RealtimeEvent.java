@@ -15,12 +15,18 @@ import java.time.Instant;
  * @param ts      事件产生时间（UTC）
  * @param version 信封版本，新增字段不升版本，语义变更才升
  * @param data    事件负载，随 type 而定
+ * @param seq     持久化事件的全局游标（仅可补拉事件有；语音信令等实时消息为 null）
  */
-public record RealtimeEvent(String id, String type, Instant ts, int version, Object data) {
+public record RealtimeEvent(String id, String type, Instant ts, int version, Object data, Long seq) {
 
     public static final int CURRENT_VERSION = 1;
 
     public static RealtimeEvent of(String type, Object data) {
-        return new RealtimeEvent(UlidGenerator.generate(), type, Instant.now(), CURRENT_VERSION, data);
+        return new RealtimeEvent(UlidGenerator.generate(), type, Instant.now(), CURRENT_VERSION, data, null);
+    }
+
+    /** 持久化后回填 seq，WebSocket 推送与补拉使用同一个事件 id/seq，客户端可精确去重。 */
+    public RealtimeEvent withSeq(long seq) {
+        return new RealtimeEvent(id, type, ts, version, data, seq);
     }
 }

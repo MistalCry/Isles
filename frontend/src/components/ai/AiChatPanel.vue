@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -69,6 +69,8 @@ const {
   error: aiError,
   configured,
   enabledModels,
+  preferredModelId,
+  visionFallback,
   selectedModelId,
   selectedModel,
   deepThinking,
@@ -79,6 +81,15 @@ const {
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 /** 频道内（含频道助手）与全局问问的文案/示例不同 */
 const isChannelScope = computed(() => props.scope === 'CHANNEL' || props.scope === 'CHANNEL_ASSISTANT')
+
+// 历史记录和 SSE 只带上游标识。无法唯一匹配时不显示标签，避免误标成当前所选模型。
+const modelNames = computed(() => {
+  const names = new Map<string, string>()
+  for (const { model, name } of enabledModels.value) {
+    names.set(model, names.has(model) && names.get(model) !== name ? '' : name)
+  }
+  return names
+})
 
 const assistantDisplayName = computed(
   () => props.assistantName || (isChannelScope.value ? t('ai.chat.assistant') : t('ai.chat.ask')),
@@ -96,6 +107,9 @@ const nextMessageCursor = ref<string | null>(null)
 const loadingOlder = ref(false)
 /** 消息列表的请求序号：快速切会话时防止旧响应覆盖新会话 */
 const messageSeq = useRequestSeq()
+const sessionListSeq = useRequestSeq()
+let contextVersion = 0
+const creating = ref(false)
 
 const input = ref('')
 const pendingImages = ref<PendingImage[]>([])
@@ -122,25 +136,47 @@ const placeholder = computed(() =>
     : t('ai.chat.placeholder'),
 )
 
-const composerDisabled = computed(() => !configured.value || !isAuthenticated.value || uploading.value)
+const composerDisabled = computed(() =>
+  !configured.value || !isAuthenticated.value || uploading.value || creating.value || messageLoading.value || conversationLoading.value,
+)
 
 const hasConversation = computed(() => activeConversation.value !== null)
 
-onMounted(async () => {
-  if (!isAuthenticated.value) return
-  await aiStore.load()
-  await loadConversations()
+function resetConversation(): void {
+  contextVersion++
+  messageSeq.invalidate()
+  if (streaming.value) stopStreaming()
+  messageLoading.value = false
+  creating.value = false
+  uploading.value = false
+  failedUpload.value = null
+  pendingImages.value = []
+  input.value = ''
+  messages.value = []
+  messageError.value = null
+  streamError.value = null
+  nextMessageCursor.value = null
+}
+
+onBeforeUnmount(() => {
+  sessionListSeq.invalidate()
+  resetConversation()
 })
 
 watch(
-  () => [props.scope, props.channelId],
+  () => [props.scope, props.channelId, authStore.currentUser?.id, isAuthenticated.value],
   async () => {
+    sessionListSeq.invalidate()
+    resetConversation()
+    conversationLoading.value = false
     conversations.value = []
     activeConversation.value = null
-    messages.value = []
-    nextMessageCursor.value = null
-    if (isAuthenticated.value) await loadConversations()
+    if (isAuthenticated.value) {
+      void aiStore.load()
+      await loadConversations()
+    }
   },
+  { immediate: true },
 )
 
 function goLogin(): void {
@@ -153,10 +189,12 @@ function goLogin(): void {
 
 async function loadConversations(): Promise<void> {
   if (!isAuthenticated.value) return
+  const seq = sessionListSeq.next()
   conversationLoading.value = true
   conversationError.value = null
   try {
     const page = await listConversations({ scope: props.scope, channelId: props.channelId, limit: 30 })
+    if (!sessionListSeq.isLatest(seq)) return
     conversations.value = page.items
     if (page.items.length > 0) {
       const currentId = activeConversation.value?.id
@@ -164,16 +202,18 @@ async function loadConversations(): Promise<void> {
       await selectConversation(target)
     }
   } catch (cause) {
-    conversationError.value = resolveErrorMessage(cause, t('ai.chat.sessionsFailed'))
+    if (sessionListSeq.isLatest(seq)) conversationError.value = resolveErrorMessage(cause, t('ai.chat.sessionsFailed'))
   } finally {
-    conversationLoading.value = false
+    if (sessionListSeq.isLatest(seq)) conversationLoading.value = false
   }
 }
 
 async function refreshConversationsQuietly(): Promise<void> {
   if (!isAuthenticated.value) return
+  const version = contextVersion
   try {
     const page = await listConversations({ scope: props.scope, channelId: props.channelId, limit: 30 })
+    if (version !== contextVersion) return
     conversations.value = page.items
     if (activeConversation.value) {
       activeConversation.value = page.items.find((item) => item.id === activeConversation.value?.id) ?? activeConversation.value
@@ -184,14 +224,10 @@ async function refreshConversationsQuietly(): Promise<void> {
 }
 
 async function selectConversation(conversationId: string): Promise<void> {
-  if (streaming.value) stopStreaming()
   const target = conversations.value.find((item) => item.id === conversationId)
   if (!target) return
+  resetConversation()
   activeConversation.value = target
-  messages.value = []
-  nextMessageCursor.value = null
-  messageError.value = null
-  streamError.value = null
   messageLoading.value = true
   // 连点两个会话时，先发的请求可能后到：只认最后一次
   const seq = messageSeq.next()
@@ -214,22 +250,10 @@ async function createNewConversation(): Promise<void> {
     goLogin()
     return
   }
+  if (creating.value) return
   if (streaming.value) stopStreaming()
-  try {
-    const conversation = await createConversation({
-      scope: props.scope,
-      channelId: props.channelId,
-      modelConfigId: selectedModelId.value,
-    })
-    conversations.value = [conversation, ...conversations.value.filter((item) => item.id !== conversation.id)]
-    activeConversation.value = conversation
-    messages.value = []
-    nextMessageCursor.value = null
-    streamError.value = null
-    input.value = ''
-  } catch (cause) {
-    ElMessage.error(resolveErrorMessage(cause, t('ai.chat.createFailed')))
-  }
+  const created = await createConversationForSend()
+  if (created) resetConversation()
 }
 
 async function handleRename(conversationId: string, title: string): Promise<void> {
@@ -247,6 +271,7 @@ async function handleDelete(conversationId: string): Promise<void> {
     await deleteConversation(conversationId)
     conversations.value = conversations.value.filter((item) => item.id !== conversationId)
     if (activeConversation.value?.id === conversationId) {
+      resetConversation()
       activeConversation.value = null
       messages.value = []
       nextMessageCursor.value = null
@@ -289,7 +314,7 @@ async function send(): Promise<void> {
     ElMessage.warning(aiStatus.value?.message ?? t('ai.chat.noModel'))
     return
   }
-  if (streaming.value || uploading.value) return
+  if (streaming.value || composerDisabled.value) return
   const content = input.value.trim()
   const imageUrls = pendingImages.value.map((item) => item.url)
   if (!content && imageUrls.length === 0) return
@@ -332,18 +357,25 @@ async function send(): Promise<void> {
 }
 
 async function createConversationForSend(): Promise<AiConversation | null> {
+  const version = contextVersion
+  creating.value = true
   try {
     const conversation = await createConversation({
       scope: props.scope,
       channelId: props.channelId,
       modelConfigId: selectedModelId.value,
     })
-    conversations.value = [conversation, ...conversations.value]
+    if (version !== contextVersion) return null
+    sessionListSeq.invalidate()
+    conversationLoading.value = false
+    conversations.value = [conversation, ...conversations.value.filter(item => item.id !== conversation.id)]
     activeConversation.value = conversation
     return conversation
   } catch (cause) {
-    ElMessage.error(resolveErrorMessage(cause, t('ai.chat.conversationFailed')))
+    if (version === contextVersion) ElMessage.error(resolveErrorMessage(cause, t('ai.chat.conversationFailed')))
     return null
+  } finally {
+    if (version === contextVersion) creating.value = false
   }
 }
 
@@ -400,8 +432,16 @@ async function runStream(start: StreamStarter): Promise<void> {
 
   const handlers: StreamHandlers = {
     onMeta: (meta) => {
+      if (controller.signal.aborted) return
       metaSources = meta.sources ?? []
       currentAssistantId.value = meta.messageId
+      // 视觉首轮未输出而重试时沿用原来的消息，不追加空白气泡。
+      const existing = findMessage(meta.messageId)
+      if (existing) {
+        existing.model = meta.model
+        existing.notice = meta.notice ?? null
+        return
+      }
       const placeholder: AiMessage = {
         id: meta.messageId,
         conversationId: meta.conversationId,
@@ -423,6 +463,7 @@ async function runStream(start: StreamStarter): Promise<void> {
       scrollToBottom()
     },
     onSources: (payload) => {
+      if (controller.signal.aborted) return
       sourcesEventReceived = true
       const message = findMessage(currentAssistantId.value)
       if (!message) return
@@ -430,18 +471,21 @@ async function runStream(start: StreamStarter): Promise<void> {
       message.sources = payload.sources
     },
     onDelta: (delta) => {
+      if (controller.signal.aborted) return
       const message = findMessage(currentAssistantId.value)
       if (!message) return
       message.content += delta
       if (isNearBottom()) scrollToBottom()
     },
     onReasoning: (delta) => {
+      if (controller.signal.aborted) return
       const message = findMessage(currentAssistantId.value)
       if (!message) return
       message.reasoningContent = (message.reasoningContent ?? '') + delta
       if (isNearBottom()) scrollToBottom()
     },
     onDone: (done) => {
+      if (controller.signal.aborted) return
       const message = findMessage(done.messageId)
       if (!message) return
       // 兜底只服务「没收到 sources 事件」的链路（未开工具调用 / 网络中断在半路）：
@@ -454,6 +498,8 @@ async function runStream(start: StreamStarter): Promise<void> {
       message.tokenOut = done.tokenOut ?? message.tokenOut
     },
     onError: (error) => {
+      if (controller.signal.aborted) return
+      markStreamingMessage('FAILED')
       streamError.value = error.message
     },
   }
@@ -461,21 +507,21 @@ async function runStream(start: StreamStarter): Promise<void> {
   try {
     await start(handlers, controller.signal)
   } catch (cause) {
-    if (controller.signal.aborted) {
-      markStreamingMessage('ABORTED')
-    } else {
+    if (!controller.signal.aborted) {
       const message = cause instanceof AppError ? cause.message : resolveErrorMessage(cause, t('ai.chat.failed'))
       streamError.value = message
       ElMessage.error(message)
       markStreamingMessage('FAILED')
     }
   } finally {
-    markStreamingMessage(null)
-    streaming.value = false
-    currentAssistantId.value = null
-    abortController.value = null
-    scrollToBottom()
-    void refreshConversationsQuietly()
+    if (abortController.value === controller) {
+      markStreamingMessage('FAILED')
+      streaming.value = false
+      currentAssistantId.value = null
+      abortController.value = null
+      scrollToBottom()
+      void refreshConversationsQuietly()
+    }
   }
 }
 
@@ -488,6 +534,10 @@ function markStreamingMessage(status: AiMessage['status'] | null): void {
 function stopStreaming(): void {
   const messageId = currentAssistantId.value
   abortController.value?.abort()
+  markStreamingMessage('ABORTED')
+  abortController.value = null
+  currentAssistantId.value = null
+  streaming.value = false
   if (messageId) {
     void stopMessage(messageId).catch(() => undefined)
   }
@@ -523,7 +573,9 @@ async function handleFileChange(event: Event): Promise<void> {
     ElMessage.warning(t('ai.chat.imageLimit'))
     return
   }
+  const version = contextVersion
   for (const file of files) {
+    if (version !== contextVersion) return
     if (!file.type.startsWith('image/')) {
       ElMessage.warning(t('ai.chat.imageOnly'))
       continue
@@ -542,20 +594,25 @@ async function handleFileChange(event: Event): Promise<void> {
 
 /** 单个文件上传：带百分比，失败时记住文件供「重试」 */
 async function uploadOne(file: File): Promise<void> {
+  const version = contextVersion
   uploading.value = true
   uploadPercent.value = 0
   failedUpload.value = null
   try {
     const media = await uploadMedia(file, (percent) => {
-      uploadPercent.value = percent
+      if (version === contextVersion) uploadPercent.value = percent
     })
+    if (version !== contextVersion) return
     if (media.url) pendingImages.value = [...pendingImages.value, { url: media.url, name: file.name }]
   } catch (cause) {
+    if (version !== contextVersion) return
     ElMessage.error(resolveErrorMessage(cause, t('editor.imageUploadFailed')))
     failedUpload.value = file
   } finally {
-    uploading.value = false
-    uploadPercent.value = 0
+    if (version === contextVersion) {
+      uploading.value = false
+      uploadPercent.value = 0
+    }
   }
 }
 
@@ -609,7 +666,7 @@ function scrollToBottom(): void {
 }
 
 function onSelectModel(value: string | number | boolean | object): void {
-  aiStore.selectModel(String(value))
+  aiStore.selectModel(value === 'auto' ? null : String(value))
 }
 
 function onToggleDeepThinking(value: boolean | string | number): void {
@@ -671,7 +728,7 @@ function retryMessages(): void {
           v-else-if="!hasConversation && messages.length === 0"
           class="ai-chat__state"
           :title="t('ai.startFirst')"
-          :description="scope === 'CHANNEL' ? t('ai.chat.channelScopeHint') : t('ai.chat.globalScopeHint')"
+          :description="isChannelScope ? t('ai.chat.channelScopeHint') : t('ai.chat.globalScopeHint')"
         >
           <template #action>
             <div class="ai-chat__examples">
@@ -704,6 +761,7 @@ function retryMessages(): void {
             v-for="message in messages"
             :key="message.id"
             :message="message"
+            :model-name="message.model ? modelNames.get(message.model) : undefined"
             :streaming="streaming && message.id === currentAssistantId"
             :editable="message.role === 'USER'"
             :can-regenerate="isLastAssistant(message) && !streaming"
@@ -775,11 +833,12 @@ function retryMessages(): void {
               <el-select
                 v-if="enabledModels.length > 1"
                 class="composer__model"
-                :model-value="selectedModelId ?? undefined"
+                :model-value="preferredModelId ?? 'auto'"
                 size="small"
                 :placeholder="t('ai.pickModel')"
                 @change="onSelectModel"
               >
+                <el-option value="auto" :label="t('ai.chat.useDefault')" />
                 <el-option
                   v-for="model in enabledModels"
                   :key="model.id"
@@ -822,6 +881,9 @@ function retryMessages(): void {
         <p class="ai-chat__hint">
           <el-icon :size="12"><ChatDotRound /></el-icon>
           {{ t('ai.chat.disclaimer') }}
+          <span v-if="visionFallback && selectedModelId !== visionFallback.id">
+            {{ t('ai.chat.visionBackup', { name: visionFallback.name }) }}
+          </span>
           <span v-if="selectedModel">{{ t('ai.chat.currentModel', { name: selectedModel.name }) }}</span>
         </p>
       </footer>
@@ -1036,7 +1098,7 @@ function retryMessages(): void {
   justify-content: center;
   margin-top: var(--isles-space-2);
   color: var(--isles-text-muted);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
   text-align: center;
 
   span {

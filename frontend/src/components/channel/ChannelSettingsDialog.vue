@@ -11,6 +11,7 @@ import {
   CHANNEL_PERMISSIONS,
   canManageChannel,
   hasChannelPermission,
+  isChannelOwner,
   resolveChannelPermissions,
 } from '@/utils/channelPermissions'
 import { formatDateTime } from '@/utils/format'
@@ -69,7 +70,7 @@ const canInvite = computed(
 )
 const canMuteAll = computed(() => hasChannelPermission(permissions.value, CHANNEL_PERMISSIONS.MUTE_ALL))
 const canManageCenter = computed(() => canManageChannel(permissions.value))
-const isOwner = computed(() => Boolean(props.channel.ownerId && props.channel.ownerId === auth.currentUser?.id) || props.channel.myRoleName === t('channel.role.owner'))
+const isOwner = computed(() => isChannelOwner(props.channel, auth.currentUser?.id))
 
 const muteAllActive = computed(
   () => Boolean(props.channel.muteAllUntil && new Date(props.channel.muteAllUntil).getTime() > Date.now()),
@@ -136,8 +137,10 @@ async function applyMuteAll(): Promise<void> {
   }
   muteAllLoading.value = true
   try {
-    await manageApi.setMuteAll(props.channel.id, seconds)
-    props.channel.muteAllUntil = new Date(Date.now() + seconds * 1000).toISOString()
+    const channelId = props.channel.id
+    await manageApi.setMuteAll(channelId, seconds)
+    if (props.channel.id !== channelId) return
+    emit('updated', { ...props.channel, muteAllUntil: new Date(Date.now() + seconds * 1000).toISOString() })
     ElMessage.success(t('channel.settings.muteAllOn'))
   } catch {
     // 拦截器已提示
@@ -149,8 +152,10 @@ async function applyMuteAll(): Promise<void> {
 async function liftMuteAll(): Promise<void> {
   muteAllLoading.value = true
   try {
-    await manageApi.setMuteAll(props.channel.id, 0)
-    props.channel.muteAllUntil = null
+    const channelId = props.channel.id
+    await manageApi.setMuteAll(channelId, 0)
+    if (props.channel.id !== channelId) return
+    emit('updated', { ...props.channel, muteAllUntil: null })
     ElMessage.success(t('channel.settings.muteAllOff'))
   } catch {
     // 拦截器已提示
@@ -243,11 +248,7 @@ function goManageCenter(): void {
         {{
           t('channel.settings.memberSummary', {
             n: channel.memberCount ?? 0,
-            owner: isOwner
-              ? t('channel.settings.you')
-              : channel.myRoleName === t('channel.role.owner')
-                ? t('channel.role.owner')
-                : '—',
+            owner: isOwner ? t('channel.settings.you') : (channel.ownerId || '—'),
           })
         }}
       </p>
@@ -407,7 +408,7 @@ function goManageCenter(): void {
 }
 
 .danger-block--danger {
-  border-color: #f0c9c9;
-  background: #fff8f8;
+  border-color: var(--isles-danger-border);
+  background: var(--isles-danger-soft);
 }
 </style>

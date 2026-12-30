@@ -13,9 +13,11 @@
  * 运行：BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/content-regression.mjs
  */
 
+import { required } from './lib/fixture.mjs'
+
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const MODE_KEY = 'content.sensitiveWord.mode'
 

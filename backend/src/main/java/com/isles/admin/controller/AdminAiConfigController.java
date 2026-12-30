@@ -1,6 +1,9 @@
 package com.isles.admin.controller;
 
 import com.isles.ai.dto.AiRequests;
+import com.isles.agent.search.SearchLedger;
+import com.isles.agent.search.SearchProvider;
+import com.isles.agent.search.WebSearch;
 import com.isles.ai.dto.AiResponses;
 import com.isles.ai.service.AiModelConfigService;
 import com.isles.common.pagination.PageResult;
@@ -32,6 +35,25 @@ public class AdminAiConfigController {
 
     private final AiModelConfigService modelConfigService;
     private final CurrentUserProvider currentUserProvider;
+
+    private final SearchLedger ledger;
+    private final WebSearch web;
+
+    @GetMapping("/search/usage")
+    @RequirePlatformPermission(PlatformPermission.AI_MANAGE)
+    public java.util.Map<String, Object> usage() {
+        return ledger.report();
+    }
+
+    public record SearchTest(@jakarta.validation.constraints.NotBlank
+                             @jakarta.validation.constraints.Size(max = 180) String query, String modelConfigId) {}
+
+    @PostMapping("/search/test")
+    @RequirePlatformPermission(PlatformPermission.AI_MANAGE)
+    public SearchProvider.Batch testSearch(@Valid @RequestBody SearchTest request) {
+        return web.lookup(currentUserProvider.requireUserId(), "ADMIN",
+                modelConfigService.findEnabled(request.modelConfigId()), request.query(), null, 5, false);
+    }
 
     @GetMapping("/models")
     @RequirePlatformPermission(PlatformPermission.AI_MANAGE)

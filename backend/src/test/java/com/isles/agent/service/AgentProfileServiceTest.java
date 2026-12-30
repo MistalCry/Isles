@@ -58,7 +58,8 @@ class AgentProfileServiceTest {
         });
         service = new AgentProfileService(profileMapper, mock(AgentRunMapper.class), userMapper,
                 mock(PasswordEncoder.class), new JsonSupport(), mock(PlatformAuditService.class),
-                mock(PlatformSettingService.class), new AgentModelService(modelConfigService));
+                mock(PlatformSettingService.class), new AgentModelService(modelConfigService),
+                mock(com.isles.media.service.MediaAccessService.class));
     }
 
     @Test
@@ -144,13 +145,28 @@ class AgentProfileServiceTest {
         verify(profileMapper).update(eq(null), any());
     }
 
+    @Test
+    void should_validate_timezone_and_default_to_utc_when_omitted() {
+        when(modelConfigService.findEnabled(null)).thenReturn(null);
+        AgentDtos.AgentView view = service.create(new AgentDtos.SaveAgentRequest(null, "岛民小蓝", null,
+                List.of(), "casual", List.of(), null, 2, 8, List.of(), null, "ACTIVE", null, null), "admin-1");
+        assertThat(view.timezone()).isEqualTo("UTC");
+
+        assertThatThrownBy(() -> service.create(new AgentDtos.SaveAgentRequest(null, "岛民小蓝", null,
+                List.of(), "casual", List.of(), "Not/AZone", 2, 8, List.of(), null, "ACTIVE", null, null),
+                "admin-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+    }
+
     private AgentDtos.SaveAgentRequest request(String avatarUrl) {
         return request(avatarUrl, null);
     }
 
     private AgentDtos.SaveAgentRequest request(String avatarUrl, String modelConfigId) {
         return new AgentDtos.SaveAgentRequest(null, "岛民小蓝", "喜欢露营", List.of("露营"), "casual",
-                List.of(List.of(20, 24)), 2, 8, List.of("ch-1"), null, "ACTIVE", avatarUrl, modelConfigId);
+                List.of(List.of(20, 24)), "Asia/Shanghai", 2, 8, List.of("ch-1"), null, "ACTIVE", avatarUrl,
+                modelConfigId);
     }
 
     private AgentProfile profile() {

@@ -46,7 +46,7 @@ public class PlatformAdminService {
     private final Set<String> bootstrapUsernames;
     private final ConcurrentHashMap<String, CachedRole> roleCache = new ConcurrentHashMap<>();
 
-    private record CachedRole(PlatformRole role, long loadedAt) {
+    private record CachedRole(PlatformRole role, long validUntil) {
     }
 
     public PlatformAdminService(PlatformAdminGrantMapper grantMapper,
@@ -79,11 +79,16 @@ public class PlatformAdminService {
         }
         long now = System.currentTimeMillis();
         CachedRole cached = roleCache.get(userId);
-        if (cached != null && now - cached.loadedAt() < ROLE_CACHE_TTL.toMillis()) {
+        if (cached != null && now < cached.validUntil()) {
             return cached.role();
         }
-        PlatformRole role = loadRole(userId);
-        roleCache.put(userId, new CachedRole(role, now));
+        PlatformAdminGrant grant = grantMapper.selectActiveByUserId(userId);
+        PlatformRole role = loadRole(userId, grant);
+        long validUntil = now + ROLE_CACHE_TTL.toMillis();
+        if (grant != null && grant.getExpiresAt() != null) {
+            validUntil = Math.min(validUntil, ClockTimes.toInstant(grant.getExpiresAt()).toEpochMilli());
+        }
+        roleCache.put(userId, new CachedRole(role, validUntil));
         return role;
     }
 
@@ -133,6 +138,7 @@ public class PlatformAdminService {
     public PlatformAdminDtos.AdminView grant(PlatformAdminDtos.GrantRequest request, String operatorId) {
         PlatformRole role = requireRole(request.role());
         User target = requireUser(request.userId());
+        checkGrantChange(target.getId(), role, request.expiresAt(), operatorId);
         LocalDateTime expiresAt = toUtc(request.expiresAt());
 
         // 一个用户只保留一条授权：先删后插，避免「过期行 + 新行」并存
@@ -156,15 +162,13 @@ public class PlatformAdminService {
     public PlatformAdminDtos.AdminView changeRole(String userId, PlatformAdminDtos.ChangeRoleRequest request,
                                                   String operatorId) {
         PlatformRole role = requireRole(request.role());
+        checkGrantChange(userId, role, request.expiresAt(), operatorId);
         PlatformAdminGrant existing = grantMapper.selectActiveByUserId(userId);
         if (existing == null) {
             // 引导超管改角色：等价于首次正式授权
             return grant(new PlatformAdminDtos.GrantRequest(userId, role.name(), request.expiresAt()), operatorId);
         }
         PlatformRole previousRole = PlatformRole.fromName(existing.getRole());
-        if (previousRole == PlatformRole.SUPER_ADMIN && role != PlatformRole.SUPER_ADMIN) {
-            requireAnotherSuperAdmin(userId);
-        }
         LocalDateTime expiresAt = toUtc(request.expiresAt());
         existing.setRole(role.name());
         existing.setExpiresAt(expiresAt);
@@ -207,8 +211,7 @@ public class PlatformAdminService {
     // 内部实现
     // ------------------------------------------------------------------
 
-    private PlatformRole loadRole(String userId) {
-        PlatformAdminGrant grant = grantMapper.selectActiveByUserId(userId);
+    private PlatformRole loadRole(String userId, PlatformAdminGrant grant) {
         if (grant != null) {
             PlatformRole role = PlatformRole.fromName(grant.getRole());
             if (role != null) {
@@ -231,6 +234,19 @@ public class PlatformAdminService {
     /**
      * 至少保留一个超级管理员：按用户去重统计（正式授权 + 引导超管），排除本次被撤销者后必须仍有人。
      */
+    private void checkGrantChange(String userId, PlatformRole role, Instant expiresAt, String operatorId) {
+        // POST 授权可覆盖旧行，必须与 PUT 改角色使用同一规则。
+        if (role == PlatformRole.SUPER_ADMIN && expiresAt == null) {
+            return;
+        }
+        if (userId.equals(operatorId)) {
+            throw new AppException(ErrorCode.ADMIN_SELF_REVOKE_FORBIDDEN);
+        }
+        if (isSuperAdmin(userId)) {
+            requireAnotherSuperAdmin(userId);
+        }
+    }
+
     private void requireAnotherSuperAdmin(String excludedUserId) {
         long total = queryMapper.countActiveSuperAdmins();
         boolean excludedIsSuperAdmin = isSuperAdmin(excludedUserId);

@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
-import { AppError, API_BASE_URL, http } from './client'
-import { getAccessToken } from './token'
+import { AppError, API_BASE_URL, http, refreshForRetry } from './client'
+import { getAccessToken, getSessionVersion } from './token'
 
 /**
  * AI 能力接口封装（docs/03 §4.11 / §4.17、docs/05 待细化项）。
@@ -33,6 +33,10 @@ export interface AiModel {
   toolCallEnabled: boolean
   thinkingMode?: 'REASONING_EFFORT' | 'CHAT_TEMPLATE' | 'ENABLE_THINKING' | 'BOTH' | 'NONE'
   isDefault: boolean
+  isVisionDefault?: boolean
+  nativeSearch?: boolean
+  isSearchDefault?: boolean
+  searchStrategy?: 'turbo' | 'max'
   enabled: boolean
   timeoutSeconds?: number | null
   maxTokens?: number | null
@@ -452,6 +456,7 @@ async function postStream(
   retried = false,
 ): Promise<void> {
   const token = getAccessToken()
+  const session = getSessionVersion()
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     credentials: 'include',
@@ -464,8 +469,9 @@ async function postStream(
     signal,
   })
 
-  if (response.status === 401 && !retried) {
-    if (await refreshTokenOnce()) {
+  if (response.status === 401 && !retried && token && !signal?.aborted) {
+    const refreshed = await refreshForRetry(session, `Bearer ${token}`)
+    if (refreshed && session === getSessionVersion() && !signal?.aborted) {
       return postStream(path, payload, handlers, signal, true)
     }
   }
@@ -479,7 +485,6 @@ async function postStream(
   let buffer = ''
   let completed = false
   try {
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -574,25 +579,6 @@ async function toStreamError(response: Response): Promise<AppError> {
     // 非 JSON 响应（代理错误页等）：保留默认文案
   }
   return new AppError({ code, message, status: response.status })
-}
-
-let refreshPromise: Promise<boolean> | null = null
-
-async function refreshTokenOnce(): Promise<boolean> {
-  if (!refreshPromise) {
-    refreshPromise = (async () => {
-      try {
-        const [{ useAuthStore }, { pinia }] = await Promise.all([import('@/stores/auth'), import('@/stores')])
-        const token = await useAuthStore(pinia).refresh()
-        return Boolean(token)
-      } catch {
-        return false
-      } finally {
-        refreshPromise = null
-      }
-    })()
-  }
-  return refreshPromise
 }
 
 function isAbortError(error: unknown): boolean {

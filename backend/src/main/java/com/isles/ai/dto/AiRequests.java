@@ -112,7 +112,13 @@ public final class AiRequests {
             Integer maxTokens,
 
             /** 是否启用工具调用（function calling）；默认关闭时问答走关键词检索。 */
-            boolean toolCallEnabled) {
+            boolean toolCallEnabled,
+
+            /** 兼容老客户端，更新时省略即保留原配置。 */
+            Boolean isVisionDefault,
+            Boolean nativeSearch,
+            Boolean isSearchDefault,
+            @Pattern(regexp = "turbo|max") String searchStrategy) {
     }
 
     /** 未保存配置时的连通性测试。 */

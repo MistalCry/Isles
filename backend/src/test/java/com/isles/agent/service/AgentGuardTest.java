@@ -210,6 +210,20 @@ class AgentGuardTest {
         assertThat(guard.checkComment(profile(2, 8)).allowed()).isFalse();
     }
 
+    @Test
+    void follow_up_post_reuses_daily_limit_and_interval_without_topic_duplicate_check() {
+        when(runMapper.countOutputSinceAll(eq("POST"), any())).thenReturn(0L);
+        when(runMapper.countOutputSince(eq("agent-1"), eq("POST"), any())).thenReturn(0L);
+        when(runMapper.lastOutputAt("agent-1", "POST")).thenReturn(null);
+        when(memoryService.isDuplicateTopic(anyString(), anyString())).thenReturn(true);
+
+        assertThat(guard.checkFollowUpPost(profile(5, 8)).allowed()).isTrue();
+        verify(memoryService, org.mockito.Mockito.never()).isDuplicateTopic(anyString(), anyString());
+
+        when(runMapper.countOutputSince(eq("agent-1"), eq("POST"), any())).thenReturn(5L);
+        assertThat(guard.checkFollowUpPost(profile(5, 8)).allowed()).isFalse();
+    }
+
     private AgentProfile profile(int postsPerDay, int commentsPerDay) {
         AgentProfile profile = new AgentProfile();
         profile.setUserId("agent-1");

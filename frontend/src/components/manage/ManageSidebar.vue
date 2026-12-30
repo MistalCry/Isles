@@ -19,10 +19,7 @@ import {
 } from '@element-plus/icons-vue'
 import { useChannelStore } from '@/stores/channel'
 import { useRequireLogin } from '@/composables/useRequireLogin'
-import {
-  CHANNEL_PERMISSIONS,
-  hasChannelPermission,
-} from '@/utils/channelPermissions'
+import { canOpenSection } from '@/utils/channelPermissions'
 import { formatCount } from '@/utils/format'
 import type { ChannelSummary } from '@/types/models'
 import CreateChannelDialog from '../CreateChannelDialog.vue'
@@ -52,78 +49,59 @@ interface NavItem {
   key: string
   label: string
   icon: Component
-  allowed: boolean
 }
 
 const navItems = computed<NavItem[]>(() => [
-  { key: 'home', label: t('manage.nav.overview'), icon: HomeFilled, allowed: true },
+  { key: 'home', label: t('manage.nav.overview'), icon: HomeFilled },
   {
     key: 'profile',
     label: t('channel.settings.tabProfile'),
     icon: Setting,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.CHANNEL_SETTINGS),
   },
   {
     key: 'content',
     label: t('manage.nav.content'),
     icon: Document,
-    allowed:
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.CONTENT_MANAGE) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.POST_DELETE) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.POST_PIN) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.POST_ESSENCE),
   },
   {
     key: 'members',
     label: t('manage.nav.members'),
     icon: User,
-    allowed:
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.MEMBER_REMOVE) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.MEMBER_MUTE) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.ROLE_MANAGE) ||
-      hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.INVITE_APPROVE),
   },
   {
     key: 'boards',
     label: t('manage.nav.boards'),
     icon: Files,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.BOARD_MANAGE),
   },
   {
     key: 'data',
     label: t('manage.nav.data'),
     icon: DataAnalysis,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.DATA_VIEW),
   },
   {
     key: 'logs',
     label: t('manage.nav.logs'),
     icon: MessageBox,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.LOG_VIEW),
   },
   {
     key: 'reports',
     label: t('manage.nav.reports'),
     icon: Warning,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.CONTENT_MANAGE),
   },
   {
     key: 'apps',
     label: t('manage.nav.apps'),
     icon: Grid,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.CHANNEL_SETTINGS),
   },
   {
     key: 'activities',
     label: t('manage.nav.activities'),
     icon: Calendar,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.CHANNEL_SETTINGS),
   },
   {
     key: 'assistant',
     label: t('manage.nav.assistant'),
     icon: MagicStick,
-    allowed: hasChannelPermission(props.permissions, CHANNEL_PERMISSIONS.AI_MANAGE),
   },
 ])
 
@@ -200,7 +178,7 @@ function handleCreated(channel: { id: string }): void {
 
     <nav class="manage-sidebar__nav" :aria-label="t('channel.manageFeatures')">
       <button
-        v-for="item in navItems.filter((entry) => entry.allowed)"
+        v-for="item in navItems.filter((entry) => canOpenSection(entry.key, permissions))"
         :key="item.key"
         type="button"
         class="manage-nav-item"

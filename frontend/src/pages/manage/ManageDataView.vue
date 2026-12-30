@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRequestSeq } from '@/composables/useRequestSeq'
+import { trendCsv } from '@/utils/statsCsv'
 import { manageApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { formatCount } from '@/utils/format'
@@ -20,6 +22,7 @@ const days = ref(7)
 const stats = ref<ManageStats | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
+const request = useRequestSeq()
 
 const overview = computed(() => stats.value?.overview ?? null)
 const memberCount = computed(() => overview.value?.memberCount ?? props.channel.memberCount ?? 0)
@@ -27,41 +30,47 @@ const postCount = computed(() => overview.value?.postCount ?? props.channel.post
 const activeRate = computed(() => {
   const value = overview.value?.activeRate
   if (value === undefined || value === null) return '—'
-  return `${(value <= 1 ? value * 100 : value).toFixed(1)}%`
+  return `${(value * 100).toFixed(1)}%`
 })
 
-const maxDistribution = computed(() => {
-  const values = [
-    ...(stats.value?.boardDistribution ?? []).map((item) => item.value),
-    ...(stats.value?.roleDistribution ?? []).map((item) => item.value),
-  ]
-  return Math.max(1, ...values)
-})
+function distributionPercent(value: number, items: Array<{ value: number }>): string {
+  const total = items.reduce((sum, item) => sum + item.value, 0)
+  return total ? `${(value / total) * 100}%` : '0%'
+}
 
-function distributionPercent(value: number): string {
-  return `${Math.max(2, Math.round((value / maxDistribution.value) * 100))}%`
+function ratio(count: number, total: number): string {
+  return total > 0 ? `${(count * 100 / total).toFixed(1)}% (${count}/${total})` : '—'
+}
+
+function downloadCsv(): void {
+  if (loading.value || !stats.value?.trend.length) return
+  const data = new Blob(['\uFEFF', trendCsv(stats.value.trend)], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(data)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `isles-${props.channelId}-${days.value}d.csv`
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 async function load(): Promise<void> {
+  const seq = request.next()
+  stats.value = null
   loading.value = true
   error.value = null
   try {
-    stats.value = await manageApi.getManageStats(props.channelId, days.value)
+    const data = await manageApi.getManageStats(props.channelId, days.value)
+    if (request.isLatest(seq)) stats.value = data
   } catch (err) {
+    if (!request.isLatest(seq)) return
     error.value = resolveErrorMessage(err, t('manage.data.loadFailed'))
     stats.value = null
   } finally {
-    loading.value = false
+    if (request.isLatest(seq)) loading.value = false
   }
 }
 
-watch(days, () => {
-  void load()
-})
-
-onMounted(() => {
-  void load()
-})
+watch([() => props.channelId, days], load, { immediate: true, flush: 'sync' })
 </script>
 
 <template>
@@ -69,8 +78,11 @@ onMounted(() => {
     <header class="manage-section__header">
       <div>
         <h2>{{ t('manage.nav.data') }}</h2>
-        <p class="muted">{{ t('manage.data.subtitle') }}</p>
+        <p class="muted">{{ t('manage.data.periodHint', { days }) }}</p>
       </div>
+      <el-button size="small" :disabled="loading || !stats?.trend.length" @click="downloadCsv">
+        {{ t('manage.data.exportCsv') }}
+      </el-button>
       <el-radio-group v-model="days" size="small">
         <el-radio-button :value="7">{{ t('manage.data.last7') }}</el-radio-button>
         <el-radio-button :value="30">{{ t('manage.data.last30') }}</el-radio-button>
@@ -99,9 +111,41 @@ onMounted(() => {
           <strong>{{ activeRate }}</strong>
         </div>
         <div class="stat-card isles-card">
-          <span class="muted">{{ t('manage.data.totalInteractions') }}</span>
+          <span class="muted">{{ t('manage.data.yesterdayInteractions') }}</span>
           <strong>{{ formatCount(overview?.totalInteractions) }}</strong>
         </div>
+        <div class="stat-card isles-card">
+          <span class="muted">{{ t('manage.home.newMembers') }}</span>
+          <strong>{{ formatCount(overview?.yesterdayNewMembers) }}</strong>
+        </div>
+        <div class="stat-card isles-card">
+          <span class="muted">{{ t('manage.home.newPosts') }}</span>
+          <strong>{{ formatCount(overview?.yesterdayNewPosts) }}</strong>
+        </div>
+        <template v-if="stats?.retention">
+          <div class="stat-card isles-card">
+            <span class="muted">{{ t('manage.data.retention1') }}</span>
+            <strong>{{ ratio(stats.retention.day1Returned, stats.retention.day1Eligible) }}</strong>
+          </div>
+          <div class="stat-card isles-card">
+            <span class="muted">{{ t('manage.data.retention7') }}</span>
+            <strong>{{ ratio(stats.retention.day7Returned, stats.retention.day7Eligible) }}</strong>
+          </div>
+        </template>
+        <template v-if="stats?.assistant">
+          <div class="stat-card isles-card">
+            <span class="muted">{{ t('manage.data.assistantPosts') }}</span>
+            <strong>{{ formatCount(stats.assistant.posts) }}</strong>
+          </div>
+          <div class="stat-card isles-card">
+            <span class="muted">{{ t('manage.data.assistantInteractions') }}</span>
+            <strong>{{ formatCount(stats.assistant.interactions) }}</strong>
+          </div>
+          <div class="stat-card isles-card">
+            <span class="muted">{{ t('manage.data.assistantSuccess') }}</span>
+            <strong>{{ ratio(stats.assistant.successful, stats.assistant.completed) }}</strong>
+          </div>
+        </template>
       </div>
 
       <div class="data-grid">
@@ -111,6 +155,26 @@ onMounted(() => {
         <div class="isles-card data-panel">
           <StatsTrendChart :points="stats?.trend ?? []" metric="posts" :label="t('manage.data.postTrend')" />
         </div>
+        <div class="isles-card data-panel">
+          <StatsTrendChart :points="stats?.trend ?? []" metric="members" :label="t('manage.data.memberTrend')" />
+        </div>
+        <div class="isles-card data-panel">
+          <StatsTrendChart :points="stats?.trend ?? []" metric="newMembers" :label="t('manage.data.newMemberTrend')" />
+        </div>
+        <div class="isles-card data-panel">
+          <StatsTrendChart :points="stats?.trend ?? []" metric="interactions" :label="t('manage.data.interactionTrend')" />
+        </div>
+        <div class="isles-card data-panel">
+          <StatsTrendChart :points="stats?.trend ?? []" metric="activeRate" :label="t('manage.data.activeTrend')" />
+        </div>
+      </div>
+
+      <div v-if="stats?.funnel" class="isles-card data-panel">
+        <h3 class="data-panel__title">{{ t('manage.data.funnel') }}</h3>
+        <p>{{ t('manage.data.funnelStats', {
+          views: stats.funnel.viewCount, likes: stats.funnel.likeCount,
+          comments: stats.funnel.commentCount, shares: stats.funnel.shareCount,
+        }) }}</p>
       </div>
 
       <div class="data-grid">
@@ -119,7 +183,7 @@ onMounted(() => {
           <div v-if="stats?.boardDistribution?.length" class="distribution">
             <div v-for="item in stats.boardDistribution" :key="item.name" class="distribution__row">
               <span class="distribution__name">{{ item.name }}</span>
-              <span class="distribution__bar"><span :style="{ width: distributionPercent(item.value) }" /></span>
+              <span class="distribution__bar"><span :style="{ width: distributionPercent(item.value, stats.boardDistribution) }" /></span>
               <span class="distribution__value">{{ item.value }}</span>
             </div>
           </div>
@@ -131,7 +195,7 @@ onMounted(() => {
           <div v-if="stats?.roleDistribution?.length" class="distribution">
             <div v-for="item in stats.roleDistribution" :key="item.name" class="distribution__row">
               <span class="distribution__name">{{ item.name }}</span>
-              <span class="distribution__bar"><span :style="{ width: distributionPercent(item.value) }" /></span>
+              <span class="distribution__bar"><span :style="{ width: distributionPercent(item.value, stats.roleDistribution) }" /></span>
               <span class="distribution__value">{{ item.value }}</span>
             </div>
           </div>
@@ -165,6 +229,7 @@ onMounted(() => {
 <style scoped lang="scss">
 .manage-section__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--isles-space-3);
@@ -205,13 +270,18 @@ onMounted(() => {
 
 .data-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: var(--isles-space-4);
   margin-top: var(--isles-space-4);
 }
 
 .data-panel {
+  min-width: 0;
   padding: var(--isles-space-4);
+}
+
+.manage-section > .data-panel {
+  margin-top: var(--isles-space-4);
 }
 
 .data-panel__title {

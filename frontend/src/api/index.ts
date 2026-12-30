@@ -9,6 +9,7 @@ export * as mediaApi from './media'
 export * as notificationsApi from './notifications'
 export * as friendsApi from './friends'
 export * as dmApi from './dm'
+export * as realtimeApi from './realtime'
 export * as manageApi from './manage'
 
 export { AppError, http, resolveErrorMessage, API_BASE_URL } from './client'

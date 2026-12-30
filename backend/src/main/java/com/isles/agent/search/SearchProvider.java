@@ -10,8 +10,20 @@ import java.util.List;
  */
 public interface SearchProvider {
 
-    /** 当前生效的实现类型：{@code NONE} / {@code SEARXNG}。 */
+    /** 当前生效的实现类型：{@code AUTO} / {@code NONE} / {@code SEARXNG}。 */
     String providerType();
+
+    record Batch(List<SearchResult> results, String route, String reason, String model,
+                 int feeMilli, int inputTokens, int outputTokens) {
+        public static Batch local(List<SearchResult> results, String route, String reason) {
+            return new Batch(results, route, reason, "", 0, 0, 0);
+        }
+    }
+
+    default Batch lookup(String actor, String origin, com.isles.ai.entity.AiModelConfig selected,
+                         String query, String freshness, int limit, boolean shared) {
+        return Batch.local(search(query, freshness, limit), providerType(), "");
+    }
 
     /** 是否可用（类型非 NONE 且 baseUrl 已配置）。 */
     boolean available();

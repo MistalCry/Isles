@@ -63,7 +63,7 @@ class AgentToolboxTest {
         interactionService = mock(InteractionService.class);
         boardMapper = mock(BoardMapper.class);
         memoryService = mock(AgentMemoryService.class);
-        searchProvider = mock(SearchProvider.class);
+        searchProvider = mock(SearchProvider.class, org.mockito.Mockito.CALLS_REAL_METHODS);
         searchQuota = mock(SearchQuota.class);
         pageFetcher = mock(PageFetcher.class);
         // 默认：联网搜索关闭、配额充足（站内检索用例不受影响）
@@ -71,11 +71,15 @@ class AgentToolboxTest {
         when(searchProvider.providerType()).thenReturn("NONE");
         when(searchQuota.tryConsume()).thenReturn(true);
         toolbox = new AgentToolbox(contextMapper, postService, commentService, interactionService, boardMapper,
-                mock(ChannelMapper.class), memoryService, searchProvider, searchQuota, pageFetcher);
+                mock(ChannelMapper.class), memoryService, searchProvider, searchQuota, pageFetcher,
+                mock(com.isles.media.service.MediaService.class),
+                org.springframework.transaction.support.TransactionOperations.withoutTransaction());
         AgentProfile profile = new AgentProfile();
         profile.setUserId("agent-1");
         profile.setDisplayName("岛民小蓝");
-        context = new AgentToolbox.AgentContext("agent-1", profile, List.of("ch-1"));
+        context = new AgentToolbox.AgentContext("agent-1", profile, List.of("ch-1"), AgentToolbox.ALLOWED_ACTIONS);
+        when(contextMapper.agentPost("post-1", "agent-1", List.of("ch-1")))
+                .thenReturn(contextPost("post-1", "露营攻略"));
     }
 
     @Test
@@ -133,12 +137,54 @@ class AgentToolboxTest {
     }
 
     @Test
-    void should_like_post_and_comment() {
+    void should_like_only_authorized_posts() {
         toolbox.execute("like", Map.of("targetType", "POST", "targetId", "post-1"), context);
         verify(interactionService).likePost("post-1", "agent-1");
 
-        toolbox.execute("like", Map.of("targetType", "COMMENT", "targetId", "comment-1"), context);
-        verify(interactionService).likeComment("comment-1", "agent-1");
+        assertThatThrownBy(() -> toolbox.execute("like",
+                Map.of("targetType", "COMMENT", "targetId", "comment-1"), context)).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> toolbox.execute("like", Map.of("targetId", "outside"), context))
+                .isInstanceOf(AppException.class);
+    }
+
+    @Test
+    void denied_tools_cannot_run_by_fallback() {
+        var limited = new AgentToolbox.AgentContext("agent-1", context.profile(), List.of("ch-1"),
+                java.util.Set.of("web_search"));
+        assertThatThrownBy(() -> toolbox.execute("create_post", Map.of(), limited)).isInstanceOf(AppException.class);
+        var out = toolbox.execute("web_search", Map.of("query", "test"), limited);
+        assertThat(out.data()).containsEntry("count", 0);
+        verify(contextMapper, never()).searchContextPosts(anyList(), anyString(), anyInt());
+    }
+
+    @Test
+    void prefers_credited_article_figure_to_external_search() throws Exception {
+        var photo = new PageFetcher.Figure("https://example.org/article", "https://example.org/cover.jpg",
+                "VRChat group", "Photographer", "https://creativecommons.org/licenses/by/4.0/");
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(400, 240, 1), "jpg", bytes);
+        when(pageFetcher.readFigure(photo)).thenReturn(bytes.toByteArray());
+        var result = AgentCover.choose("VRChat", "VRChat news", List.of(photo), pageFetcher);
+        assertThat(result.source().attribution()).contains("Photographer", "CC BY 4.0", photo.page());
+    }
+
+    @Test
+    void requires_explicit_licence_and_topic_match_for_agent_cover() {
+        String raw = """
+                {"id":"42f42674-4611-43f0-a9ac-765f29bdaed5","source":"flickr","mature":false,
+                 "creator":"Example","title":"VRChat meetup","license":"by","license_version":"2.0",
+                 "license_url":"https://creativecommons.org/licenses/by/2.0/",
+                 "foreign_landing_url":"https://www.flickr.com/photos/example/12345"}
+                """;
+        var json = tools.jackson.databind.json.JsonMapper.builder().build();
+        var src = AgentCover.source(json.readTree(raw), "VRChat");
+        assertThat(src.attribution()).contains("Example", "VRChat meetup", "CC BY 2.0", src.page(), src.licenseUrl());
+        for (var invalid : List.of(raw.replace("false", "true"), raw.replace("by", "by-nc"),
+                raw.replace("flickr.com", "example.com"), raw.replace("Example", ""))) {
+            assertThat(AgentCover.source(json.readTree(invalid), "VRChat")).isNull();
+        }
+        assertThat(AgentCover.source(json.readTree(raw), "Minecraft")).isNull();
+        assertThat(AgentCover.find("https://example.org", "https://example.org")).isNull();
     }
 
     @Test
@@ -278,7 +324,7 @@ class AgentToolboxTest {
 
     @Test
     void should_fetch_page_text() {
-        when(pageFetcher.fetch("https://mc.example.com/redstone")).thenReturn("红石是 Minecraft 的矿物。");
+        when(pageFetcher.fetch("https://mc.example.com/redstone")).thenReturn(new PageFetcher.Article("红石是 Minecraft 的矿物。", List.of()));
 
         AgentToolbox.ToolOutcome outcome = toolbox.execute("fetch_page",
                 Map.of("url", "https://mc.example.com/redstone"), context);
@@ -322,7 +368,7 @@ class AgentToolboxTest {
 
     @Test
     void should_expose_chars_and_url_for_fetch_page() {
-        when(pageFetcher.fetch("https://a.example.com/1")).thenReturn("红石是 Minecraft 的矿物。");
+        when(pageFetcher.fetch("https://a.example.com/1")).thenReturn(new PageFetcher.Article("红石是 Minecraft 的矿物。", List.of()));
 
         AgentToolbox.ToolOutcome outcome = toolbox.execute("fetch_page",
                 Map.of("url", "https://a.example.com/1"), context);
@@ -353,8 +399,8 @@ class AgentToolboxTest {
 
     private PostResponse post(String id, String title) {
         return new PostResponse(id, "ch-1", "露营岛", null, "board-1", "综合", "agent-1", "岛民小蓝", null,
-                title, "正文", "PLAIN", null, List.of(), 0, 0, 0, 0, false, false, false,
-                "PUBLISHED", Instant.now(), null, true, true);
+                title, "正文", "PLAIN", null, List.of(), 0, 0, 0, 0, 0, false, false, false,
+                "PUBLISHED", Instant.now(), null, true, true, null, 0, List.of(), List.of());
     }
 
     private CommentResponse comment(String id) {

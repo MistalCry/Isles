@@ -19,10 +19,12 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -74,14 +76,14 @@ public class ActivityService {
         }
         long total = activityMapper.countByChannel(channelId, statusFilter);
         List<ChannelActivity> rows = activityMapper.selectByChannel(channelId, statusFilter, pageSize,
-                (pageNo - 1) * pageSize);
+                (pageNo - 1L) * pageSize);
         List<ActivityDtos.ActivityView> items = toViews(rows, viewerId);
         return new ActivityDtos.ActivityPage(items, total, pageNo, pageSize);
     }
 
     public ActivityDtos.ActivityView detail(String activityId, String viewerId) {
         ChannelActivity activity = require(activityId);
-        accessService.requireVisibleChannel(activity.getChannelId(), viewerId);
+        requireVisible(activity, viewerId);
         return toViews(List.of(activity), viewerId).get(0);
     }
 
@@ -110,10 +112,13 @@ public class ActivityService {
     @Transactional
     public ActivityDtos.ActivityView update(String activityId, ActivityDtos.SaveActivityRequest request,
                                             String userId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
         accessService.requirePermission(activity.getChannelId(), userId, ChannelPermissions.CHANNEL_SETTINGS);
         if (ChannelActivity.Status.CANCELLED.name().equals(activity.getStatus())) {
             throw new AppException(ErrorCode.ACTIVITY_NOT_PUBLISHED, "已取消的活动不能编辑");
+        }
+        if (request.capacity() != null && request.capacity() < signupMapper.countGoing(activityId)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "报名上限不能低于已报名人数");
         }
         applyEditableFields(activity, request);
         activity.setUpdatedAt(ClockTimes.nowUtc());
@@ -123,7 +128,7 @@ public class ActivityService {
 
     @Transactional
     public void delete(String activityId, String userId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
         accessService.requirePermission(activity.getChannelId(), userId, ChannelPermissions.CHANNEL_SETTINGS);
         if (ChannelActivity.Status.PUBLISHED.name().equals(activity.getStatus())) {
             throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION, "已发布的活动请先取消再删除");
@@ -134,7 +139,7 @@ public class ActivityService {
 
     @Transactional
     public ActivityDtos.ActivityView publish(String activityId, String userId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
         accessService.requirePermission(activity.getChannelId(), userId, ChannelPermissions.CHANNEL_SETTINGS);
         if (ChannelActivity.Status.CANCELLED.name().equals(activity.getStatus())) {
             throw new AppException(ErrorCode.ACTIVITY_NOT_PUBLISHED, "已取消的活动不能重新发布");
@@ -148,7 +153,7 @@ public class ActivityService {
 
     @Transactional
     public ActivityDtos.ActivityView cancel(String activityId, String userId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
         accessService.requirePermission(activity.getChannelId(), userId, ChannelPermissions.CHANNEL_SETTINGS);
         activity.setStatus(ChannelActivity.Status.CANCELLED.name());
         activity.setUpdatedAt(ClockTimes.nowUtc());
@@ -189,7 +194,8 @@ public class ActivityService {
 
     @Transactional
     public ActivityDtos.ActivityView cancelSignup(String activityId, String userId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
+        requireVisible(activity, userId);
         ActivitySignup existing = signupMapper.selectByActivityAndUser(activityId, userId);
         if (existing != null && ActivitySignup.Status.GOING.name().equals(existing.getStatus())) {
             existing.setStatus(ActivitySignup.Status.CANCELLED.name());
@@ -233,14 +239,14 @@ public class ActivityService {
      *
      * @return 本次发出提醒的活动数
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public int remindDue() {
         LocalDateTime now = ClockTimes.nowUtc();
         List<ChannelActivity> due = activityMapper.selectDueReminders(now, now.plusMinutes(REMINDER_MINUTES),
                 MAX_REMINDER_PER_SCAN);
         int reminded = 0;
         for (ChannelActivity activity : due) {
-            if (activityMapper.claimReminder(activity.getId(), now) == 0) {
+            if (activityMapper.claimReminder(activity.getId(), activity.getStartAt(), now) == 0) {
                 continue;
             }
             List<ActivitySignup> signups = signupMapper.selectGoing(activity.getId());
@@ -267,39 +273,58 @@ public class ActivityService {
     // ------------------------------------------------------------------
 
     private ChannelActivity require(String activityId) {
-        ChannelActivity activity = activityId == null ? null : activityMapper.selectById(activityId);
+        return requireFound(activityMapper.selectById(activityId));
+    }
+
+    private ChannelActivity lockActivity(String activityId) {
+        // InnoDB 可重复读下先锁主记录，再读成员和报名快照，后到者可见前一事务刚提交的名额变化。
+        return requireFound(activityMapper.selectForUpdate(activityId));
+    }
+
+    private ChannelActivity requireFound(ChannelActivity activity) {
         if (activity == null) {
             throw new AppException(ErrorCode.ACTIVITY_NOT_FOUND);
         }
         return activity;
     }
 
+    private void requireVisible(ChannelActivity activity, String viewerId) {
+        accessService.requireVisibleChannel(activity.getChannelId(), viewerId);
+        if (!ChannelActivity.Status.PUBLISHED.name().equals(activity.getStatus())
+                && !isManager(activity.getChannelId(), viewerId)) {
+            throw new AppException(ErrorCode.ACTIVITY_NOT_FOUND);
+        }
+    }
+
     private ChannelActivity requireSignable(String activityId) {
-        ChannelActivity activity = require(activityId);
+        ChannelActivity activity = lockActivity(activityId);
         if (!ChannelActivity.Status.PUBLISHED.name().equals(activity.getStatus())) {
             throw new AppException(ErrorCode.ACTIVITY_NOT_PUBLISHED);
         }
         LocalDateTime now = ClockTimes.nowUtc();
-        if (activity.getStartAt() != null && activity.getStartAt().isBefore(now)) {
+        if (activity.getStartAt() != null && !activity.getStartAt().isAfter(now)) {
             throw new AppException(ErrorCode.ACTIVITY_ENDED, "活动已开始，无法报名");
         }
         return activity;
     }
 
     private void applyEditableFields(ChannelActivity activity, ActivityDtos.SaveActivityRequest request) {
-        LocalDateTime startAt = LocalDateTime.ofInstant(request.startAt(), ZoneOffset.UTC);
+        // 数据库存储精度为 DATETIME(3)，同一毫秒内的改动不应触发重复提醒。
+        LocalDateTime startAt = LocalDateTime.ofInstant(request.startAt(), ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime endAt = request.endAt() == null ? null : LocalDateTime.ofInstant(request.endAt(), ZoneOffset.UTC);
         if (endAt != null && endAt.isBefore(startAt)) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "结束时间不能早于开始时间");
         }
         activity.setTitle(request.title().trim());
         activity.setDescription(blankToNull(request.description()));
+        if (!startAt.equals(activity.getStartAt())) {
+            activity.setReminderSentAt(null);
+        }
         activity.setStartAt(startAt);
         activity.setEndAt(endAt);
         activity.setLocation(blankToNull(request.location()));
         activity.setCapacity(request.capacity());
-        // 改了开始时间要允许重新提醒
-        activity.setReminderSentAt(null);
     }
 
     private List<ActivityDtos.ActivityView> toViews(List<ChannelActivity> activities, String viewerId) {
@@ -307,15 +332,11 @@ public class ActivityService {
             return List.of();
         }
         List<String> ids = activities.stream().map(ChannelActivity::getId).toList();
-        Map<String, Long> counts = new LinkedHashMap<>();
-        Map<String, Boolean> signed = new LinkedHashMap<>();
-        for (String id : ids) {
-            counts.put(id, signupMapper.countGoing(id));
-            ActivitySignup mine = viewerId == null ? null : signupMapper.selectByActivityAndUser(id, viewerId);
-            signed.put(id, mine != null && ActivitySignup.Status.GOING.name().equals(mine.getStatus()));
-        }
+        var summaries = signupMapper.summarize(ids, viewerId).stream()
+                .collect(Collectors.toMap(ActivitySignupMapper.SignupSummary::activityId, Function.identity()));
         List<ActivityDtos.ActivityView> views = new ArrayList<>(activities.size());
         for (ChannelActivity activity : activities) {
+            var summary = summaries.get(activity.getId());
             views.add(new ActivityDtos.ActivityView(
                     activity.getId(),
                     activity.getChannelId(),
@@ -326,8 +347,8 @@ public class ActivityService {
                     activity.getLocation(),
                     activity.getCapacity(),
                     activity.getStatus(),
-                    counts.getOrDefault(activity.getId(), 0L),
-                    signed.getOrDefault(activity.getId(), false),
+                    summary == null ? 0L : summary.goingCount(),
+                    summary != null && summary.signedUp(),
                     ClockTimes.toInstant(activity.getCreatedAt())));
         }
         return views;

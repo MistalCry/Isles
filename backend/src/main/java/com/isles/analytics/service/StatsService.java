@@ -11,6 +11,7 @@ import com.isles.analytics.dto.StatsOverviewResponse;
 import com.isles.analytics.dto.TopPostStatResponse;
 import com.isles.analytics.dto.TrendPointResponse;
 import com.isles.analytics.entity.DailyChannelStats;
+import com.isles.analytics.mapper.EngagementMapper;
 import com.isles.channel.entity.Role;
 import com.isles.channel.mapper.ChannelMapper;
 import com.isles.channel.mapper.ChannelMemberMapper;
@@ -76,11 +77,12 @@ public class StatsService {
     private final RoleMapper roleMapper;
     private final PostMapper postMapper;
     private final ChannelAccessService accessService;
+    private final EngagementMapper engagementMapper;
 
     /**
      * 每日 00:10 聚合昨日数据（任务幂等，可重复执行）。
      */
-    @Scheduled(cron = "${app.stats.aggregate-cron:0 10 0 * * ?}")
+    @Scheduled(cron = "${app.stats.aggregate-cron:0 10 0 * * ?}", zone = "Asia/Shanghai")
     public void scheduledAggregateYesterday() {
         LocalDate yesterday = LocalDate.now(STAT_ZONE).minusDays(1);
         aggregateAll(yesterday);
@@ -254,7 +256,9 @@ public class StatsService {
                 .map(row -> new TrendPointResponse(row.getStatDate(),
                         row.getItemCount() == null ? 0 : row.getItemCount()))
                 .toList();
-        return new MemberStatsResponse(memberCount, roleDistribution, newMemberTrend);
+        return new MemberStatsResponse(memberCount, roleDistribution, newMemberTrend,
+                engagementMapper.retention(channelId, from.minusDays(7), from, to, start, end),
+                engagementMapper.assistant(channelId, from, to));
     }
 
     /**

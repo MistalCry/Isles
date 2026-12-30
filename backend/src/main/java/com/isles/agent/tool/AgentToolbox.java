@@ -2,6 +2,9 @@ package com.isles.agent.tool;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.isles.agent.entity.AgentMemory;
+import com.isles.common.json.JsonSupport;
+import com.isles.media.service.MediaService;
+import org.jsoup.Jsoup;
 import com.isles.agent.search.PageFetcher;
 import com.isles.agent.search.SearchProvider;
 import com.isles.agent.search.SearchQuota;
@@ -61,7 +64,22 @@ public class AgentToolbox {
     public static final Set<String> ALLOWED_ACTIONS = Set.of(
             "search_site_posts", "list_channel_posts", "get_post_detail",
             "create_post", "comment", "like", "remember", "recall",
-            "web_search", "fetch_page", "none");
+            "web_search", "fetch_page", "generate_image", "none");
+    public static final List<String> DEFAULT_TOOLS = ALLOWED_ACTIONS.stream()
+            .filter(name -> !"generate_image".equals(name)).sorted().toList();
+
+    public static Set<String> enabled(AgentProfile profile, JsonSupport json) {
+        String raw = profile.getToolsEnabled();
+        if (raw == null || raw.isBlank()) return Set.copyOf(DEFAULT_TOOLS);
+        try {
+            List<?> names = json.fromJson(raw, List.class);
+            if (names.isEmpty()) return Set.copyOf(DEFAULT_TOOLS);
+            return ALLOWED_ACTIONS.stream().filter(name -> "none".equals(name) || names.contains(name))
+                    .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        } catch (RuntimeException ex) {
+            return Set.of("none");
+        }
+    }
 
     private static final int MAX_SEARCH_LIMIT = 8;
     /** 单次给模型的联网结果上限（与 SearchProvider 内部封顶一致）。 */
@@ -80,6 +98,8 @@ public class AgentToolbox {
     private final SearchProvider searchProvider;
     private final SearchQuota searchQuota;
     private final PageFetcher pageFetcher;
+    private final MediaService mediaService;
+    private final org.springframework.transaction.support.TransactionOperations transactions;
 
     /**
      * 执行一个动作。
@@ -93,7 +113,7 @@ public class AgentToolbox {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "动作不能为空");
         }
         String name = action.trim();
-        if (!ALLOWED_ACTIONS.contains(name)) {
+        if (!ALLOWED_ACTIONS.contains(name) || !context.tools().contains(name)) {
             throw new AppException(ErrorCode.FORBIDDEN, "不允许的动作：" + name);
         }
         Map<String, Object> safeArgs = args == null ? Map.of() : args;
@@ -108,7 +128,7 @@ public class AgentToolbox {
             case "remember" -> remember(safeArgs, context);
             case "recall" -> recall(safeArgs, context);
             case "web_search" -> webSearch(safeArgs, context);
-            case "fetch_page" -> fetchPage(safeArgs);
+            case "fetch_page" -> fetchPage(safeArgs, context);
             default -> throw new AppException(ErrorCode.FORBIDDEN, "不允许的动作：" + name);
         };
     }
@@ -123,6 +143,7 @@ public class AgentToolbox {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "search_site_posts 需要 keyword");
         }
         String channelId = resolveChannelId(str(args, "channelId", null), context);
+        if (channelId == null) throw new AppException(ErrorCode.NOT_JOINED);
         List<AiContextPost> posts = contextMapper.searchContextPosts(patterns(keyword), channelId,
                 clampInt(args, "limit", 5, 1, MAX_SEARCH_LIMIT));
         return new ToolOutcome(AgentRunTypes.NONE, null, summarizePosts("站内检索结果", posts),
@@ -150,7 +171,7 @@ public class AgentToolbox {
         int limit = clampInt(args, "limit", MAX_WEB_RESULTS, 1, MAX_WEB_RESULTS);
         if (!searchProvider.available()) {
             // 未启用：没有任何上游调用，配额一分不动
-            log.warn("联网搜索未启用（provider={}），退回站内检索 query={}", searchProvider.providerType(), query);
+            log.warn("联网搜索未启用（provider={}），退回站内检索", searchProvider.providerType());
             return fallbackToSiteSearch(query, context, "联网搜索未启用，已退回站内检索");
         }
         if (!searchQuota.tryConsume()) {
@@ -158,8 +179,11 @@ public class AgentToolbox {
                     "今日联网搜索配额已用尽（" + searchQuota.used() + "/" + searchQuota.limit() + "）");
         }
         List<SearchResult> results;
+        SearchProvider.Batch batch;
         try {
-            results = searchProvider.search(query, freshness, limit);
+            batch = searchProvider.lookup(context.agentUserId(), "AGENT", context.model(), query,
+                    freshness, limit, context.publicScope());
+            results = batch.results();
         } catch (AppException ex) {
             // 业务异常（参数/配额类）：配额已扣但没产出，先退还再抛
             searchQuota.refund();
@@ -167,17 +191,20 @@ public class AgentToolbox {
         } catch (RuntimeException ex) {
             // 上游炸了：退还配额，降级站内检索（保持「不阻塞 tick」的既有契约）
             searchQuota.refund();
-            log.warn("联网搜索失败，已退还配额并退回站内检索 query={} reason={}", query, ex.toString());
+            log.warn("联网搜索失败，已退还配额并退回站内检索 reason={}", ex.getClass().getSimpleName());
             return fallbackToSiteSearch(query, context, "联网搜索失败，已退回站内检索");
         }
         if (results.isEmpty()) {
             // 引擎全挂或确实没有结果：本次没有可用产出，退还配额
             searchQuota.refund();
-            log.warn("联网搜索无结果（或引擎全部失败），已退还配额并退回站内检索 query={}", query);
-            return fallbackToSiteSearch(query, context, "联网搜索无结果，已退回站内检索");
+            log.warn("联网搜索无结果（或引擎全部失败），已退还配额并退回站内检索");
+            var fallback = fallbackToSiteSearch(query, context, "联网搜索无结果，已退回站内检索");
+            var data = new LinkedHashMap<>(fallback.data());
+            searchMetrics(data, batch);
+            return new ToolOutcome(fallback.outputType(), fallback.outputId(), fallback.summary(), data);
         }
         // 记忆：命中的 url 写入 SOURCE，供后续选题去重与内容追溯（docs/12 §5.3）
-        for (SearchResult result : results) {
+        if (context.tools().contains("remember")) for (SearchResult result : results) {
             memoryService.remember(context.agentUserId(), AgentMemory.Kind.SOURCE.name(),
                     truncate(result.title() == null ? result.url() : result.title(), 200) + " " + result.url(),
                     result.url());
@@ -194,6 +221,7 @@ public class AgentToolbox {
             items.add(item);
         }
         Map<String, Object> data = new LinkedHashMap<>();
+        searchMetrics(data, batch);
         data.put("query", query);
         data.put("count", items.size());
         data.put("results", items);
@@ -203,19 +231,34 @@ public class AgentToolbox {
     /**
      * 抓取网页正文（P1）。SSRF 校验在 {@link PageFetcher} 内完成。
      */
-    private ToolOutcome fetchPage(Map<String, Object> args) {
+    private ToolOutcome fetchPage(Map<String, Object> args, AgentContext context) {
         String url = str(args, "url", null);
         if (url == null || url.isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "fetch_page 需要 url");
         }
-        String text = pageFetcher.fetch(url);
+        var page = pageFetcher.fetch(url);
+        String text = page.text();
+        if (context.publicScope() && context.tools().contains("generate_image")) context.figures().addAll(page.figures());
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("url", url);
         data.put("chars", text.length());
         return new ToolOutcome(AgentRunTypes.NONE, null, "页面正文（" + url + "）：\n" + text, data);
     }
 
+    private void searchMetrics(Map<String, Object> data, SearchProvider.Batch batch) {
+        data.put("route", batch.route());
+        data.put("reason", batch.reason());
+        data.put("searchModel", batch.model());
+        data.put("feeMilli", batch.feeMilli());
+        data.put("inputTokens", batch.inputTokens());
+        data.put("outputTokens", batch.outputTokens());
+    }
+
     private ToolOutcome fallbackToSiteSearch(String keyword, AgentContext context, String reason) {
+        if (!context.tools().contains("search_site_posts") || context.channelIds().isEmpty()) {
+            return new ToolOutcome(AgentRunTypes.NONE, null, "联网检索无可用结果，未授权站内回退",
+                    Map.of("count", 0));
+        }
         String channelId = resolveChannelId(null, context);
         List<AiContextPost> posts = contextMapper.searchContextPosts(patterns(keyword), channelId,
                 MAX_SEARCH_LIMIT);
@@ -263,6 +306,7 @@ public class AgentToolbox {
         if (keyword != null) {
             data.put("keyword", keyword);
         }
+        data.put("count", posts == null ? 0 : posts.size());
         data.put("postIds", posts == null ? List.of() : posts.stream().map(AiContextPost::getId).toList());
         return data;
     }
@@ -272,15 +316,23 @@ public class AgentToolbox {
         if (postId == null || postId.isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "get_post_detail 需要 postId");
         }
-        AiContextPost post = contextMapper.selectContextPostById(postId, null);
-        if (post == null) {
-            throw new AppException(ErrorCode.POST_NOT_FOUND);
-        }
-        String content = post.getContent() == null ? "" : post.getContent().replaceAll("<[^>]*>", " ");
+        AiContextPost post = requirePost(postId, context);
+        String content = plainText(post);
         return new ToolOutcome(AgentRunTypes.NONE, null,
                 "帖子《" + nullSafe(post.getTitle()) + "》id=" + post.getId()
                         + " 频道=" + nullSafe(post.getChannelName())
-                        + " 正文：" + truncate(content.trim(), 800));
+                        + " 正文：" + truncate(content, 800), postIdsData(null, List.of(post)));
+    }
+
+    private AiContextPost requirePost(String id, AgentContext context) {
+        if (context.channelIds().isEmpty()) throw new AppException(ErrorCode.NOT_JOINED);
+        AiContextPost post = contextMapper.agentPost(id, context.agentUserId(), context.channelIds());
+        if (post == null) throw new AppException(ErrorCode.POST_NOT_FOUND);
+        return post;
+    }
+
+    private String plainText(AiContextPost post) {
+        return Jsoup.parseBodyFragment(nullSafe(post.getContent())).text();
     }
 
     // ------------------------------------------------------------------
@@ -303,13 +355,30 @@ public class AgentToolbox {
         if (boardId == null) {
             throw new AppException(ErrorCode.BOARD_NOT_FOUND, "频道没有可用板块");
         }
-        CreatePostRequest request = new CreatePostRequest(boardId, str(args, "title", null), content,
-                "PLAIN", null, List.of());
-        PostResponse post = postService.createPost(channelId, request, context.agentUserId());
-        // 话题指纹：去重的唯一依据（docs/12 §5.3）
-        memoryService.remember(context.agentUserId(), AgentMemory.Kind.TOPIC.name(),
-                titleOf(post), post.id());
-        return new ToolOutcome(AgentRunTypes.POST, post.id(), "已发帖《" + nullSafe(post.title()) + "》");
+        String title = str(args, "title", null);
+        if (content.length() > 100_000 || (title != null && title.length() > 200)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "帖子标题或正文过长");
+        }
+        String query = str(args, "imageQuery", null);
+        // Only query public topics. Complete all remote requests before opening the write transaction.
+        AgentCover.Picture picture = context.publicScope() && context.tools().contains("generate_image")
+                && searchProvider.available()
+                ? AgentCover.choose(query, nullSafe(title) + " " + content, context.figures(), pageFetcher) : null;
+        String targetBoard = boardId;
+        var image = picture != null && content.length() + picture.source().attribution().length() <= 100_000
+                ? picture : null;
+        return transactions.execute(status -> {
+            String cover = image == null ? null : mediaService.saveCover(image.pixels(), context.agentUserId()).url();
+            String body = image == null ? content : content + image.source().attribution();
+            CreatePostRequest request = new CreatePostRequest(targetBoard, title, body, "PLAIN", cover,
+                    List.of(), null);
+            PostResponse post = postService.createPost(channelId, request, context.agentUserId());
+            memoryService.remember(context.agentUserId(), AgentMemory.Kind.TOPIC.name(), titleOf(post), post.id());
+            return new ToolOutcome(AgentRunTypes.POST, post.id(), "已发帖《" + nullSafe(post.title()) + "》"
+                    + (image == null ? "" : "（已核验配图来源）"),
+                    image == null ? Map.of() : Map.of("generate_image", Map.of("source", image.source().page(),
+                            "license", image.source().license(), "url", cover)));
+        });
     }
 
     private ToolOutcome comment(Map<String, Object> args, AgentContext context) {
@@ -318,8 +387,9 @@ public class AgentToolbox {
         if (postId == null || postId.isBlank() || content == null || content.isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "comment 需要 postId 与 content");
         }
-        CreateCommentRequest request = new CreateCommentRequest(content, str(args, "parentId", null),
-                str(args, "replyTo", null), List.of(), List.of());
+        requirePost(postId, context);
+        if (content.length() > 1000) throw new AppException(ErrorCode.VALIDATION_ERROR, "评论过长");
+        CreateCommentRequest request = new CreateCommentRequest(content, null, null, List.of(), List.of());
         var comment = commentService.createComment(postId, request, context.agentUserId());
         return new ToolOutcome(AgentRunTypes.COMMENT, comment.id(), "已评论帖子 " + postId);
     }
@@ -330,10 +400,10 @@ public class AgentToolbox {
         if (targetId == null || targetId.isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "like 需要 targetId");
         }
-        if ("COMMENT".equalsIgnoreCase(targetType)) {
-            interactionService.likeComment(targetId, context.agentUserId());
-            return new ToolOutcome(AgentRunTypes.LIKE, targetId, "已点赞评论 " + targetId);
+        if (!"POST".equalsIgnoreCase(targetType)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "只能点赞可见的帖子");
         }
+        requirePost(targetId, context);
         interactionService.likePost(targetId, context.agentUserId());
         return new ToolOutcome(AgentRunTypes.LIKE, targetId, "已点赞帖子 " + targetId);
     }
@@ -348,7 +418,10 @@ public class AgentToolbox {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "remember 需要 content");
         }
         String kind = str(args, "kind", AgentMemory.Kind.FACT.name());
-        String id = memoryService.remember(context.agentUserId(), kind, content, str(args, "sourceRef", null));
+        if (!Set.of("FACT", "OPINION", "CATCHPHRASE").contains(kind)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "记忆类型仅支持 FACT、OPINION、CATCHPHRASE");
+        }
+        String id = memoryService.remember(context.agentUserId(), kind, content, null);
         return new ToolOutcome(AgentRunTypes.NONE, id,
                 id == null ? "记忆已存在，跳过" : "已记住：" + truncate(content, 60));
     }
@@ -358,13 +431,13 @@ public class AgentToolbox {
         List<AgentMemory> memories = memoryService.recall(context.agentUserId(), query,
                 clampInt(args, "limit", 5, 1, 10));
         if (memories.isEmpty()) {
-            return new ToolOutcome(AgentRunTypes.NONE, null, "没有相关记忆");
+            return new ToolOutcome(AgentRunTypes.NONE, null, "没有相关记忆", Map.of("count", 0));
         }
         StringBuilder builder = new StringBuilder("相关记忆：");
         for (AgentMemory memory : memories) {
             builder.append("\n- [").append(memory.getKind()).append("] ").append(memory.getContent());
         }
-        return new ToolOutcome(AgentRunTypes.NONE, null, builder.toString());
+        return new ToolOutcome(AgentRunTypes.NONE, null, builder.toString(), Map.of("count", memories.size()));
     }
 
     // ------------------------------------------------------------------
@@ -378,7 +451,7 @@ public class AgentToolbox {
      */
     private String resolveChannelId(String requested, AgentContext context) {
         if (requested != null && !requested.isBlank()) {
-            if (context.channelIds().isEmpty() || context.channelIds().contains(requested)) {
+            if (context.channelIds().contains(requested)) {
                 return requested;
             }
             throw new AppException(ErrorCode.FORBIDDEN, "代理未获准在该频道活动：" + requested);
@@ -397,7 +470,7 @@ public class AgentToolbox {
 
     private List<String> patterns(String keyword) {
         List<String> patterns = new ArrayList<>();
-        for (String token : keyword.trim().split("\\s+")) {
+        for (String token : truncate(keyword, 160).trim().split("\\s+")) {
             if (!token.isBlank()) {
                 patterns.add("%" + token.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
             }
@@ -421,6 +494,7 @@ public class AgentToolbox {
             builder.append("\n- id=").append(post.getId())
                     .append(" 标题=").append(nullSafe(post.getTitle()))
                     .append(" 频道=").append(nullSafe(post.getChannelName()))
+                    .append(" 摘要=").append(truncate(plainText(post), 88))
                     .append(" 赞=").append(post.getLikeCount() == null ? 0 : post.getLikeCount())
                     .append(" 评论=").append(post.getCommentCount() == null ? 0 : post.getCommentCount());
         }
@@ -473,7 +547,16 @@ public class AgentToolbox {
     /**
      * 代理上下文：谁在行动、人设是什么、允许在哪些频道活动。
      */
-    public record AgentContext(String agentUserId, AgentProfile profile, List<String> channelIds) {
+    public record AgentContext(String agentUserId, AgentProfile profile, List<String> channelIds, Set<String> tools,
+                               com.isles.ai.entity.AiModelConfig model, boolean publicScope,
+                               List<PageFetcher.Figure> figures) {
+        public AgentContext(String id, AgentProfile profile, List<String> channels, Set<String> tools,
+                            com.isles.ai.entity.AiModelConfig model, boolean publicScope) {
+            this(id, profile, channels, tools, model, publicScope, new ArrayList<>());
+        }
+        public AgentContext(String id, AgentProfile profile, List<String> channels, Set<String> tools) {
+            this(id, profile, channels, tools, null, false);
+        }
     }
 
     /**

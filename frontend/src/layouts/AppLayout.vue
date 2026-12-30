@@ -5,6 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, Menu, Search } from '@element-plus/icons-vue'
 import Sidebar from '@/components/Sidebar.vue'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
 import AnnouncementDialog from '@/components/AnnouncementDialog.vue'
 import { useChannelStore } from '@/stores/channel'
@@ -59,6 +60,9 @@ watch(
       realtimeStore.disconnect()
       notificationStore.clear()
       dmStore.clear()
+      if (auth.isReady && route.meta.requiresAuth) {
+        void router.replace({ name: 'login', query: { redirect: route.fullPath } })
+      }
     }
   },
   { immediate: true },
@@ -103,6 +107,7 @@ watch(
         </button>
         <RouterLink to="/feed" class="mobile-topbar__brand">{{ APP_NAME }}</RouterLink>
         <div class="mobile-topbar__actions">
+          <ThemeToggle compact />
           <button type="button" class="mobile-topbar__icon" :aria-label="t('nav.notifications')" @click="goNotifications">
             <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0">
               <el-icon :size="20"><Bell /></el-icon>
@@ -118,7 +123,10 @@ watch(
       <AnnouncementBanner v-if="!route.path.startsWith('/admin')" @open="openAnnouncements($event.id)" />
 
       <main class="app-layout__content">
-        <RouterView />
+        <RouterView
+          v-if="!route.meta.requiresAuth || isAuthenticated"
+          :key="route.name === 'voice-room' ? route.path : undefined"
+        />
       </main>
     </div>
 
@@ -174,7 +182,7 @@ watch(
     justify-content: space-between;
     height: var(--isles-mobile-topbar-height);
     padding: 0 var(--isles-space-3);
-    background: rgba(255, 255, 255, 0.94);
+    background: var(--isles-topbar-bg);
     border-bottom: 1px solid var(--isles-border);
     backdrop-filter: blur(8px);
   }

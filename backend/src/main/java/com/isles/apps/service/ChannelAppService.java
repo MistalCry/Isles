@@ -9,6 +9,7 @@ import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
 import com.isles.common.time.ClockTimes;
+import com.isles.media.service.MediaAccessService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +36,7 @@ public class ChannelAppService {
 
     private final ChannelAppMapper appMapper;
     private final ChannelAccessService accessService;
+    private final MediaAccessService mediaAccessService;
 
     public List<AppDtos.AppView> list(String channelId, String viewerId, boolean includeDisabled) {
         accessService.requireVisibleChannel(channelId, viewerId);
@@ -51,6 +53,7 @@ public class ChannelAppService {
     @Transactional
     public AppDtos.AppView create(String channelId, AppDtos.SaveAppRequest request, String userId) {
         accessService.requirePermission(channelId, userId, ChannelPermissions.CHANNEL_SETTINGS);
+        mediaAccessService.assertOwnedUpload(request.iconUrl(), userId);
         if (appMapper.countByChannel(channelId) >= MAX_APPS_PER_CHANNEL) {
             throw new AppException(ErrorCode.CHANNEL_APP_LIMIT_EXCEEDED,
                     "频道应用最多 " + MAX_APPS_PER_CHANNEL + " 个");
@@ -72,6 +75,9 @@ public class ChannelAppService {
     public AppDtos.AppView update(String channelId, String appId, AppDtos.SaveAppRequest request, String userId) {
         accessService.requirePermission(channelId, userId, ChannelPermissions.CHANNEL_SETTINGS);
         ChannelApp app = requireApp(channelId, appId);
+        if (request.iconUrl() != null && !request.iconUrl().trim().equals(app.getIconUrl())) {
+            mediaAccessService.assertOwnedUpload(request.iconUrl(), userId);
+        }
         applyEditableFields(app, request);
         app.setUpdatedAt(ClockTimes.nowUtc());
         appMapper.updateById(app);

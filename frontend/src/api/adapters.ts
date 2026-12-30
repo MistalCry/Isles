@@ -24,6 +24,7 @@ import type {
   MediaItem,
   NotificationItem,
   Post,
+  PostReference,
   ReportItem,
   StatDistributionItem,
   TrendPoint,
@@ -49,6 +50,12 @@ function num(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : 0
+}
+
+function reportedCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return
+  const count = Number(value)
+  return Number.isSafeInteger(count) && count >= 0 ? count : undefined
 }
 
 function bool(value: unknown): boolean {
@@ -166,8 +173,8 @@ export function toChannelSummary(value: unknown): ChannelSummary {
     type: (str(raw.type) as ChannelSummary['type']) ?? undefined,
     visibility: (str(raw.visibility) as ChannelSummary['visibility']) ?? undefined,
     ownerId: str(raw.ownerId) ?? undefined,
-    memberCount: num(raw.memberCount),
-    postCount: num(raw.postCount),
+    memberCount: reportedCount(raw.memberCount),
+    postCount: reportedCount(raw.postCount),
     isJoined: joined,
     joined,
     myRoleName: str(raw.myRoleName) ?? (record(raw.myRole) ? str((raw.myRole as Raw).name) : null),
@@ -190,6 +197,21 @@ export function toChannel(value: unknown): Channel {
 
 export function toPost(value: unknown): Post {
   const raw = record(value) ?? {}
+  const referenceSource = Array.isArray(raw.references)
+    ? raw.references
+    : Array.isArray(raw.referencePosts)
+      ? raw.referencePosts
+      : []
+  const followUpSource = Array.isArray(raw.followUpReferences)
+    ? raw.followUpReferences
+    : Array.isArray(raw.follow_up_references)
+      ? raw.follow_up_references
+      : []
+  const rawVersion = raw.contentVersion ?? raw.content_version
+  const parsedVersion =
+    rawVersion === null || rawVersion === undefined || rawVersion === '' ? Number.NaN : Number(rawVersion)
+  const contentVersion =
+    Number.isInteger(parsedVersion) && parsedVersion >= 0 ? parsedVersion : undefined
   const channelId = str(raw.channelId) ?? ''
   const channelName = str(raw.channelName)
   const channel = record(raw.channel)
@@ -217,15 +239,55 @@ export function toPost(value: unknown): Post {
     coverUrl: str(raw.coverUrl),
     likeCount: num(raw.likeCount),
     commentCount: num(raw.commentCount),
-    viewCount: num(raw.viewCount),
-    shareCount: num(raw.shareCount),
+    viewCount: reportedCount(raw.viewCount),
+    recordedViewCount: reportedCount(raw.recordedViewCount),
+    shareCount: reportedCount(raw.shareCount),
     isLiked: raw.isLiked !== undefined ? bool(raw.isLiked) : bool(raw.liked),
     isPinned: raw.isPinned !== undefined ? bool(raw.isPinned) : bool(raw.pinned),
     isEssence: raw.isEssence !== undefined ? bool(raw.isEssence) : bool(raw.essence),
     createdAt: str(raw.createdAt) ?? '',
     updatedAt: str(raw.updatedAt) ?? undefined,
+    contentVersion,
+    editedAt: str(raw.editedAt),
+    references: referenceSource
+      .map((item) => toPostReference(item))
+      .filter((item): item is PostReference => item !== null),
+    followUpReferences: followUpSource
+      .map((item) => toPostReference(item))
+      .filter((item): item is PostReference => item !== null),
     topComment: record(raw.topComment) ? toComment(raw.topComment) : null,
     isAiGenerated: raw.isAiGenerated !== undefined ? bool(raw.isAiGenerated) : bool(raw.aiGenerated),
+  }
+}
+
+/**
+ * 帖子引用适配：不可见引用即使后端误带标题/摘要也一律丢弃，前端只展示不可用提示。
+ * 字段名兼容 available / visible；缺失时按可用处理（仅 id 也可渲染跳转卡片）。
+ */
+export function toPostReference(value: unknown): PostReference | null {
+  if (typeof value === 'string') {
+    const id = value.trim()
+    return id ? { id, title: null, excerpt: null, available: true } : null
+  }
+  const raw = record(value)
+  if (!raw) return null
+  const id = str(raw.id) ?? str(raw.postId) ?? ''
+  const available =
+    raw.available !== undefined
+      ? bool(raw.available)
+      : raw.visible !== undefined
+        ? bool(raw.visible)
+        : true
+  if (!available) {
+    return { id, title: null, excerpt: null, available: false }
+  }
+  const createdAt = str(raw.createdAt) ?? str(raw.created_at)
+  return {
+    id,
+    title: str(raw.title),
+    excerpt: str(raw.excerpt) ?? str(raw.summary) ?? str(raw.content),
+    available: true,
+    ...(createdAt ? { createdAt } : {}),
   }
 }
 
@@ -263,15 +325,11 @@ export function toComment(value: unknown): Comment {
 /** 搜索结果条目（SearchItemResponse）→ 频道摘要。 */
 export function searchItemToChannel(value: unknown): ChannelSummary {
   const raw = record(value) ?? {}
-  return {
-    id: str(raw.id) ?? '',
-    name: str(raw.title) ?? str(raw.channelName) ?? '',
-    avatarUrl: str(raw.avatarUrl) ?? str(raw.channelAvatarUrl),
-    description: str(raw.summary),
-    memberCount: num(raw.memberCount),
-    isJoined: false,
-    createdAt: str(raw.createdAt) ?? undefined,
-  }
+  return toChannelSummary({
+    ...raw,
+    type: raw.type === 'CHANNEL' ? undefined : raw.type,
+    name: str(raw.title) ?? str(raw.channelName) ?? str(raw.name),
+  })
 }
 
 /**
@@ -282,36 +340,13 @@ export function searchItemToChannel(value: unknown): ChannelSummary {
  */
 export function searchItemToPost(value: unknown): Post {
   const raw = record(value) ?? {}
-  const rawMedia = Array.isArray(raw.media) ? raw.media : []
-  const media = rawMedia
-    .map((item) => toMediaItem(item))
-    .filter((item) => Boolean(item.url))
-  const channelId = str(raw.channelId) ?? ''
-  const channelName = str(raw.channelName)
-  const boardId = str(raw.boardId)
-  return {
-    id: str(raw.id) ?? '',
-    channelId,
-    channel: channelName
-      ? { id: channelId, name: channelName, avatarUrl: str(raw.channelAvatarUrl) }
-      : null,
-    board: boardId ? { id: boardId, channelId, name: str(raw.boardName) ?? '' } : null,
-    author: toAuthor(raw),
-    title: str(raw.title),
+  const post = toPost({
+    ...raw,
     content: str(raw.summary) ?? '',
     contentFormat: 'PLAIN',
-    media,
-    // 后端可能叫 coverUrl，也可能只给缩略图字段
     coverUrl: str(raw.coverUrl) ?? str(raw.coverThumbUrl) ?? null,
-    likeCount: num(raw.likeCount),
-    commentCount: num(raw.commentCount),
-    viewCount: 0,
-    shareCount: 0,
-    isLiked: false,
-    isPinned: false,
-    isEssence: false,
-    createdAt: str(raw.createdAt) ?? '',
-  }
+  })
+  return { ...post, media: post.media?.filter((item) => Boolean(item.url)) }
 }
 
 export function toLikeResult(value: unknown): LikeResult {
@@ -358,7 +393,7 @@ export function toChannelRoleItem(value: unknown): ChannelRoleItem {
     description: str(raw.description),
     permissions: toPermissionCodes(raw.permissions),
     scopeBoardId: str(raw.scopeBoardId),
-    isSystem: bool(raw.isSystem),
+    isSystem: bool(raw.system ?? raw.isSystem),
     sort: num(raw.sort),
     memberCount: raw.memberCount === undefined ? undefined : num(raw.memberCount),
   }
@@ -423,6 +458,7 @@ export function toNotification(value: unknown): NotificationItem {
   return {
     id: str(raw.id) ?? '',
     type: str(raw.type) ?? 'SYSTEM',
+    eventType: str(record(raw.payload)?.eventType),
     channelId: str(raw.channelId),
     postId: str(raw.postId),
     commentId: str(raw.commentId),
@@ -458,9 +494,17 @@ function toTrendPoint(value: unknown): TrendPoint {
   return {
     date: str(raw.date) ?? str(raw.day) ?? str(raw.statDate) ?? '',
     members: num(raw.members ?? raw.memberCount),
+    newMembers: num(raw.newMembers),
+    lostMembers: num(raw.lostMembers),
     visits: num(raw.visits ?? raw.uv ?? raw.visitUv),
+    postViews: num(raw.postViews),
+    activeUsers: num(raw.activeUsers),
     posts: num(raw.posts ?? raw.postCount),
+    comments: num(raw.comments),
+    likes: num(raw.likes),
+    shares: num(raw.shares),
     interactions: num(raw.interactions),
+    interactionRate: num(raw.interactionRate),
     activeRate: num(raw.activeRate),
   }
 }
@@ -469,7 +513,7 @@ function toDistribution(value: unknown): StatDistributionItem {
   const raw = record(value) ?? {}
   return {
     name: str(raw.name) ?? str(raw.label) ?? str(raw.boardName) ?? str(raw.roleName) ?? t('common.other'),
-    value: num(raw.value ?? raw.count ?? raw.postCount),
+    value: num(raw.value ?? raw.count ?? raw.postCount ?? raw.memberCount),
   }
 }
 
@@ -484,6 +528,10 @@ function toTopPost(value: unknown): Post {
 
 export function toManageStats(value: unknown): ManageStats {
   const raw = record(value) ?? {}
+  const members = record(raw.members)
+  const retention = record(members?.retention)
+  const assistant = record(members?.assistant)
+  const funnel = record(record(raw.content)?.funnel)
   const trend = Array.isArray(raw.trend) ? raw.trend.map(toTrendPoint) : []
   const boardSource = Array.isArray(raw.boardDistribution)
     ? raw.boardDistribution
@@ -502,6 +550,18 @@ export function toManageStats(value: unknown): ManageStats {
       : []
   return {
     overview: record(raw.overview) ? toChannelOverview(raw.overview) : null,
+    retention: retention ? {
+      day1Eligible: num(retention.day1Eligible), day1Returned: num(retention.day1Returned),
+      day7Eligible: num(retention.day7Eligible), day7Returned: num(retention.day7Returned),
+    } : undefined,
+    assistant: assistant ? {
+      posts: num(assistant.posts), interactions: num(assistant.interactions),
+      successful: num(assistant.successful), completed: num(assistant.completed),
+    } : undefined,
+    funnel: funnel ? {
+      viewCount: num(funnel.viewCount), likeCount: num(funnel.likeCount),
+      commentCount: num(funnel.commentCount), shareCount: num(funnel.shareCount),
+    } : undefined,
     trend,
     boardDistribution: boardSource.map(toDistribution),
     roleDistribution: roleSource.map(toDistribution),
@@ -620,6 +680,7 @@ export function toDmConversation(value: unknown): DmConversation {
   return {
     id: str(raw.id) ?? '',
     peer,
+    muted: bool(raw.muted),
     lastMessage: record(raw.lastMessage) ? toDmMessage(raw.lastMessage) : null,
     unreadCount: num(raw.unreadCount),
     updatedAt: str(raw.updatedAt) ?? str(raw.lastMessageAt) ?? str(raw.createdAt),
@@ -658,4 +719,3 @@ export function toHotKeyword(value: unknown): HotKeyword {
     count: raw.count === undefined ? undefined : num(raw.count),
   }
 }
-

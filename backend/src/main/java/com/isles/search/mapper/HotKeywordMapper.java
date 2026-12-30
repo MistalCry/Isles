@@ -2,6 +2,7 @@ package com.isles.search.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.isles.search.entity.HotKeyword;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -14,6 +15,10 @@ import java.util.List;
  */
 @Mapper
 public interface HotKeywordMapper extends BaseMapper<HotKeyword> {
+
+    /** 在聚合事务内替换整个派生榜单，移除已离开窗口或排名之外的关键词。 */
+    @Delete("DELETE FROM hot_keywords")
+    int clearRanking();
 
     @Insert("""
             INSERT INTO hot_keywords (id, keyword, search_count, last_searched_at, created_at, updated_at)

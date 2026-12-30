@@ -16,13 +16,15 @@
  * 注册限流 5 次/小时/IP，重复跑请用 RATE_LIMIT_ENABLED=false 启动后端。
  */
 
+import { required } from './lib/fixture.mjs'
+
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 
 /** 后端 @Pattern 白名单；顺序与前端 REPORT_REASON_CODES 一致 */
 const REASON_CODES = ['SPAM', 'ABUSE', 'PORN', 'ILLEGAL', 'OTHER']
 
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const results = []
 const cleanup = { channelId: null, ownerToken: null, adminToken: null, reportIds: [] }

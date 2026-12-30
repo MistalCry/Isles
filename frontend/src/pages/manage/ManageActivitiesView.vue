@@ -15,6 +15,7 @@ import {
 } from '@/api/activities'
 import { resolveErrorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { useRequestSeq } from '@/composables/useRequestSeq'
 import {
   CHANNEL_PERMISSIONS,
   hasChannelPermission,
@@ -35,6 +36,10 @@ const props = defineProps<{
 
 const auth = useAuthStore()
 const activities = ref<ChannelActivity[]>([])
+const listSeq = useRequestSeq()
+const page = ref(1)
+const total = ref(0)
+const pageSize = 50
 const loading = ref(false)
 const error = ref<string | null>(null)
 const dialogOpen = ref(false)
@@ -76,15 +81,24 @@ function statusTagType(activity: ChannelActivity): 'primary' | 'success' | 'info
 }
 
 async function load(): Promise<void> {
+  const ticket = listSeq.next()
   loading.value = true
   error.value = null
   try {
-    activities.value = await listManageActivities(props.channelId)
+    const result = await listManageActivities(props.channelId, page.value, pageSize)
+    if (!listSeq.isLatest(ticket)) return
+    total.value = result.total
+    activities.value = result.items
   } catch (err) {
-    error.value = resolveErrorMessage(err, t('activities.loadFailed'))
+    if (listSeq.isLatest(ticket)) error.value = resolveErrorMessage(err, t('activities.loadFailed'))
   } finally {
-    loading.value = false
+    if (listSeq.isLatest(ticket)) loading.value = false
   }
+}
+
+function changePage(value: number): void {
+  page.value = value
+  void load()
 }
 
 function openCreate(): void {
@@ -134,7 +148,16 @@ async function save(): Promise<void> {
     } else {
       // 后端 create 落的是草稿：发布一次，成员才在频道里看得到
       const created = await createChannelActivity(props.channelId, payload)
-      if (created) await publishChannelActivity(created.id)
+      if (!created) throw new Error(t('activities.saveFailed'))
+      // 已成功落库的草稿应在列表里重试发布，避免再次点击保存重复创建。
+      try {
+        await publishChannelActivity(created.id)
+      } catch (err) {
+        dialogOpen.value = false
+        await load()
+        ElMessage.error(resolveErrorMessage(err, t('activities.publishFailed')))
+        return
+      }
       ElMessage.success(t('activities.created'))
     }
     dialogOpen.value = false
@@ -188,7 +211,8 @@ async function removeActivity(activity: ChannelActivity): Promise<void> {
   busyId.value = activity.id
   try {
     await deleteChannelActivity(activity.id)
-    activities.value = activities.value.filter((item) => item.id !== activity.id)
+    if (activities.value.length === 1 && page.value > 1) page.value--
+    await load()
     ElMessage.success(t('activities.deleted'))
   } catch (err) {
     ElMessage.error(resolveErrorMessage(err, t('activities.deleteFailed')))
@@ -226,8 +250,8 @@ onMounted(() => {
       class="manage-section__alert"
     />
 
-    <LoadingState v-if="loading && activities.length === 0" :rows="3" :tip="t('common.loading')" />
-    <ErrorState v-else-if="error && activities.length === 0" :message="error" @retry="load" />
+    <LoadingState v-if="loading" :rows="3" :tip="t('common.loading')" />
+    <ErrorState v-else-if="error" :message="error" @retry="load" />
     <EmptyState
       v-else-if="activities.length === 0"
       :title="t('activities.empty')"
@@ -258,7 +282,7 @@ onMounted(() => {
             :loading="busyId === activity.id"
             @click="publish(activity)"
           >{{ t('activities.publish') }}</el-button>
-          <el-button text size="small" @click="openEdit(activity)">{{ t('common.edit') }}</el-button>
+          <el-button v-if="activity.publishState !== 'CANCELLED'" text size="small" @click="openEdit(activity)">{{ t('common.edit') }}</el-button>
           <el-button
             v-if="activity.publishState === 'PUBLISHED'"
             text
@@ -278,6 +302,15 @@ onMounted(() => {
         </div>
       </li>
     </ul>
+
+    <el-pagination
+      v-if="total > pageSize"
+      :current-page="page"
+      :page-size="pageSize"
+      :total="total"
+      layout="total, prev, pager, next"
+      @current-change="changePage"
+    />
 
     <el-dialog
       v-model="dialogOpen"

@@ -39,6 +39,7 @@ class AiRequestsValidationTest {
                 true,
                 120,
                 4096,
-                true);
+                true,
+                null, null, null, null);
     }
 }

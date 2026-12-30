@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -12,13 +12,15 @@ import { useChannelStore } from '@/stores/channel'
 import { useCursorList } from '@/composables/useCursorList'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useRequireLogin } from '@/composables/useRequireLogin'
-import { formatCount } from '@/utils/format'
+import { useRequestSeq } from '@/composables/useRequestSeq'
+import { formatReportedCount } from '@/utils/format'
 import type { ChannelRecommendation, Post } from '@/types/models'
 import PostCard from '@/components/PostCard.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ChannelJoinButton from '@/components/ChannelJoinButton.vue'
 
 const { t } = useI18n()
 
@@ -36,7 +38,8 @@ const joiningId = ref('')
 
 const list = useCursorList<Post>((cursor) => feedApi.getHot({ cursor, limit: 20 }))
 
-const showLoginForRecommendations = computed(() => !isAuthenticated.value)
+const viewerId = computed(() => isAuthenticated.value ? auth.currentUser?.id : undefined)
+const recommendationsSeq = useRequestSeq()
 
 function canLoadMore(): boolean {
   return !list.loading.value && list.hasMore.value
@@ -51,37 +54,42 @@ useInfiniteScroll(
 )
 
 async function loadRecommendations(refresh = false): Promise<void> {
-  if (!isAuthenticated.value) {
-    recommendations.value = []
-    return
-  }
+  if (!viewerId.value) return
+  const seq = recommendationsSeq.next()
   recommendationsLoading.value = true
   recommendationsError.value = null
   try {
     // 手动刷新带 seed，让后端在候选窗口内轮换，避免每次都拿到同一批
-    recommendations.value = await feedApi.getRecommendations(6, refresh ? Date.now() : undefined)
+    const batch = await feedApi.getRecommendations(6, refresh ? Date.now() : undefined)
+    if (recommendationsSeq.isLatest(seq)) recommendations.value = batch
   } catch (err) {
+    if (!recommendationsSeq.isLatest(seq)) return
     recommendationsError.value = resolveErrorMessage(err, t('hot.recommendFailed'))
+    if (recommendations.value.length) ElMessage.error(recommendationsError.value)
   } finally {
-    recommendationsLoading.value = false
+    if (recommendationsSeq.isLatest(seq)) recommendationsLoading.value = false
   }
 }
 
 async function handleJoin(recommendation: ChannelRecommendation): Promise<void> {
   if (!requireLogin(t('channel.page.joinLoginRequired'))) return
+  if (joiningId.value) return
   if (channelStore.isJoined(recommendation.channel.id)) {
     void router.push({ name: 'channel', params: { id: recommendation.channel.id } })
     return
   }
+  const viewer = viewerId.value
   joiningId.value = recommendation.channel.id
   try {
-    await channelStore.joinChannel(recommendation.channel.id)
-    await channelStore.fetchMyChannels(true)
+    const joined = await channelStore.joinChannel(recommendation.channel.id)
+    if (viewer !== viewerId.value) return
+    recommendation.channel = { ...recommendation.channel, ...joined }
+    void channelStore.fetchMyChannels(true)
     ElMessage.success(t('channel.page.joinedToast', { name: recommendation.channel.name }))
   } catch {
     // 拦截器已提示
   } finally {
-    joiningId.value = ''
+    if (viewer === viewerId.value) joiningId.value = ''
   }
 }
 
@@ -89,10 +97,17 @@ function goChannel(recommendation: ChannelRecommendation): void {
   void router.push({ name: 'channel', params: { id: recommendation.channel.id } })
 }
 
-onMounted(() => {
+watch(viewerId, () => {
+  recommendationsSeq.invalidate()
+  recommendations.value = []
+  recommendationsError.value = null
+  recommendationsLoading.value = false
+  joiningId.value = ''
   void list.refresh()
   void loadRecommendations(false)
-})
+}, { immediate: true })
+
+onBeforeUnmount(recommendationsSeq.invalidate)
 </script>
 
 <template>
@@ -113,7 +128,12 @@ onMounted(() => {
           v-else-if="list.items.value.length === 0"
           :title="t('hot.empty')"
           :description="t('hot.emptyHint')"
-        />
+        >
+          <template v-if="!isAuthenticated" #action>
+            <el-button type="primary" @click="router.push({ name: 'register' })">{{ t('common.register') }}</el-button>
+            <el-button @click="router.push({ name: 'login' })">{{ t('common.login') }}</el-button>
+          </template>
+        </EmptyState>
         <div v-else class="hot-list">
           <PostCard v-for="post in list.items.value" :key="post.id" :post="post" show-channel />
           <div ref="sentinel" class="hot-list__more">
@@ -135,10 +155,12 @@ onMounted(() => {
         <div class="isles-card recommendation-panel">
           <header class="recommendation-panel__head">
             <h2>{{ t('hot.recommend') }}</h2>
-            <el-button text size="small" :icon="Refresh" :loading="recommendationsLoading" @click="loadRecommendations(true)">{{ t('common.refresh') }}</el-button>
+            <el-button v-if="isAuthenticated" text size="small" :icon="Refresh" :loading="recommendationsLoading" @click="loadRecommendations(true)">{{ t('common.refresh') }}</el-button>
+            <el-button v-else-if="auth.isReady" text size="small" @click="router.push({ name: 'login', query: { redirect: '/hot' } })">{{ t('common.login') }}</el-button>
           </header>
 
-          <p v-if="showLoginForRecommendations" class="muted recommendation-panel__login">
+          <LoadingState v-if="!auth.isReady && !isAuthenticated" :rows="3" />
+          <p v-else-if="!isAuthenticated" class="muted recommendation-panel__login">
             {{ t('hot.loginForRecommendations') }}
           </p>
 
@@ -167,19 +189,21 @@ onMounted(() => {
                     />
                     <span class="recommendation-item__meta">
                       <strong class="line-clamp-1">{{ recommendation.channel.name }}</strong>
-                      <small class="muted">{{ t('hot.memberCount', { n: formatCount(recommendation.channel.memberCount) }) }}</small>
+                      <small class="muted">
+                        {{ t('hot.memberCount', { n: formatReportedCount(recommendation.channel.memberCount) }) }}
+                        · {{ t('common.postSuffix', { n: formatReportedCount(recommendation.channel.postCount) }) }}
+                      </small>
                       <small class="recommendation-item__reason line-clamp-2">{{ recommendation.reason }}</small>
                     </span>
                   </button>
-                  <el-button
-                    v-if="!channelStore.isJoined(recommendation.channel.id)"
-                    size="small"
-                    type="primary"
-                    plain
-                    :loading="joiningId === recommendation.channel.id"
-                    @click="handleJoin(recommendation)"
-                  >{{ t('channel.card.join') }}</el-button>
-                  <el-tag v-else size="small" type="success" effect="plain">{{ t('channel.joined') }}</el-tag>
+                  <ChannelJoinButton
+                    :joined="channelStore.isJoined(recommendation.channel.id)"
+                    :joining="joiningId === recommendation.channel.id"
+                    :disabled="Boolean(joiningId) && joiningId !== recommendation.channel.id"
+                    :private-channel="recommendation.channel.type === 'PRIVATE'"
+                    size="sm"
+                    @join="handleJoin(recommendation)"
+                  />
                 </div>
               </li>
             </ul>

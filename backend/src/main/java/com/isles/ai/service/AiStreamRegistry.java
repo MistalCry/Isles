@@ -15,27 +15,28 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Component
 public class AiStreamRegistry {
 
-    private final Map<String, AtomicBoolean> cancellations = new ConcurrentHashMap<>();
+    private record Stream(String ownerId, AtomicBoolean cancelled) {}
+    private final Map<String, Stream> cancellations = new ConcurrentHashMap<>();
 
-    public void register(String messageId) {
-        cancellations.put(messageId, new AtomicBoolean(false));
+    public void register(String messageId, String userId) {
+        cancellations.put(messageId, new Stream(userId, new AtomicBoolean(false)));
     }
 
     /**
-     * 请求停止；未在生成中返回 false。
+     * 只有本人可以停止。非本人和未在生成中均返回 false。
      */
-    public boolean cancel(String messageId) {
-        AtomicBoolean flag = messageId == null ? null : cancellations.get(messageId);
-        if (flag == null) {
+    public boolean cancel(String messageId, String userId) {
+        Stream stream = messageId == null ? null : cancellations.get(messageId);
+        if (stream == null || userId == null || !userId.equals(stream.ownerId())) {
             return false;
         }
-        flag.set(true);
+        stream.cancelled().set(true);
         return true;
     }
 
     public boolean isCancelled(String messageId) {
-        AtomicBoolean flag = messageId == null ? null : cancellations.get(messageId);
-        return flag != null && flag.get();
+        Stream stream = messageId == null ? null : cancellations.get(messageId);
+        return stream != null && stream.cancelled().get();
     }
 
     public void remove(String messageId) {

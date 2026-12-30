@@ -118,6 +118,10 @@ public class RoleManageService {
         Channel channel = actorContext.channel();
         Role role = requireRole(channelId, roleId);
         boolean owner = accessService.isOwner(channel, actorId);
+        if (!owner) {
+            // 修改板块范围也会改变权限边界，不能只在替换权限数组时校验。
+            requireGrantable(actorContext, accessService.parsePermissions(role));
+        }
         if (SystemRoles.OWNER.equals(role.getName())) {
             throw new AppException(ErrorCode.SYSTEM_ROLE_PROTECTED, "频道主身份组不可修改");
         }
@@ -143,10 +147,6 @@ public class RoleManageService {
             detail.put("description", request.description());
         }
         if (request.permissions() != null) {
-            if (!owner) {
-                // 不能编辑权限高于自身的身份组
-                requireGrantable(actorContext, accessService.parsePermissions(role));
-            }
             List<String> permissions = normalizePermissions(request.permissions());
             requireGrantable(actorContext, permissions);
             role.setPermissions(jsonSupport.toJson(permissions));

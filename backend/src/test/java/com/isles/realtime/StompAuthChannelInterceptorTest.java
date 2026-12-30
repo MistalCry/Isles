@@ -1,6 +1,7 @@
 package com.isles.realtime;
 
 import com.isles.apps.service.VoiceRoomService;
+import com.isles.auth.mapper.SessionAccountMapper;
 import com.isles.auth.service.JwtService;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
@@ -42,7 +43,10 @@ class StompAuthChannelInterceptorTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<VoiceRoomService> provider = mock(ObjectProvider.class);
         when(provider.getIfAvailable()).thenReturn(voiceRoomService);
-        interceptor = new StompAuthChannelInterceptor(jwtService, provider);
+        SessionAccountMapper accounts = mock(SessionAccountMapper.class);
+        when(accounts.isActive(anyString())).thenReturn(true);
+        when(accounts.isActive("banned")).thenReturn(false);
+        interceptor = new StompAuthChannelInterceptor(jwtService, accounts, provider);
         channel = mock(MessageChannel.class);
     }
 
@@ -55,6 +59,15 @@ class StompAuthChannelInterceptorTest {
         assertThat(accessor).isNotNull();
         assertThat(accessor.getUser()).isNotNull();
         assertThat(accessor.getUser().getName()).isEqualTo("user-1");
+    }
+
+    @Test
+    void rejectsDisabledAccountEvenWithValidToken() {
+        when(jwtService.parseUserId("token-1")).thenReturn("banned");
+        assertThatThrownBy(() -> interceptor.preSend(connectMessage("Bearer token-1"), channel))
+                .isInstanceOf(MessagingException.class).hasMessageContaining("账号不可用");
+        assertThatThrownBy(() -> interceptor.preSend(subscribeMessage("/user/queue/dm", "banned"), channel))
+                .isInstanceOf(MessagingException.class);
     }
 
     @Test

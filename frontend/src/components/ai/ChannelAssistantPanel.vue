@@ -176,7 +176,7 @@ watch(
   small {
     overflow: hidden;
     color: var(--isles-text-muted);
-    font-size: 11px;
+    font-size: var(--isles-font-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

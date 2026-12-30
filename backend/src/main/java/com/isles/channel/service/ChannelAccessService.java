@@ -116,7 +116,7 @@ public class ChannelAccessService {
         Channel channel = requireActiveChannel(channelId);
         ChannelMember member = findMember(channelId, userId);
         if (!isActiveMember(member)) {
-            throw new AppException(ErrorCode.NOT_JOINED);
+            throw new AppException(isPubliclyVisible(channel) ? ErrorCode.NOT_JOINED : ErrorCode.CHANNEL_NOT_FOUND);
         }
         return new ChannelAccessContext(channel, member, findRole(channelId, member.getRoleId()));
     }
@@ -225,7 +225,7 @@ public class ChannelAccessService {
         if (role == null || role.getPermissions() == null || permission == null) {
             return false;
         }
-        return role.getPermissions().contains("\"" + permission + "\"");
+        return effectivePermissions(role).contains(permission);
     }
 
     /**
@@ -236,15 +236,29 @@ public class ChannelAccessService {
             return List.of();
         }
         Channel channel = channelMapper.selectById(channelId);
-        if (channel == null || isOwner(channel, userId)) {
-            return ChannelPermissions.ALL;
+        if (channel == null || channel.getDeletedAt() != null || !Channel.Status.ACTIVE.name().equals(channel.getStatus())) {
+            return List.of();
         }
         ChannelMember member = findMember(channelId, userId);
         if (!isActiveMember(member)) {
             return List.of();
         }
+        if (isOwner(channel, userId)) {
+            return ChannelPermissions.ALL;
+        }
         Role role = findRole(channelId, member.getRoleId());
-        return parsePermissions(role);
+        return effectivePermissions(role);
+    }
+
+    /** 历史子板块管理员可能未绑定板块。缺少范围时只保留普通发言能力，不改动配置。 */
+    List<String> effectivePermissions(Role role) {
+        List<String> permissions = parsePermissions(role);
+        if (role != null && SystemRoles.BOARD_ADMIN.equals(role.getName()) && role.getScopeBoardId() == null) {
+            return permissions.stream()
+                    .filter(p -> ChannelPermissions.POST_CREATE.equals(p) || ChannelPermissions.COMMENT_CREATE.equals(p))
+                    .toList();
+        }
+        return permissions;
     }
 
     /**
@@ -263,17 +277,15 @@ public class ChannelAccessService {
     }
 
     /**
-     * 禁言判断：个人禁言状态或禁言到期时间未到。
+     * 有到期时间时以时间为准。兼容旧数据中没有到期时间的 MUTED 记录。
      */
     public boolean isMuted(ChannelMember member) {
         if (member == null) {
             return false;
         }
-        if (ChannelMember.Status.MUTED.name().equals(member.getStatus())) {
-            return true;
-        }
         LocalDateTime mutedUntil = member.getMutedUntil();
-        return mutedUntil != null && mutedUntil.isAfter(ClockTimes.nowUtc());
+        return mutedUntil != null ? mutedUntil.isAfter(ClockTimes.nowUtc())
+                : ChannelMember.Status.MUTED.name().equals(member.getStatus());
     }
 
     /**

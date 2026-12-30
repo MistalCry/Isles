@@ -19,6 +19,8 @@ import com.isles.post.entity.Post;
 import com.isles.post.entity.PostLike;
 import com.isles.post.mapper.PostLikeMapper;
 import com.isles.post.mapper.PostMapper;
+import com.isles.user.entity.User;
+import com.isles.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +46,7 @@ public class InteractionService {
     private final ChannelAccessService accessService;
     private final NotificationService notificationService;
     private final AuditLogService auditLogService;
+    private final UserMapper userMapper;
 
     /**
      * 帖子点赞（需登录；对公开频道非成员也开放，符合 FR-AUTH-04"互动需登录"）。
@@ -64,6 +67,10 @@ public class InteractionService {
         like.setCreatedAt(ClockTimes.nowUtc());
         postLikeMapper.insert(like);
         postMapper.addLikeCount(postId, 1);
+        // AI 用户的点赞来自自动浏览/互动，不应出现「有赞但 0 浏览」。
+        if (isAgentAccount(userId)) {
+            postMapper.addViewCount(postId);
+        }
         notificationService.notifyUser(post.getAuthorId(), Notification.Type.POST_LIKED, post.getChannelId(),
                 post.getId(), null, userId, "收到点赞", "你的帖子收到一个赞");
         return new LikeStateResponse(true, post.getLikeCount() + 1);
@@ -101,6 +108,14 @@ public class InteractionService {
      */
     public void incrementViewCount(String postId) {
         postMapper.addViewCount(postId);
+    }
+
+    private boolean isAgentAccount(String userId) {
+        if (userId == null) {
+            return false;
+        }
+        User user = userMapper.selectById(userId);
+        return user != null && Boolean.TRUE.equals(user.getIsAgent());
     }
 
     /**

@@ -28,6 +28,7 @@ import com.isles.common.id.UlidGenerator;
 import com.isles.common.json.JsonSupport;
 import com.isles.common.security.TokenHasher;
 import com.isles.common.time.ClockTimes;
+import com.isles.media.service.MediaAccessService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -68,12 +69,15 @@ public class ChannelService {
     private final ChannelAccessService accessService;
     private final JsonSupport jsonSupport;
     private final AuditLogService auditLogService;
+    private final MediaAccessService mediaAccessService;
 
     /**
      * 创建频道：单事务内完成频道、默认板块、四个系统身份组、频道主成员关系的创建，失败整体回滚。
      */
     @Transactional
     public ChannelResponse createChannel(CreateChannelRequest request, String ownerId) {
+        mediaAccessService.assertOwnedUpload(request.avatarUrl(), ownerId);
+        mediaAccessService.assertOwnedUpload(request.coverUrl(), ownerId);
         LocalDateTime now = ClockTimes.nowUtc();
         Channel channel = new Channel();
         channel.setId(UlidGenerator.generate());
@@ -112,6 +116,9 @@ public class ChannelService {
             role.setName(definition.name());
             role.setDescription(definition.description());
             role.setPermissions(jsonSupport.toJson(definition.permissions()));
+            if (SystemRoles.BOARD_ADMIN.equals(definition.name())) {
+                role.setScopeBoardId(defaultBoard.getId());
+            }
             role.setIsSystem(true);
             role.setSort(definition.sort());
             role.setCreatedAt(now);
@@ -134,7 +141,7 @@ public class ChannelService {
         log.info("频道创建成功 channelId={} channelNo={}", channel.getId(), channel.getChannelNo());
         auditLogService.record(channel.getId(), ownerId, ChannelAuditLog.Action.CHANNEL_CREATE, "CHANNEL",
                 channel.getId(), Map.of("channelNo", channel.getChannelNo()));
-        return toResponse(channel, true, SystemRoles.OWNER);
+        return toResponse(channel, true, SystemRoles.OWNER, ChannelPermissions.ALL);
     }
 
     /**
@@ -142,14 +149,13 @@ public class ChannelService {
      */
     public ChannelResponse getChannel(String channelId, String viewerId) {
         Channel channel = accessService.requireVisibleChannel(channelId, viewerId);
+        channel.setPostCount(channelMapper.countVisiblePosts(channelId));
         ChannelMember member = accessService.findMember(channelId, viewerId);
         boolean joined = ChannelAccessService.isActiveMember(member);
-        String roleName = null;
-        if (joined) {
-            Role role = accessService.findRole(channelId, member.getRoleId());
-            roleName = role == null ? null : role.getName();
-        }
-        return toResponse(channel, joined, roleName);
+        Role role = joined ? accessService.findRole(channelId, member.getRoleId()) : null;
+        return toResponse(channel, joined, role == null ? null : role.getName(),
+                joined && accessService.isOwner(channel, viewerId)
+                        ? ChannelPermissions.ALL : accessService.effectivePermissions(role));
     }
 
     /**
@@ -157,7 +163,14 @@ public class ChannelService {
      */
     public List<ChannelResponse> getMyChannels(String userId) {
         return channelMapper.selectJoinedChannels(userId).stream()
-                .map(channel -> toResponse(channel, true, channel.getRoleName()))
+                .map(channel -> {
+                    Role role = new Role();
+                    role.setName(channel.getRoleName());
+                    role.setPermissions(channel.getRolePermissions());
+                    role.setScopeBoardId(channel.getRoleScopeBoardId());
+                    return toResponse(channel, true, channel.getRoleName(), accessService.isOwner(channel, userId)
+                            ? ChannelPermissions.ALL : accessService.effectivePermissions(role));
+                })
                 .toList();
     }
 
@@ -174,33 +187,12 @@ public class ChannelService {
         if (ChannelAccessService.isActiveMember(member)) {
             throw new AppException(ErrorCode.ALREADY_JOINED);
         }
-        String memberRoleId = requireMemberRoleId(channelId);
-        LocalDateTime now = ClockTimes.nowUtc();
-        if (member == null) {
-            ChannelMember newMember = new ChannelMember();
-            newMember.setId(UlidGenerator.generate());
-            newMember.setChannelId(channelId);
-            newMember.setUserId(userId);
-            newMember.setRoleId(memberRoleId);
-            newMember.setStatus(ChannelMember.Status.ACTIVE.name());
-            newMember.setJoinedAt(now);
-            newMember.setCreatedAt(now);
-            newMember.setUpdatedAt(now);
-            channelMemberMapper.insert(newMember);
-        } else {
-            // 曾退出/被移除后重新加入：复用原记录（唯一约束 channel_id + user_id）
-            member.setRoleId(memberRoleId);
-            member.setStatus(ChannelMember.Status.ACTIVE.name());
-            member.setMutedUntil(null);
-            member.setJoinedAt(now);
-            member.setUpdatedAt(now);
-            channelMemberMapper.updateById(member);
-        }
-        channelMapper.addMemberCount(channelId, 1);
+        Role role = addMember(channelId, member, userId, ClockTimes.nowUtc());
+        channel.setPostCount(channelMapper.countVisiblePosts(channelId));
         channel.setMemberCount(channel.getMemberCount() + 1);
         log.info("加入频道成功 channelId={} userId={}", channelId, userId);
         auditLogService.record(channelId, userId, ChannelAuditLog.Action.MEMBER_JOIN, "MEMBER", userId);
-        return toResponse(channel, true, SystemRoles.MEMBER);
+        return toResponse(channel, true, SystemRoles.MEMBER, accessService.effectivePermissions(role));
     }
 
     /**
@@ -295,11 +287,11 @@ public class ChannelService {
                     joinRequest.getId(), Map.of("status", "PENDING"));
             return new InviteAcceptResponse("PENDING", channel.getId(), joinRequest.getId());
         }
-        addMember(channel.getId(), member, userId, now);
         // 使用次数以条件更新占用名额，避免并发下超过 max_uses
-        if (channelInviteMapper.incrementUsedCount(invite.getId()) == 0) {
+        if (channelInviteMapper.incrementUsedCount(invite.getId(), channel.getId()) == 0) {
             throw new AppException(ErrorCode.INVITE_EXHAUSTED);
         }
+        addMember(channel.getId(), member, userId, now);
         log.info("通过邀请加入频道 channelId={} userId={}", channel.getId(), userId);
         auditLogService.record(channel.getId(), userId, ChannelAuditLog.Action.INVITE_ACCEPT, "INVITE",
                 invite.getId(), Map.of("status", "JOINED"));
@@ -327,16 +319,18 @@ public class ChannelService {
     public MemberCardInfo getMemberCardInfo(String channelId, String targetUserId, String viewerId) {
         Channel channel = accessService.requireVisibleChannel(channelId, viewerId);
         ChannelMember member = accessService.findMember(channelId, targetUserId);
-        if (member == null) {
+        if (!ChannelAccessService.isActiveMember(member)) {
             return new MemberCardInfo(channel.getId(), null, null, null);
         }
         Role role = accessService.findRole(channelId, member.getRoleId());
         return new MemberCardInfo(channel.getId(), ClockTimes.toInstant(member.getJoinedAt()),
-                role == null ? null : role.getName(), member.getStatus());
+                role == null ? null : role.getName(), accessService.isMuted(member)
+                        ? ChannelMember.Status.MUTED.name() : ChannelMember.Status.ACTIVE.name());
     }
 
-    private void addMember(String channelId, ChannelMember existingMember, String userId, LocalDateTime now) {
-        String memberRoleId = requireMemberRoleId(channelId);
+    private Role addMember(String channelId, ChannelMember existingMember, String userId, LocalDateTime now) {
+        Role role = requireMemberRole(channelId);
+        String memberRoleId = role.getId();
         if (existingMember == null) {
             ChannelMember newMember = new ChannelMember();
             newMember.setId(UlidGenerator.generate());
@@ -357,9 +351,10 @@ public class ChannelService {
             channelMemberMapper.updateById(existingMember);
         }
         channelMapper.addMemberCount(channelId, 1);
+        return role;
     }
 
-    private String requireMemberRoleId(String channelId) {
+    private Role requireMemberRole(String channelId) {
         Role memberRole = roleMapper.selectOne(Wrappers.<Role>lambdaQuery()
                 .eq(Role::getChannelId, channelId)
                 .eq(Role::getName, SystemRoles.MEMBER));
@@ -367,7 +362,7 @@ public class ChannelService {
             // 数据一致性错误：创建频道时必须生成普通成员身份组
             throw new AppException(ErrorCode.INTERNAL_ERROR, "频道系统身份组缺失");
         }
-        return memberRole.getId();
+        return memberRole;
     }
 
     private String resolveVisibility(String type, String requestedVisibility) {
@@ -390,7 +385,7 @@ public class ChannelService {
         throw new AppException(ErrorCode.INTERNAL_ERROR, "频道号生成失败，请重试");
     }
 
-    private ChannelResponse toResponse(Channel channel, boolean joined, String roleName) {
+    private ChannelResponse toResponse(Channel channel, boolean joined, String roleName, List<String> permissions) {
         return new ChannelResponse(
                 channel.getId(),
                 channel.getChannelNo(),
@@ -405,6 +400,8 @@ public class ChannelService {
                 channel.getPostCount(),
                 joined,
                 joined ? roleName : null,
+                joined ? permissions : List.of(),
+                ClockTimes.toInstant(channel.getMuteAllUntil()),
                 ClockTimes.toInstant(channel.getCreatedAt()));
     }
 

@@ -30,6 +30,7 @@ import com.isles.post.service.PostService;
 import com.isles.realtime.RealtimeDispatch;
 import com.isles.realtime.RealtimePublisher;
 import com.isles.realtime.dto.RealtimeEvent;
+import com.isles.realtime.service.RealtimeEventLog;
 import com.isles.social.service.FriendService;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
@@ -92,6 +93,7 @@ public class DmService {
     private final RealtimePublisher realtimePublisher;
     private final RealtimeDispatch realtimeDispatch;
     private final JsonSupport jsonSupport;
+    private final RealtimeEventLog realtimeEventLog;
 
     // ------------------------------------------------------------------
     // 会话
@@ -143,6 +145,19 @@ public class DmService {
         return toConversationResponse(conversation, userId, peer);
     }
 
+    /** 只改变本人的汇总提醒偏好，保留会话未读和实时消息。 */
+    @Transactional
+    public ConversationResponse setMuted(String conversationId, String userId, boolean muted) {
+        DmConversation row = lockParticipant(conversationId, userId);
+        conversationMapper.setMuted(conversationId, userId, muted);
+        if (userId.equals(row.getUserLowId())) {
+            row.setMutedLow(muted);
+        } else {
+            row.setMutedHigh(muted);
+        }
+        return toConversationResponse(row, userId, userMapper.selectById(otherParticipantId(row, userId)));
+    }
+
     /**
      * 全站未读私信总数（侧边栏红点）。
      */
@@ -160,7 +175,7 @@ public class DmService {
      */
     @Transactional
     public DmMessageResponse sendMessage(String conversationId, SendMessageRequest request, String senderId) {
-        DmConversation conversation = requireParticipant(conversationId, senderId);
+        DmConversation conversation = lockParticipant(conversationId, senderId);
         String receiverId = otherParticipantId(conversation, senderId);
         friendService.assertCanMessage(senderId, receiverId);
 
@@ -220,8 +235,17 @@ public class DmService {
         long receiverUnread = unreadOf(conversation, receiverId) + 1;
 
         DmMessageResponse messageResponse = toMessageResponse(message, sender);
-        realtimeDispatch.execute(() -> realtimePublisher.publishDm(receiverId,
-                RealtimeEvent.of(EVENT_DM_MESSAGE, messageResponse)));
+        // 事件与消息同事务落日志：接收方用于断线补拉；发送方用于多设备同步。
+        RealtimeEvent receiverEvent = RealtimeEvent.of(EVENT_DM_MESSAGE, messageResponse);
+        receiverEvent = receiverEvent.withSeq(realtimeEventLog.append(receiverId, receiverEvent));
+        RealtimeEvent senderEvent = RealtimeEvent.of(EVENT_DM_MESSAGE, messageResponse);
+        senderEvent = senderEvent.withSeq(realtimeEventLog.append(senderId, senderEvent));
+        RealtimeEvent finalReceiverEvent = receiverEvent;
+        RealtimeEvent finalSenderEvent = senderEvent;
+        realtimeDispatch.execute(() -> {
+            realtimePublisher.publishDm(receiverId, finalReceiverEvent);
+            realtimePublisher.publishDm(senderId, finalSenderEvent);
+        });
         // 发送方本地已通过 REST 响应拿到消息；未读数修正以接收方会话列表/推送为准
         log.info("发送私信 conversationId={} senderId={} receiverId={} type={} receiverUnread={}", conversationId,
                 senderId, receiverId, type, receiverUnread);
@@ -258,15 +282,17 @@ public class DmService {
      */
     @Transactional
     public MarkReadResponse markRead(String conversationId, String userId) {
-        DmConversation conversation = requireParticipant(conversationId, userId);
+        DmConversation conversation = lockParticipant(conversationId, userId);
         LocalDateTime now = ClockTimes.nowUtc();
         int readCount = messageMapper.markRead(conversationId, userId, now);
         conversationMapper.resetUnread(conversationId, userId, now);
         if (readCount > 0) {
             String peerId = otherParticipantId(conversation, userId);
             DmReadEvent event = new DmReadEvent(conversationId, userId, readCount, ClockTimes.toInstant(now));
-            realtimeDispatch.execute(() -> realtimePublisher.publishDm(peerId,
-                    RealtimeEvent.of(EVENT_DM_READ, event)));
+            RealtimeEvent realtimeEvent = RealtimeEvent.of(EVENT_DM_READ, event);
+            realtimeEvent = realtimeEvent.withSeq(realtimeEventLog.append(peerId, realtimeEvent));
+            RealtimeEvent finalEvent = realtimeEvent;
+            realtimeDispatch.execute(() -> realtimePublisher.publishDm(peerId, finalEvent));
         }
         return new MarkReadResponse(conversationId, readCount, 0);
     }
@@ -310,7 +336,7 @@ public class DmService {
             return conversation;
         } catch (DuplicateKeyException ex) {
             // 并发创建：唯一约束兜底后回读已有会话，保证接口幂等
-            DmConversation concurrent = conversationMapper.selectByPair(lowId, highId);
+            DmConversation concurrent = conversationMapper.selectCommittedPair(lowId, highId);
             if (concurrent == null) {
                 throw ex;
             }
@@ -319,7 +345,14 @@ public class DmService {
     }
 
     private DmConversation requireParticipant(String conversationId, String userId) {
-        DmConversation conversation = conversationMapper.selectById(conversationId);
+        return checkParticipant(conversationMapper.selectById(conversationId), userId);
+    }
+
+    private DmConversation lockParticipant(String conversationId, String userId) {
+        return checkParticipant(conversationMapper.lockById(conversationId), userId);
+    }
+
+    private DmConversation checkParticipant(DmConversation conversation, String userId) {
         if (conversation == null
                 || !(userId.equals(conversation.getUserLowId()) || userId.equals(conversation.getUserHighId()))) {
             // 非参与者与不存在统一 404，避免泄露会话存在性（防 IDOR）
@@ -371,6 +404,8 @@ public class DmService {
                 toPeerResponse(peer),
                 last,
                 unreadCount,
+                Boolean.TRUE.equals(viewerId.equals(conversation.getUserLowId())
+                        ? conversation.getMutedLow() : conversation.getMutedHigh()),
                 ClockTimes.toInstant(conversation.getLastMessageAt()),
                 ClockTimes.toInstant(conversation.getCreatedAt()));
     }

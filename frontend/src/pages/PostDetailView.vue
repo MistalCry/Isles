@@ -4,14 +4,16 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, ArrowRight, ChatDotRound, EditPen, Share, Star, StarFilled, View } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { channelsApi, mediaApi, postsApi } from '@/api'
+import { useMediaBatch } from '@/composables/useMediaBatch'
+import { channelsApi, postsApi } from '@/api'
 import { AppError, resolveErrorMessage } from '@/api/client'
 import { useRequireLogin } from '@/composables/useRequireLogin'
 import { useAuthStore } from '@/stores/auth'
-import { formatCount, formatDateTime, sortMedia } from '@/utils/format'
+import { formatCount, formatDateTime, formatReportedCount, sortMedia, viewCountHint } from '@/utils/format'
 import { renderContent } from '@/utils/sanitize'
-import type { Comment, MediaItem, Post } from '@/types/models'
+import type { Comment, MediaItem, Post, PostReference, UpdatePostPayload } from '@/types/models'
 import { MAX_MEDIA_COUNT, MEDIA_ACCEPT } from '@/constants/app'
+import { toReferenceIds } from '@/utils/postReferences'
 import UserAvatar from '@/components/UserAvatar.vue'
 import UserCardPopover from '@/components/UserCardPopover.vue'
 import MediaViewer from '@/components/MediaViewer.vue'
@@ -23,6 +25,8 @@ import AiBadge from '@/components/AiBadge.vue'
 import ImageCropUpload from '@/components/media/ImageCropUpload.vue'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
+import PostReferences from '@/components/PostReferences.vue'
+import PostReferencePicker from '@/components/PostReferencePicker.vue'
 
 const { t } = useI18n()
 
@@ -38,11 +42,48 @@ const reportOpen = ref(false)
 const shareOpen = ref(false)
 const editOpen = ref(false)
 const editSaving = ref(false)
+const editError = ref('')
+const editReferencesTouched = ref(false)
+const editBaseVersion = ref<number | null>(null)
+const editConflict = ref(false)
+const conflictLoading = ref(false)
+const conflictError = ref('')
+const latestPost = ref<Post | null>(null)
 const auth = useAuthStore()
-const editForm = reactive({ title: '', content: '', coverUrl: '' as string, media: [] as MediaItem[] })
+const editForm = reactive({
+  title: '',
+  content: '',
+  coverUrl: '' as string,
+  media: [] as MediaItem[],
+  references: [] as PostReference[],
+})
+const editReferences = computed({
+  get: () => editForm.references,
+  set: (value: PostReference[]) => {
+    editForm.references = value
+    editReferencesTouched.value = true
+  },
+})
 /** 编辑弹窗里新增媒体用的文件选择器 */
 const editMediaInput = ref<HTMLInputElement>()
-const editMediaUploading = ref(false)
+const editorBusy = ref(false)
+const coverBusy = ref(false)
+const editCount = computed(() => editForm.media.length + (isRichText.value ? (editForm.content.match(/<(?:img|video)\b/gi)?.length ?? 0) : 0))
+const { uploading: editMediaUploading, pending, handleFiles: handleEditMediaPick, resetUploads, failedUpload, retryUpload } = useMediaBatch(
+  () => editCount.value, item => editForm.media.push(item), () => editSaving.value || editorBusy.value,
+)
+const editBusy = computed(() => pending.value || editorBusy.value || coverBusy.value || editSaving.value)
+watch(editOpen, open => {
+  if (open) return
+  resetUploads()
+  editorBusy.value = false
+  coverBusy.value = false
+  editError.value = ''
+  editConflict.value = false
+  conflictError.value = ''
+  conflictLoading.value = false
+  latestPost.value = null
+})
 /** null = 未知（不阻塞交互，由后端兜底）；false = 确认未加入频道 */
 const joined = ref<boolean | null>(null)
 const commentsRef = ref<HTMLElement | null>(null)
@@ -64,6 +105,15 @@ const safeHtml = computed(() =>
   post.value ? renderContent(post.value.content, post.value.contentFormat) : '',
 )
 const media = computed(() => sortMedia(post.value?.media))
+const editedAtLabel = computed(() => {
+  const editedAt = post.value?.editedAt
+  if (!editedAt) return ''
+  const time = formatDateTime(editedAt)
+  return time ? t('post.detail.editedAt', { time }) : ''
+})
+const latestPostHtml = computed(() =>
+  latestPost.value ? renderContent(latestPost.value.content, latestPost.value.contentFormat) : '',
+)
 
 async function loadMembership(channelId: string): Promise<void> {
   try {
@@ -83,6 +133,14 @@ function openEdit(): void {
   editForm.title = post.value.title ?? ''
   editForm.content = post.value.content ?? ''
   editForm.coverUrl = post.value.coverUrl ?? ''
+  editForm.references = (post.value.references ?? []).map((item) => ({ ...item }))
+  editReferencesTouched.value = false
+  editBaseVersion.value = typeof post.value.contentVersion === 'number' ? post.value.contentVersion : null
+  editError.value = ''
+  editConflict.value = false
+  conflictError.value = ''
+  conflictLoading.value = false
+  latestPost.value = null
   // 复制一份，避免直接改到已渲染的 post 数据（取消编辑时应还原）
   editForm.media = sortMedia(post.value.media).map((item) => ({ ...item }))
   editOpen.value = true
@@ -106,61 +164,104 @@ function triggerEditMediaPick(): void {
   editMediaInput.value?.click()
 }
 
-async function handleEditMediaPick(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  if (files.length === 0) return
-  const remaining = MAX_MEDIA_COUNT - editForm.media.length
-  if (remaining <= 0) {
+async function saveEdit(): Promise<void> {
+  if (!post.value || editBusy.value) return
+  if (editCount.value > MAX_MEDIA_COUNT) {
     ElMessage.warning(t('comment.mediaLimit', { n: MAX_MEDIA_COUNT }))
     return
   }
-  editMediaUploading.value = true
-  try {
-    for (const file of files.slice(0, remaining)) {
-      const invalid = mediaApi.validateMediaFile(file)
-      if (invalid) {
-        ElMessage.warning(invalid)
-        continue
-      }
-      if (mediaApi.isPreviewUnsupported(file)) {
-        ElMessage.info(t('media.heicNoPreview'))
-      }
-      editForm.media.push(await mediaApi.uploadMedia(file))
-    }
-  } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, t('comment.mediaUploadFailed')))
-  } finally {
-    editMediaUploading.value = false
-  }
-}
-
-async function saveEdit(): Promise<void> {
-  if (!post.value) return
   const plain = editForm.content.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
   if (!plain) {
     ElMessage.warning(t('post.detail.emptyContent'))
     return
   }
   editSaving.value = true
+  editError.value = ''
+  editConflict.value = false
+  conflictError.value = ''
+  const targetId = post.value.id
   try {
-    const updated = await postsApi.updatePost(post.value.id, {
-      title: editForm.title.trim() || undefined,
+    const payload: UpdatePostPayload = {
+      title: editForm.title.trim(),
       content: editForm.content,
       contentFormat: isRichText.value ? 'HTML' : 'PLAIN',
       // 空串表示清除封面（后端把 null 视为「不修改」）
       coverUrl: editForm.coverUrl ? editForm.coverUrl : '',
       media: editForm.media,
-    })
+    }
+    if (editBaseVersion.value !== null) {
+      payload.contentVersion = editBaseVersion.value
+    }
+    // 只有用户实际增删了引用才提交 referencePostIds；未改动时省略以保留原引用
+    if (editReferencesTouched.value) {
+      payload.referencePostIds = toReferenceIds(editForm.references)
+    }
+    const updated = await postsApi.updatePost(targetId, payload)
     post.value = updated
+    editBaseVersion.value = typeof updated.contentVersion === 'number' ? updated.contentVersion : null
+    liked.value = Boolean(updated.isLiked)
+    likeCount.value = updated.likeCount ?? likeCount.value
+    commentCount.value = updated.commentCount ?? commentCount.value
     editOpen.value = false
+    if (route.query.edit === '1') {
+      const query = { ...route.query }
+      delete query.edit
+      void router.replace({ name: 'post', params: { id: updated.id || targetId }, query, hash: route.hash })
+    }
     ElMessage.success(t('post.detail.updated'))
   } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, t('channel.profile.saveFailed')))
+    const status = err instanceof AppError ? err.status : 0
+    const conflict = status === 409 || (err instanceof AppError && err.code === 'CONFLICT')
+    if (conflict) {
+      // 409：保留用户草稿与当前编辑状态，不自动重试，也不自动覆盖
+      editConflict.value = true
+      latestPost.value = null
+      editError.value = ''
+    } else if (status === 403) {
+      editError.value = t('post.detail.editForbidden')
+    } else if (status === 404) {
+      editError.value = t('post.detail.notFound')
+    } else {
+      editError.value = resolveErrorMessage(err, t('post.detail.editFailed'))
+    }
   } finally {
     editSaving.value = false
   }
+}
+
+/** 409 后按用户主动操作读取最新内容，仅用于对照，不改动草稿 */
+async function loadLatestForConflict(): Promise<void> {
+  const targetId = post.value?.id
+  if (!targetId || conflictLoading.value) return
+  conflictLoading.value = true
+  conflictError.value = ''
+  try {
+    latestPost.value = await postsApi.getPost(targetId)
+  } catch (err) {
+    conflictError.value = resolveErrorMessage(err, t('post.detail.loadFailed'))
+  } finally {
+    conflictLoading.value = false
+  }
+}
+
+/** 用户明确选择「载入最新内容」时才替换草稿并更新基准版本 */
+function applyLatestFromConflict(): void {
+  const latest = latestPost.value
+  if (!latest) return
+  editForm.title = latest.title ?? ''
+  editForm.content = latest.content ?? ''
+  editForm.coverUrl = latest.coverUrl ?? ''
+  editForm.media = sortMedia(latest.media).map((item) => ({ ...item }))
+  editForm.references = (latest.references ?? []).map((item) => ({ ...item }))
+  editReferencesTouched.value = false
+  editBaseVersion.value = typeof latest.contentVersion === 'number' ? latest.contentVersion : null
+  post.value = latest
+  liked.value = Boolean(latest.isLiked)
+  likeCount.value = latest.likeCount ?? likeCount.value
+  commentCount.value = latest.commentCount ?? commentCount.value
+  editConflict.value = false
+  latestPost.value = null
+  conflictError.value = ''
 }
 
 async function loadPost(): Promise<void> {
@@ -223,6 +324,13 @@ watch(
   () => route.params.id,
   () => {
     void loadPost()
+  },
+)
+
+watch(
+  () => route.query.edit,
+  (edit) => {
+    if (edit === '1' && isAuthor.value) openEdit()
   },
 )
 
@@ -309,7 +417,10 @@ function goBack(): void {
                   <AiBadge v-if="post.author.isAgent" kind="agent" size="md" />
                 </span>
                 <small>
-                  {{ formatDateTime(post.createdAt) }}
+                  <time :datetime="post.createdAt">{{ formatDateTime(post.createdAt) }}</time>
+                  <span v-if="editedAtLabel" class="post-detail__edited">
+                    · {{ editedAtLabel }}
+                  </span>
                   <span v-if="post.channel"> · {{ channelName }}</span>
                 </small>
               </span>
@@ -336,9 +447,9 @@ function goBack(): void {
             {{ channelName }}
           </RouterLink>
           <span v-if="post.board">{{ t('post.detail.board', { name: post.board.name }) }}</span>
-          <span class="post-detail__views">
+          <span class="post-detail__views" :title="viewCountHint(post)">
             <el-icon :size="14"><View /></el-icon>
-            {{ t('post.detail.views', { n: formatCount(post.viewCount) }) }}
+            {{ t('post.detail.views', { n: formatReportedCount(post.viewCount) }) }}
           </span>
         </div>
 
@@ -358,6 +469,11 @@ function goBack(): void {
         <div class="post-detail__content" v-html="safeHtml" />
 
         <MediaViewer :media="media" />
+
+        <PostReferences
+          :references="post.references"
+          :follow-up-references="post.followUpReferences"
+        />
 
         <footer class="post-detail__actions">
           <button
@@ -379,9 +495,9 @@ function goBack(): void {
             <el-icon :size="18"><Share /></el-icon>
             <span>{{ t('dm.chat.sharePost') }}</span>
           </button>
-          <span class="detail-action detail-action--static">
+          <span class="detail-action detail-action--static" :title="viewCountHint(post)">
             <el-icon :size="16"><View /></el-icon>
-            <span>{{ formatCount(post.viewCount) }}</span>
+            <span>{{ formatReportedCount(post.viewCount) }}</span>
           </span>
         </footer>
       </article>
@@ -398,7 +514,44 @@ function goBack(): void {
         />
       </section>
 
-      <el-dialog v-model="editOpen" :title="t('post.detail.edit')" width="min(720px, 96vw)" top="5vh" append-to-body>
+      <el-dialog
+        v-model="editOpen"
+        destroy-on-close
+        :title="t('post.detail.edit')"
+        width="min(720px, 96vw)"
+        top="5vh"
+        append-to-body
+        class="post-edit-dialog"
+      >
+        <el-alert
+          v-if="editError"
+          :title="editError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="post-detail__edit-error"
+        />
+        <div v-if="editConflict" class="post-detail__edit-conflict" role="alert">
+          <strong class="post-detail__edit-conflict-title">{{ t('post.detail.editConflictTitle') }}</strong>
+          <p class="post-detail__edit-conflict-hint">{{ t('post.detail.editConflictHint') }}</p>
+          <div class="post-detail__edit-conflict-actions">
+            <el-button size="small" :loading="conflictLoading" @click="loadLatestForConflict">
+              {{ t('post.detail.viewLatest') }}
+            </el-button>
+            <el-button v-if="latestPost" size="small" type="primary" @click="applyLatestFromConflict">
+              {{ t('post.detail.loadLatest') }}
+            </el-button>
+          </div>
+          <p v-if="conflictError" class="post-detail__edit-conflict-error">{{ conflictError }}</p>
+          <div v-if="latestPost" class="post-detail__edit-latest">
+            <strong>{{ t('post.detail.latestContent') }}</strong>
+            <p v-if="latestPost.title" class="post-detail__edit-latest-title">{{ latestPost.title }}</p>
+            <div class="post-detail__edit-latest-body" v-html="latestPostHtml" />
+            <p v-if="latestPost.editedAt" class="muted">
+              {{ t('post.detail.editedAt', { time: formatDateTime(latestPost.editedAt) }) }}
+            </p>
+          </div>
+        </div>
         <el-input v-model="editForm.title" maxlength="200" show-word-limit :placeholder="t('common.optionalTitle')" />
 
         <section class="post-detail__edit-section">
@@ -412,6 +565,7 @@ function goBack(): void {
               :label="t('post.edit.cover')"
               :hint="t('post.edit.coverHint')"
               :box-width="320"
+              @busy="coverBusy = $event"
             />
             <el-button v-if="editForm.coverUrl" link type="danger" @click="editForm.coverUrl = ''">
               {{ t('post.edit.removeCover') }}
@@ -420,7 +574,14 @@ function goBack(): void {
         </section>
 
         <div class="post-detail__edit-body">
-          <RichTextEditor v-if="isRichText" v-model="editForm.content" :min-height="240" />
+          <RichTextEditor
+            v-if="isRichText"
+            v-model="editForm.content"
+            :attachment-count="editForm.media.length"
+            :disabled="pending || editSaving"
+            :min-height="240"
+            @busy="editorBusy = $event"
+          />
           <el-input v-else v-model="editForm.content" type="textarea" :rows="8" maxlength="5000" show-word-limit />
         </div>
 
@@ -453,10 +614,10 @@ function goBack(): void {
             </div>
 
             <button
-              v-if="editForm.media.length < MAX_MEDIA_COUNT"
+              v-if="editCount < MAX_MEDIA_COUNT"
               type="button"
               class="edit-media-add"
-              :disabled="editMediaUploading"
+              :disabled="editBusy"
               @click="triggerEditMediaPick"
             >
               <span>{{ editMediaUploading ? t('post.edit.uploading') : t('post.edit.addMedia') }}</span>
@@ -473,9 +634,23 @@ function goBack(): void {
           />
         </section>
 
+        <section class="post-detail__edit-section">
+          <h4 class="post-detail__edit-label">{{ t('post.references.title') }}</h4>
+          <PostReferencePicker
+            v-model="editReferences"
+            :channel-id="post.channelId"
+            :exclude-post-id="post.id"
+            :disabled="editSaving"
+          />
+        </section>
+
         <template #footer>
+          <template v-if="failedUpload">
+            <el-button @click="retryUpload">{{ t('media.uploadRetry') }}</el-button>
+            <el-button @click="resetUploads">{{ t('media.discardPending') }}</el-button>
+          </template>
           <el-button @click="editOpen = false">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" :loading="editSaving" @click="saveEdit">{{ t('common.save') }}</el-button>
+          <el-button type="primary" :loading="editSaving" :disabled="editBusy" @click="saveEdit">{{ t('common.save') }}</el-button>
         </template>
       </el-dialog>
 
@@ -530,6 +705,10 @@ function goBack(): void {
 
 .post-detail__head-actions {
   margin-left: auto;
+}
+
+.post-detail__edited {
+  color: var(--isles-text-muted);
 }
 
 .post-detail__title-row {
@@ -627,6 +806,70 @@ function goBack(): void {
 
 .post-detail__edit-section {
   margin-top: var(--isles-space-3);
+}
+
+.post-detail__edit-error {
+  margin-bottom: var(--isles-space-3);
+}
+
+.post-detail__edit-conflict {
+  padding: var(--isles-space-3);
+  margin-bottom: var(--isles-space-3);
+  color: var(--isles-warning-text);
+  background: var(--isles-warning-soft);
+  border: 1px solid var(--isles-warning-border);
+  border-radius: var(--isles-radius-md);
+}
+
+.post-detail__edit-conflict-title {
+  display: block;
+  font-size: var(--isles-font-sm);
+}
+
+.post-detail__edit-conflict-hint {
+  margin-top: var(--isles-space-1);
+  font-size: var(--isles-font-xs);
+  line-height: 1.5;
+}
+
+.post-detail__edit-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  margin-top: var(--isles-space-2);
+}
+
+.post-detail__edit-conflict-error {
+  margin-top: var(--isles-space-2);
+  color: var(--isles-danger-text);
+  font-size: var(--isles-font-xs);
+}
+
+.post-detail__edit-latest {
+  padding: var(--isles-space-2) var(--isles-space-3);
+  margin-top: var(--isles-space-2);
+  color: var(--isles-text);
+  background: var(--isles-surface);
+  border: 1px solid var(--isles-border);
+  border-radius: var(--isles-radius-sm);
+}
+
+.post-detail__edit-latest-title {
+  margin-top: var(--isles-space-1);
+  font-weight: 600;
+}
+
+.post-detail__edit-latest-body {
+  margin-top: var(--isles-space-1);
+  font-size: var(--isles-font-sm);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+
+  :deep(img) {
+    max-width: 100%;
+    border-radius: var(--isles-radius-sm);
+  }
 }
 
 .post-detail__edit-label {

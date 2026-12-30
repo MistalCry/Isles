@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import enUS from '@/i18n/en-US'
 import zhCN from '@/i18n/zh-CN'
+import zhSource from '../i18n/zh-CN.ts?raw'
+import enSource from '../i18n/en-US.ts?raw'
 
 /**
  * i18n 守卫测试。
@@ -112,5 +114,13 @@ describe('i18n 完整性（防止硬编码文案回潮）', () => {
     setLocale('en-US')
     expect(t('comment.replyTo', { name: 'Islander' })).toBe('Replying to @Islander')
     setLocale('zh-CN')
+  })
+
+  it('生成文件头指向受版本管理的 tools/i18n 生成入口', () => {
+    for (const source of [zhSource, enSource]) {
+      expect(source).toContain('tools/i18n/i18n_tool.py')
+      expect(source).toContain('tools/i18n/catalog.json')
+      expect(source).not.toContain('.run/')
+    }
   })
 })

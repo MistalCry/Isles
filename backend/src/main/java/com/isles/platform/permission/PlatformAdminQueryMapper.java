@@ -40,9 +40,9 @@ public interface PlatformAdminQueryMapper {
             SELECT COUNT(DISTINCT u.id)
             FROM users u
             LEFT JOIN platform_admin_grants g
-                   ON g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > CURRENT_TIMESTAMP(3))
-            WHERE (u.platform_role = 'ADMIN' AND u.deleted_at IS NULL)
-               OR (g.role = 'SUPER_ADMIN')
+                   ON g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > UTC_TIMESTAMP(3))
+            WHERE u.status = 'ACTIVE' AND u.deleted_at IS NULL
+              AND (g.role = 'SUPER_ADMIN' OR (g.id IS NULL AND u.platform_role = 'ADMIN'))
             """)
     long countActiveSuperAdmins();
 }

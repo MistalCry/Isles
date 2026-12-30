@@ -10,6 +10,11 @@ const mocks = vi.hoisted(() => ({
   updateAdminSettings: vi.fn(),
   resetAdminSetting: vi.fn(),
   listAdminSettingHistory: vi.fn(),
+  loadSite: vi.fn(),
+}))
+
+vi.mock('@/stores/site', () => ({
+  useSiteStore: () => ({ load: mocks.loadSite }),
 }))
 
 vi.mock('@/composables/useAdminAccess', () => ({
@@ -242,6 +247,7 @@ describe('AdminSettingsView 配置中心', () => {
     expect(mocks.updateAdminSettings).toHaveBeenCalledWith([
       { key: 'agent.minCommentIntervalMinutes', value: '0' },
     ])
+    expect(mocks.loadSite).toHaveBeenCalledWith(true)
   })
 
   it('有 CONFIG_WRITE 时不显示只读提示，改动后「保存全部」可用并显示待保存条数', async () => {

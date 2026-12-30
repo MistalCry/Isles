@@ -1,5 +1,18 @@
 import { t } from '@/i18n'
-import type { Channel, ChannelSummary } from '@/types/models'
+import type { Channel, ChannelRoleItem, ChannelSummary } from '@/types/models'
+import zhCN from '@/i18n/zh-CN'
+
+// SystemRoles 目前返回固定中文名称，匹配时不能随界面语言改变。
+export const SYSTEM_ROLE_NAMES = {
+  owner: zhCN.channel.role.owner,
+  superAdmin: zhCN.channel.page.superAdmin,
+  boardAdmin: zhCN.permission.boardAdmin,
+  member: zhCN.permission.member,
+}
+
+export function isBoardAdminRole(role?: ChannelRoleItem | null): boolean {
+  return Boolean(role?.isSystem && role.name === SYSTEM_ROLE_NAMES.boardAdmin)
+}
 
 /**
  * 频道权限点（与后端 ChannelPermissions 保持一致，docs/03 §2.2）。
@@ -76,17 +89,17 @@ export function permissionLabel(code: string): string {
 export function isChannelOwner(channel: Channel | null | undefined, userId?: string | null): boolean {
   if (!channel || !userId) return false
   if (channel.ownerId) return channel.ownerId === userId
-  return channel.myRoleName === t('channel.role.owner')
+  return channel.myRoleName === SYSTEM_ROLE_NAMES.owner
 }
 
 /** 系统身份组的默认权限兜底（后端未下发 myPermissions 时使用）。 */
 function fallbackPermissionsByRole(roleName?: string | null): string[] {
   switch (roleName) {
-    case t('channel.role.owner'):
+    case SYSTEM_ROLE_NAMES.owner:
       return [...ALL_CHANNEL_PERMISSIONS]
-    case t('channel.page.superAdmin'):
+    case SYSTEM_ROLE_NAMES.superAdmin:
       return ALL_CHANNEL_PERMISSIONS.filter((code) => code !== CHANNEL_PERMISSIONS.DISSOLVE)
-    case t('permission.boardAdmin'):
+    case SYSTEM_ROLE_NAMES.boardAdmin:
       return [
         CHANNEL_PERMISSIONS.POST_CREATE,
         CHANNEL_PERMISSIONS.COMMENT_CREATE,
@@ -96,7 +109,7 @@ function fallbackPermissionsByRole(roleName?: string | null): string[] {
         CHANNEL_PERMISSIONS.COMMENT_DELETE,
         CHANNEL_PERMISSIONS.CONTENT_MANAGE,
       ]
-    case t('permission.member'):
+    case SYSTEM_ROLE_NAMES.member:
       return [CHANNEL_PERMISSIONS.POST_CREATE, CHANNEL_PERMISSIONS.COMMENT_CREATE]
     default:
       return []
@@ -117,7 +130,7 @@ export function resolveChannelPermissions(
   if (isChannelOwner(channel, userId)) {
     return new Set(ALL_CHANNEL_PERMISSIONS)
   }
-  if (Array.isArray(channel.myPermissions) && channel.myPermissions.length > 0) {
+  if (Array.isArray(channel.myPermissions)) {
     return new Set(channel.myPermissions)
   }
   if (!channel.isJoined && !channel.joined) {
@@ -130,28 +143,43 @@ export function hasChannelPermission(permissions: Set<string>, permission: strin
   return permissions.has(permission)
 }
 
-/** 是否可进入频道管理中心（拥有任一运营/管理权限）。 */
-export function canManageChannel(permissions: Set<string>): boolean {
-  const manageCodes = [
-    CHANNEL_PERMISSIONS.CHANNEL_SETTINGS,
-    CHANNEL_PERMISSIONS.CONTENT_MANAGE,
+/** 菜单、概览快捷入口与直接访问使用同一组条件。 */
+const sectionPermissions: Record<string, string[]> = {
+  home: [CHANNEL_PERMISSIONS.DATA_VIEW],
+  data: [CHANNEL_PERMISSIONS.DATA_VIEW],
+  profile: [CHANNEL_PERMISSIONS.CHANNEL_SETTINGS],
+  apps: [CHANNEL_PERMISSIONS.CHANNEL_SETTINGS],
+  activities: [CHANNEL_PERMISSIONS.CHANNEL_SETTINGS],
+  content: [CHANNEL_PERMISSIONS.CONTENT_MANAGE],
+  reports: [CHANNEL_PERMISSIONS.CONTENT_MANAGE],
+  members: [
     CHANNEL_PERMISSIONS.MEMBER_REMOVE,
     CHANNEL_PERMISSIONS.MEMBER_MUTE,
     CHANNEL_PERMISSIONS.ROLE_MANAGE,
-    CHANNEL_PERMISSIONS.LOG_VIEW,
-    CHANNEL_PERMISSIONS.DATA_VIEW,
-    CHANNEL_PERMISSIONS.BOARD_MANAGE,
-    CHANNEL_PERMISSIONS.AI_MANAGE,
-    CHANNEL_PERMISSIONS.DISSOLVE,
-  ]
-  return manageCodes.some((code) => permissions.has(code))
+    CHANNEL_PERMISSIONS.INVITE_APPROVE,
+  ],
+  boards: [CHANNEL_PERMISSIONS.BOARD_MANAGE],
+  logs: [CHANNEL_PERMISSIONS.LOG_VIEW],
+  assistant: [CHANNEL_PERMISSIONS.AI_MANAGE],
+}
+
+export function canOpenSection(section: string, permissions: Set<string>): boolean {
+  return sectionPermissions[section]?.some(code => permissions.has(code)) ?? false
+}
+
+export function firstManageSection(permissions: Set<string>): string | undefined {
+  return Object.keys(sectionPermissions).find(section => canOpenSection(section, permissions))
+}
+
+export function canManageChannel(permissions: Set<string>): boolean {
+  return firstManageSection(permissions) !== undefined
 }
 
 /** 频道摘要是否可管理（侧边栏频道选择器用；自定义身份组依赖后端 myPermissions）。 */
 export function canManageChannelSummary(channel: ChannelSummary, userId?: string | null): boolean {
   if (isChannelOwner(channel, userId)) return true
-  if (channel.myPermissions?.length) {
+  if (Array.isArray(channel.myPermissions)) {
     return canManageChannel(new Set(channel.myPermissions))
   }
-  return channel.myRoleName === t('channel.role.owner') || channel.myRoleName === t('channel.page.superAdmin')
+  return canManageChannel(new Set(fallbackPermissionsByRole(channel.myRoleName)))
 }

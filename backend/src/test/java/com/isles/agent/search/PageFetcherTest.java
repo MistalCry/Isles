@@ -23,6 +23,20 @@ class PageFetcherTest {
     }
 
     @Test
+    void captures_only_credits_bound_to_a_single_image() {
+        var page = PageFetcher.article(java.net.URI.create("https://example.org/article"), """
+            <figure><img alt="VRChat" src="photo.jpg"><figcaption>
+              <span itemprop="creator">Author</span>
+              <a rel="license" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>
+            </figcaption></figure>
+            <figure><img src="uncredited.jpg"></figure>
+            <footer><a rel="license" href="https://creativecommons.org/licenses/by/4.0/">CC BY</a></footer>
+            """, true);
+        assertThat(page.figures()).hasSize(1);
+        assertThat(page.figures().get(0).image()).isEqualTo("https://example.org/photo.jpg");
+    }
+
+    @Test
     void should_block_loopback_and_private_addresses() {
         assertBlocked("http://127.0.0.1/admin");
         assertBlocked("http://127.0.0.1:8080/actuator/health");

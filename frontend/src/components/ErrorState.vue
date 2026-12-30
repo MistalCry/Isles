@@ -46,7 +46,7 @@ defineEmits<{ retry: [] }>()
 }
 
 .error-state__icon {
-  color: var(--isles-warning);
+  color: var(--isles-warning-text);
 }
 
 .error-state__title {

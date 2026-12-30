@@ -39,6 +39,28 @@ class ChannelAccessServiceTest {
     }
 
     @Test
+    void should_expire_timed_mute_even_if_status_has_not_been_rewritten() {
+        ChannelMember member = member(ChannelMember.Status.MUTED, LocalDateTime.MIN);
+        member.setRoleId("role-1");
+        when(channelMapper.selectById("ch-1")).thenReturn(channel(Channel.Type.PRIVATE, Channel.Visibility.MEMBERS_ONLY));
+        when(channelMemberMapper.selectOne(any())).thenReturn(member);
+        when(roleMapper.selectById("role-1")).thenReturn(role("[\"post.create\"]", "ch-1"));
+        assertThat(accessService.requireInteractionPermission("ch-1", "user-2", ChannelPermissions.POST_CREATE)
+                .isMember()).isTrue();
+    }
+
+    @Test
+    void should_not_disclose_hidden_channel_via_member_actions_or_grant_rights_for_missing_channel() {
+        when(channelMapper.selectById("ch-1")).thenReturn(channel(Channel.Type.PRIVATE, Channel.Visibility.MEMBERS_ONLY));
+        assertThatThrownBy(() -> accessService.requireMemberContext("ch-1", "user-2"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CHANNEL_NOT_FOUND));
+        assertThat(accessService.permissionsOf("missing", "user-2")).isEmpty();
+        assertThat(accessService.hasPermission(role("{\"post.create\":false}", "ch-1"),
+                ChannelPermissions.POST_CREATE)).isFalse();
+    }
+
+    @Test
     void should_allow_anonymous_read_of_public_channel() {
         Channel channel = channel(Channel.Type.PUBLIC, Channel.Visibility.PUBLIC_VISIBLE);
         when(channelMapper.selectById("ch-1")).thenReturn(channel);
@@ -171,6 +193,18 @@ class ChannelAccessServiceTest {
                 .requireInteractionPermission("ch-1", "user-2", ChannelPermissions.POST_CREATE);
 
         assertThat(context.isMember()).isTrue();
+    }
+
+    @Test
+    void unbound_board_moderator_keeps_stored_permissions_but_cannot_manage_all_boards() {
+        Role role = role("[\"post.create\",\"post.pin\",\"channel.content.manage\"]", "ch-1");
+        role.setName(SystemRoles.BOARD_ADMIN);
+        assertThat(accessService.hasPermission(role, ChannelPermissions.POST_CREATE)).isTrue();
+        assertThat(accessService.hasPermission(role, ChannelPermissions.POST_PIN)).isFalse();
+        assertThat(accessService.hasPermission(role, ChannelPermissions.CONTENT_MANAGE)).isFalse();
+        assertThat(accessService.parsePermissions(role)).contains(ChannelPermissions.POST_PIN);
+        role.setScopeBoardId("board-1");
+        assertThat(accessService.hasPermission(role, ChannelPermissions.POST_PIN)).isTrue();
     }
 
     @Test

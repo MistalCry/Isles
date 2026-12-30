@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Picture, Promotion } from '@element-plus/icons-vue'
 import { mediaApi } from '@/api'
 import { useAuthStore } from '@/stores/auth'
+import { useDmStore } from '@/stores/dm'
 import { formatRelativeTime } from '@/utils/format'
 import type { DmConversation, DmMessage } from '@/types/models'
-import type { SendDmMessagePayload } from '@/api/dm'
 import UserAvatar from '../UserAvatar.vue'
 import MediaViewer from '../MediaViewer.vue'
 import { EMOJI_LIST, IMAGE_ACCEPT } from '@/constants/app'
@@ -31,13 +31,16 @@ const props = withDefaults(
   },
 )
 
-const emit = defineEmits<{
-  send: [payload: SendDmMessagePayload]
+defineEmits<{
   'load-older': []
   retry: []
 }>()
 
 const auth = useAuthStore()
+const dm = useDmStore()
+const muting = ref(false)
+let active = true
+onBeforeUnmount(() => { active = false })
 const draft = ref('')
 const uploading = ref(false)
 /** 上传进度与失败重试 */
@@ -73,12 +76,31 @@ function createClientMessageId(): string {
   return `local_${Date.now()}`
 }
 
-function sendText(): void {
+async function toggleMute(): Promise<void> {
+  if (muting.value) return
+  muting.value = true
+  try {
+    await dm.setMuted(props.conversation.id, !props.conversation.muted)
+  } catch {
+    // 拦截器已提示，保留原状态
+  } finally {
+    muting.value = false
+  }
+}
+
+let lastAttempt: { content: string; clientMessageId: string } | null = null
+async function sendText(event?: Event): Promise<void> {
+  if (event && 'isComposing' in event && event.isComposing) return
   const content = draft.value.trim()
-  if (!content) return
-  if (props.sending) return
-  emit('send', { type: 'TEXT', content, clientMessageId: createClientMessageId() })
-  draft.value = ''
+  if (!content || props.sending || dm.sending || uploading.value) return
+  if (lastAttempt?.content !== content) lastAttempt = { content, clientMessageId: createClientMessageId() }
+  try {
+    await dm.sendMessage(props.conversation.id, { type: 'TEXT', ...lastAttempt })
+    lastAttempt = null
+    if (draft.value.trim() === content) draft.value = ''
+  } catch {
+    // 保留草稿和幂等键，重试不会重复发送
+  }
 }
 
 function appendEmoji(emoji: string): void {
@@ -107,6 +129,7 @@ async function handleImagePick(event: Event): Promise<void> {
 
 /** 单个文件上传：带百分比，失败时记住文件供「重试」 */
 async function uploadFile(file: File): Promise<void> {
+  const conversationId = props.conversation.id
   uploading.value = true
   uploadPercent.value = 0
   failedUpload.value = null
@@ -114,7 +137,8 @@ async function uploadFile(file: File): Promise<void> {
     const media = await mediaApi.uploadMedia(file, (percent) => {
       uploadPercent.value = percent
     })
-    emit('send', {
+    if (!active || props.conversation.id !== conversationId) return
+    await dm.sendMessage(conversationId, {
       type: 'IMAGE',
       media: [media],
       clientMessageId: createClientMessageId(),
@@ -165,6 +189,12 @@ onMounted(() => {
       <span v-if="conversation.peer.signature" class="muted chat-panel__signature line-clamp-1">
         {{ conversation.peer.signature }}
       </span>
+      <el-switch
+        :model-value="Boolean(conversation.muted)"
+        :active-text="t('dm.chat.mute')"
+        :loading="muting"
+        @change="toggleMute"
+      />
     </header>
 
     <div ref="scrollRef" class="chat-panel__messages">
@@ -234,7 +264,7 @@ onMounted(() => {
         v-model="draft"
         type="textarea"
         :rows="2"
-        maxlength="2000"
+        maxlength="4000"
         resize="none"
         :placeholder="t('dm.inputPlaceholder')"
         @keydown.enter.exact.prevent="sendText"
@@ -250,7 +280,7 @@ onMounted(() => {
             </button>
           </div>
         </el-popover>
-        <el-button text size="small" :icon="Picture" :loading="uploading" @click="triggerFilePick">
+        <el-button text size="small" :icon="Picture" :loading="uploading" :disabled="sending" @click="triggerFilePick">
           {{ uploading ? t('media.uploadPercent', { percent: uploadPercent }) : t('common.image') }}
         </el-button>
         <el-button v-if="failedUpload && !uploading" text size="small" @click="retryUpload">
@@ -365,7 +395,7 @@ onMounted(() => {
 }
 
 .message-meta {
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .message-bubble {
@@ -387,7 +417,7 @@ onMounted(() => {
 }
 
 .message-status {
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .message-system {
@@ -408,7 +438,7 @@ onMounted(() => {
 
 .shared-post__label {
   color: var(--isles-primary);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .shared-post__title {
@@ -416,7 +446,7 @@ onMounted(() => {
 }
 
 .shared-post__channel {
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .chat-panel__composer {

@@ -45,7 +45,7 @@ public class AiToolRegistry {
     private final JsonSupport jsonSupport;
 
     /**
-     * 工具定义：频道会话才提供「本频道检索」，全站检索与帖子详情对所有会话开放。
+     * 工具定义：频道会话限定本频道检索，全站会话可检索公开帖。详情查询同样遵守会话范围。
      */
     public List<AiToolDefinition> definitions(boolean channelScope) {
         List<AiToolDefinition> tools = new ArrayList<>();
@@ -54,11 +54,12 @@ public class AiToolRegistry {
                     SEARCH_CHANNEL_POSTS,
                     "在当前频道内按关键词检索已发布的帖子。回答涉及本频道讨论过的话题时必须先调用它。",
                     querySchema("检索关键词，尽量使用帖子中可能出现的词")));
+        } else {
+            tools.add(new AiToolDefinition(
+                    SEARCH_GLOBAL_POSTS,
+                    "在全站公开频道内按关键词检索已发布的帖子。需要了解社区整体讨论时调用。",
+                    querySchema("检索关键词，尽量使用帖子中可能出现的词")));
         }
-        tools.add(new AiToolDefinition(
-                SEARCH_GLOBAL_POSTS,
-                "在全站公开频道内按关键词检索已发布的帖子。需要了解社区整体讨论时调用。",
-                querySchema("检索关键词，尽量使用帖子中可能出现的词")));
         tools.add(new AiToolDefinition(
                 GET_POST_DETAIL,
                 "按帖子 id 读取帖子正文详情。通常先用检索工具拿到 postId，再用它读取完整内容。",
@@ -81,7 +82,8 @@ public class AiToolRegistry {
         try {
             return switch (name) {
                 case SEARCH_CHANNEL_POSTS -> searchChannel(arguments, channelId);
-                case SEARCH_GLOBAL_POSTS -> searchGlobal(arguments);
+                case SEARCH_GLOBAL_POSTS -> channelId == null
+                        ? searchGlobal(arguments) : error("out_of_scope", "频道对话仅可检索本频道");
                 case GET_POST_DETAIL -> postDetail(arguments, channelId);
                 default -> error("unknown_tool", "不支持的工具：" + name);
             };
@@ -99,12 +101,16 @@ public class AiToolRegistry {
         if (channelId == null || channelId.isBlank()) {
             return error("not_in_channel", "当前会话不在频道内，无法检索频道帖子");
         }
-        List<AiContextPost> posts = contextService.retrieve(query(arguments), channelId, limit(arguments));
+        String query = query(arguments);
+        if (query.isBlank()) return error("invalid_argument", "缺少 query 参数");
+        List<AiContextPost> posts = contextService.retrieve(query, channelId, limit(arguments));
         return hits(posts, sourcesPayload(posts, "本频道"));
     }
 
     private ToolOutcome searchGlobal(Map<String, Object> arguments) {
-        List<AiContextPost> posts = contextService.retrieve(query(arguments), null, limit(arguments));
+        String query = query(arguments);
+        if (query.isBlank()) return error("invalid_argument", "缺少 query 参数");
+        List<AiContextPost> posts = contextService.retrieve(query, null, limit(arguments));
         return hits(posts, sourcesPayload(posts, "全站"));
     }
 
@@ -183,7 +189,7 @@ public class AiToolRegistry {
 
     private String query(Map<String, Object> arguments) {
         Object raw = arguments.get("query");
-        return raw == null ? "" : raw.toString();
+        return raw instanceof String text ? text.strip() : "";
     }
 
     private int limit(Map<String, Object> arguments) {
@@ -210,7 +216,7 @@ public class AiToolRegistry {
             Map<String, Object> parsed = jsonSupport.fromJson(argumentsJson, Map.class);
             return parsed == null ? Map.of() : parsed;
         } catch (RuntimeException ex) {
-            log.warn("工具参数不是合法 JSON，按空参数处理 arguments={}", argumentsJson);
+            log.warn("工具参数不是合法 JSON，按空参数处理");
             return Map.of();
         }
     }

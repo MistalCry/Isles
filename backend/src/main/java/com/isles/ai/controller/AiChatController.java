@@ -64,7 +64,6 @@ public class AiChatController {
      */
     @PostMapping("/messages/{id}/stop")
     public AiResponses.StopResponse stop(@PathVariable String id) {
-        currentUserProvider.requireUserId();
-        return chatService.stop(id);
+        return chatService.stop(id, currentUserProvider.requireUserId());
     }
 }

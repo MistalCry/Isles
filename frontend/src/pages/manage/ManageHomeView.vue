@@ -6,6 +6,8 @@ import { Document, TrendCharts, User, View } from '@element-plus/icons-vue'
 import { manageApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { formatCount } from '@/utils/format'
+import { useAuthStore } from '@/stores/auth'
+import { canOpenSection, resolveChannelPermissions } from '@/utils/channelPermissions'
 import type { Channel, ChannelOverview } from '@/types/models'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
@@ -18,6 +20,8 @@ const props = defineProps<{
 }>()
 
 const router = useRouter()
+const auth = useAuthStore()
+const permissions = computed(() => resolveChannelPermissions(props.channel, auth.currentUser?.id))
 const overview = ref<ChannelOverview | null>(null)
 const loading = ref(false)
 const error = ref<string | null>(null)
@@ -89,11 +93,11 @@ onMounted(() => {
       </div>
 
       <div class="quick-links">
-        <button type="button" class="quick-link isles-card" @click="go('content')">
+        <button v-if="canOpenSection('content', permissions)" type="button" class="quick-link isles-card" @click="go('content')">
           <strong>{{ t('manage.nav.content') }}</strong>
           <span class="muted">{{ t('manage.home.cardContent') }}</span>
         </button>
-        <button type="button" class="quick-link isles-card" @click="go('members')">
+        <button v-if="canOpenSection('members', permissions)" type="button" class="quick-link isles-card" @click="go('members')">
           <strong>{{ t('manage.nav.members') }}</strong>
           <span class="muted">{{ t('manage.home.cardMembers') }}</span>
         </button>
@@ -101,7 +105,7 @@ onMounted(() => {
           <strong>{{ t('manage.nav.data') }}</strong>
           <span class="muted">{{ t('manage.home.cardData') }}</span>
         </button>
-        <button type="button" class="quick-link isles-card" @click="go('logs')">
+        <button v-if="canOpenSection('logs', permissions)" type="button" class="quick-link isles-card" @click="go('logs')">
           <strong>{{ t('manage.nav.logs') }}</strong>
           <span class="muted">{{ t('manage.home.cardLogs') }}</span>
         </button>

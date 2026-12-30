@@ -8,26 +8,41 @@
  *   B. researchFirst=true：一次 run-now 的 tool_calls_json 必须有 research.web_search，
  *      且结构化 count 与 results.length 一致、results 含 title/url/engine/snippet；
  *      产出提示词里真的注入了素材（mock 侧 materialUrls），帖子正文与素材同源。
- *   C. researchFirst=false：省掉研究阶段的模型调用（只 1 次 compose），但仍会兜底补一次 web_search。
+ *   C. researchFirst=false：省掉研究阶段的模型调用（只 1 次 compose），不强制补搜。
  *   D. 禁止编造 postId：comment 指向不存在的 postId → GUARDED「postId 不在本轮可见列表内」，且不写库。
  *
  * 前置：
  *   - mock-openai：`node tools/mock-openai/server.mjs 1235`（/debug/agent-plan 支持 plans/research/compose 三个队列）
  *   - SearXNG：默认 http://127.0.0.1:8888（`SEARX_URL` 可覆盖），researchFirst 用例会真的联网搜一次
  *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD
- *   - 本机 mysql 客户端（校验 users.avatar_url / 评论未落库；`E2E_DB_*` 可覆盖）
+ *   - 本机 mysql 客户端（校验 users.avatar_url / 评论未落库；`E2E_DB_*` 必填）
  *
  * 运行：BASE_URL=http://127.0.0.1:8082/api/v1 MOCK_URL=http://127.0.0.1:1235 \
  *         node tools/e2e/agent-research-regression.mjs
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = process.env.MOCK_URL || 'http://127.0.0.1:1235'
-const SEARX_URL = process.env.SEARX_URL || 'http://127.0.0.1:8888'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+let SEARX_URL = process.env.SEARX_URL || 'http://127.0.0.1:8888'
+// 本地集成测试不依赖真实搜索站点。保留原有 SearXNG 联调模式。
+let fixture
+if (process.env.MOCK_SEARCH === '1') {
+  const { createServer } = await import('node:http')
+  fixture = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ results: [{
+      title: '海岛小屋布局', url: 'https://fixture.invalid/island',
+      content: '栈桥连接码头和工作间。', engine: 'fixture',
+    }] }))
+  })
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve))
+  SEARX_URL = 'http://127.0.0.1:' + fixture.address().port
+}
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const CONFIG_KEYS = [
   'agent.enabled',
@@ -119,24 +134,11 @@ async function api(method, path, { token, body, expect = [200], base = BASE_URL 
 // 数据库
 // ---------------------------------------------------------------------------
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 function dbExec(sql) {
   try {
-    return execFileSync(
-      'mysql',
-      [
-        '-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`,
-        '--default-character-set=utf8mb4', DB.name, '-N', '-B', '-e', sql,
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    return runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,
@@ -247,7 +249,7 @@ function agentBody(overrides = {}) {
     postsPerDay: 3,
     commentsPerDay: 2,
     channels: [],
-    toolsEnabled: [],
+    toolsEnabled: ['web_search', 'fetch_page', 'list_channel_posts', 'get_post_detail', 'comment', 'create_post', 'generate_image'],
     status: 'ACTIVE',
     avatarUrl: AGENT_AVATAR,
     ...overrides,
@@ -485,9 +487,10 @@ async function main() {
           args: {
             channelId: channel.id,
             title: `素材帖 ${suffix()}`,
+            imageQuery: 'https://fixture.invalid/cover',
             content:
-              '刚查到 {{materialCount}} 条资料，第一条是《{{materialTitle}}》（{{materialUrl}}）。' +
-              '这条帖子只能基于这些素材写，用来验证两阶段链路把检索结果真的交给了产出阶段。',
+              '谈到《{{materialTitle}}》，我更想把海岛小屋的入口朝向码头。优点是卸船时可以直达储物间，缺点是进门就要穿过工作区。' +
+              '如果把工作区移到侧面，留一条小路连接栈桥，你们觉得值得牺牲一部分花园吗？',
           },
         },
       ],
@@ -496,6 +499,8 @@ async function main() {
     const res = await api('POST', `/admin/agents/${agent.agentId}/run-now`, { token: admin.token })
     assert(res.status === 'SUCCESS', `run-now 应成功，实际 ${res.status} ${res.reason ?? ''}`)
     assert(res.run?.outputType === 'POST', `产出应为 POST，实际 ${res.run?.outputType}`)
+    const post = await api('GET', `/posts/${res.run.outputId}`)
+    assert(!post.coverUrl, '不接受模型提供的网址，授权不可核实时应发布纯文字')
     researchRun = res.run
     researchTrace = parseTrace(res.run)
 
@@ -542,22 +547,22 @@ async function main() {
       `素材段应包含检索到的 url：期望 ${firstResult.url}，实际 ${composeReq.materialUrls.slice(0, 3).join(',')}`,
     )
 
-    // 帖子正文里的标题/链接来自素材（mock 用占位符从提示词里取值再产出）
+    // 帖子正文引用素材标题，链接只留在日志（mock 用占位符从提示词里取值再产出）
     const post = await api('GET', `/posts/${researchRun.outputId}`)
     assert(post.authorId === agent.agentId, '帖子作者应是代理')
     assert(
       post.content.includes(firstResult.title),
       `正文应引用素材标题「${firstResult.title}」，实际「${post.content.slice(0, 160)}」`,
     )
-    if (firstResult.url) {
-      assert(post.content.includes(firstResult.url), `正文应引用素材链接 ${firstResult.url}`)
-    }
+    assert(!post.content.includes('https://'), '帖子不应直接输出素材链接')
+    assert(researchTrace.research.some((step) => step.action === 'fetch_page' && step.args.url === firstResult.url),
+      '抓取地址必须来自本轮搜索结果')
   })
 
   // ------------------------------------------------------------------
   // C. researchFirst=false：退回单轮
   // ------------------------------------------------------------------
-  await step('researchFirst=false：省掉研究阶段模型调用，但仍兜底补一次搜索', async () => {
+  await step('researchFirst=false：省掉研究阶段模型调用且不补搜', async () => {
     await setConfig(admin.token, 'agent.researchFirst', 'false')
     shiftPostRunsBack(agent.agentId)
     await clearMockRequests()
@@ -569,7 +574,7 @@ async function main() {
           args: {
             channelId: channel.id,
             title: `单轮帖 ${suffix()}`,
-            content: '关掉强制研究后，代理应能直接产出，不必先联网搜索。',
+            content: '我更喜欢在山坡上按地形分层建房，入口旁留一块空地当作临时仓库。上层采光好，适合放工作台，但走楼梯搬材料很麻烦。大家会把储藏区集中在一层还是分开放？',
           },
         },
       ],
@@ -581,19 +586,7 @@ async function main() {
 
     const trace = parseTrace(res.run)
     const researchSteps = Array.isArray(trace?.research) ? trace.research : []
-    // 第 21 轮后端契约变更（commit「研究阶段强制补搜与空素材兜底」）：
-    // 关掉 researchFirst 只省掉「让模型决定研究什么」这一次调用；没搜过时仍会**兜底补一次**
-    // web_search，保证产出阶段一定有外部素材。所以 research 最多只有这 1 步兜底。
-    assert(
-      researchSteps.length <= 1,
-      `关掉强制研究后最多只有 1 步兜底补搜，实际 ${researchSteps.length} 步`,
-    )
-    if (researchSteps.length === 1) {
-      assert(
-        researchSteps[0].action === 'web_search',
-        `兜底补搜应是 web_search，实际 ${researchSteps[0].action}`,
-      )
-    }
+    assert(researchSteps.length === 0, '关闭研究后不得擅自调用研究工具')
 
     const requests = await mockRequests()
     assert(requests.length === 1, `单轮应只调用 1 次模型（省掉研究阶段），实际 ${requests.length} 次`)
@@ -603,17 +596,6 @@ async function main() {
       '关掉强制研究后不应出现研究阶段的模型调用',
     )
 
-    // 兜底搜索真的拿到结果时，素材必须注入产出提示词（否则「有素材」只是自说自话）
-    const fallbackStep = researchSteps[0]
-    const gotResults = typeof fallbackStep?.count === 'number' && fallbackStep.count > 0
-    if (gotResults) {
-      assert(
-        requests[0].materialCount > 0,
-        `兜底补搜的素材应注入产出提示词，实际 materialCount=${requests[0].materialCount}`,
-      )
-    } else {
-      console.log('      ! 兜底补搜未拿到结果（联网不可用），跳过「素材注入」断言')
-    }
   })
 
   // ------------------------------------------------------------------
@@ -637,6 +619,7 @@ async function main() {
     })
 
     const res = await api('POST', `/admin/agents/${agent.agentId}/run-now`, { token: admin.token })
+    assert(parseTrace(res.run).research.some((step) => step.action === 'get_post_detail' && step.postIds?.length), '应从频道浏览继续读取帖子详情')
     assert(res.status === 'GUARDED', `编造 postId 应被闸门拦下，实际 ${res.status} ${res.reason ?? ''}`)
     assert(
       (res.reason ?? '').includes('postId 不在本轮可见列表内'),
@@ -694,5 +677,6 @@ try {
   console.error(`\n回归脚本异常：${error.message}\n`)
 } finally {
   await runCleanup()
+  fixture?.close()
 }
 process.exit(exitCode)

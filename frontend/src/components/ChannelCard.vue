@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { formatCount } from '@/utils/format'
+import { formatReportedCount } from '@/utils/format'
 import { canManageChannelSummary } from '@/utils/channelPermissions'
 import type { ChannelSummary } from '@/types/models'
 import UserAvatar from './UserAvatar.vue'
@@ -46,8 +46,8 @@ function openManage(event: Event): void {
       </div>
       <p class="channel-card__meta">
         <span v-if="channelNo">{{ channelNo }}</span>
-        <span>{{ t('common.memberSuffix', { n: formatCount(channel.memberCount) }) }}</span>
-        <span>{{ t('common.postSuffix', { n: formatCount(channel.postCount) }) }}</span>
+        <span>{{ t('common.memberSuffix', { n: formatReportedCount(channel.memberCount) }) }}</span>
+        <span>{{ t('common.postSuffix', { n: formatReportedCount(channel.postCount) }) }}</span>
       </p>
       <p v-if="channel.description" class="channel-card__description line-clamp-2">
         {{ channel.description }}
@@ -96,7 +96,7 @@ function openManage(event: Event): void {
 .channel-card__manage {
   flex-shrink: 0;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
   line-height: 16px;
   color: var(--isles-primary);
   cursor: pointer;

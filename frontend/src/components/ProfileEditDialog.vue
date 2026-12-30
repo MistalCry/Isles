@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { usersApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
+import { getSessionVersion } from '@/api/token'
 import UserAvatar from '@/components/UserAvatar.vue'
 import ImageCropUpload from '@/components/media/ImageCropUpload.vue'
 import type { Gender } from '@/types/models'
@@ -19,7 +21,54 @@ const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean]; updated: [] }>()
 
 const auth = useAuthStore()
+const router = useRouter()
 const saving = ref(false)
+const accountBusy = ref(false)
+
+async function manageAccount(action: 'export' | 'close'): Promise<void> {
+  if (accountBusy.value || saving.value) return
+  const session = getSessionVersion()
+  accountBusy.value = true
+  try {
+    const closing = action === 'close'
+    const title = closing ? t('profile.closeAccount') : t('profile.exportData')
+    const { value } = await ElMessageBox.prompt(t('profile.passwordPrompt'), title, {
+      inputType: 'password',
+      inputValidator: password => Boolean(password) || t('profile.passwordPrompt'),
+      confirmButtonText: t('common.confirm'),
+      cancelButtonText: t('common.cancel'),
+    })
+    if (session !== getSessionVersion()) return
+    if (closing) {
+      await ElMessageBox.confirm(t('profile.closeConfirm'), title, {
+        type: 'warning',
+        confirmButtonText: title,
+        cancelButtonText: t('common.cancel'),
+        distinguishCancelAndClose: true,
+      })
+      if (session !== getSessionVersion()) return
+      await usersApi.closeAccount(value)
+      if (session !== getSessionVersion()) return
+      visible.value = false
+      auth.clearSession()
+      ElMessage.success(t('profile.closed'))
+      await router.replace({ name: 'hot' })
+    } else {
+      const data = await usersApi.exportMyData(value)
+      if (session !== getSessionVersion()) return
+      const link = document.createElement('a')
+      const url = URL.createObjectURL(data)
+      link.href = url
+      link.download = 'isles-export.ndjson'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    }
+  } catch {
+    // 取消操作无需提示，接口失败交由请求层处理
+  } finally {
+    accountBusy.value = false
+  }
+}
 
 const form = reactive({
   nickname: '',
@@ -124,15 +173,33 @@ async function save(): Promise<void> {
         <p class="muted profile-hint">{{ t('profile.usernameHint') }}</p>
       </el-form-item>
     </el-form>
+    <details class="account-tools">
+      <summary>{{ t('profile.account') }}</summary>
+      <p>{{ t('profile.exportHint') }}</p>
+      <el-button :disabled="accountBusy || saving" @click="manageAccount('export')">
+        {{ t('profile.exportData') }}
+      </el-button>
+      <p>{{ t('profile.closeHint') }}</p>
+      <el-button type="danger" plain :disabled="accountBusy || saving" @click="manageAccount('close')">
+        {{ t('profile.closeAccount') }}
+      </el-button>
+    </details>
 
     <template #footer>
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
-      <el-button type="primary" :loading="saving" @click="save">{{ t('common.save') }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="accountBusy" @click="save">{{ t('common.save') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped lang="scss">
+.account-tools {
+  border-top: 1px solid var(--isles-border);
+  padding-top: var(--isles-space-3);
+  summary { cursor: pointer; }
+  p { margin: var(--isles-space-3) 0 var(--isles-space-2); }
+}
+
 .profile-head {
   display: flex;
   gap: var(--isles-space-3);

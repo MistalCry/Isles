@@ -42,7 +42,8 @@ public class RateLimitInterceptor implements HandlerInterceptor {
         if (annotation == null) {
             return true;
         }
-        rateLimitService.check(annotation.value(), subject(request));
+        boolean byIp = annotation.value() == RateLimitPolicy.REGISTER || annotation.value() == RateLimitPolicy.LOGIN;
+        rateLimitService.check(annotation.value(), byIp ? "ip:" + clientIp(request) : subject(request));
         return true;
     }
 

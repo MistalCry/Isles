@@ -1,5 +1,6 @@
 package com.isles.auth.security;
 
+import com.isles.auth.mapper.SessionAccountMapper;
 import com.isles.auth.service.JwtService;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -28,9 +29,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtService jwtService;
+    private final SessionAccountMapper accounts;
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
+    public JwtAuthenticationFilter(JwtService jwtService, SessionAccountMapper accounts) {
         this.jwtService = jwtService;
+        this.accounts = accounts;
     }
 
     @Override
@@ -42,11 +45,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (!token.isEmpty()) {
                 try {
                     String userId = jwtService.parseUserId(token);
+                    if (!accounts.isActive(userId)) {
+                        throw new org.springframework.security.oauth2.jwt.JwtException("账号不可用");
+                    }
                     UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(
                             userId, null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
                     SecurityContextHolder.getContext().setAuthentication(authentication);
-                } catch (RuntimeException ex) {
+                } catch (org.springframework.security.oauth2.jwt.JwtException ex) {
                     // 非法/过期令牌：清空上下文按游客处理；受保护接口由 EntryPoint 返回 401
                     SecurityContextHolder.clearContext();
                 }

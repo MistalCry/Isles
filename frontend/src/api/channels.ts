@@ -58,6 +58,8 @@ export interface ChannelPostQuery {
   boardId?: string | null
   cursor?: string | null
   limit?: number
+  /** 静默请求：不弹全局错误提示（引用候选等内联错误态场景使用） */
+  silent?: boolean
 }
 
 export async function getChannelPosts(channelId: string, query: ChannelPostQuery = {}): Promise<PageResult<Post>> {
@@ -68,6 +70,7 @@ export async function getChannelPosts(channelId: string, query: ChannelPostQuery
       cursor: query.cursor ?? undefined,
       limit: query.limit,
     },
+    silent: query.silent,
   })
   return toPage(extractPage<unknown>(data), toPost)
 }

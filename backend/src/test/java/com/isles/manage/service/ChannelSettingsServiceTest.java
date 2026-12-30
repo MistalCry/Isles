@@ -8,6 +8,7 @@ import com.isles.channel.mapper.ChannelMapper;
 import com.isles.channel.mapper.ChannelMemberMapper;
 import com.isles.channel.service.ChannelAccessService;
 import com.isles.channel.service.ChannelService;
+import com.isles.media.service.MediaAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class ChannelSettingsServiceTest {
         appDataCleaner = mock(ChannelAppDataCleaner.class);
         aiSettingMapper = mock(ChannelAiSettingMapper.class);
         service = new ChannelSettingsService(channelMapper, mock(ChannelMemberMapper.class), accessService,
-                mock(ChannelService.class), mock(AuditLogService.class), appDataCleaner, aiSettingMapper);
+                mock(ChannelService.class), mock(AuditLogService.class), appDataCleaner, aiSettingMapper,
+                mock(MediaAccessService.class));
     }
 
     @Test

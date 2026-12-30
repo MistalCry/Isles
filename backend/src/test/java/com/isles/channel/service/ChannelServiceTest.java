@@ -19,6 +19,7 @@ import com.isles.channel.mapper.RoleMapper;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
 import com.isles.common.json.JsonSupport;
+import com.isles.media.service.MediaAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -59,7 +60,8 @@ class ChannelServiceTest {
         accessService = mock(ChannelAccessService.class);
         auditLogService = mock(AuditLogService.class);
         channelService = new ChannelService(channelMapper, boardMapper, roleMapper, channelMemberMapper,
-                channelInviteMapper, joinRequestMapper, accessService, new JsonSupport(), auditLogService);
+                channelInviteMapper, joinRequestMapper, accessService, new JsonSupport(), auditLogService,
+                mock(MediaAccessService.class));
     }
 
     @Test
@@ -95,6 +97,40 @@ class ChannelServiceTest {
                 .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.BUSINESS_RULE_VIOLATION));
         verify(channelMemberMapper, never()).insert(any(ChannelMember.class));
+    }
+
+    @Test
+    void should_return_mute_expiry_and_current_permissions_on_channel_detail() {
+        Channel channel = channel(Channel.Type.PUBLIC, Channel.Visibility.PUBLIC_VISIBLE);
+        channel.setMuteAllUntil(LocalDateTime.of(2030, 1, 1, 0, 0));
+        ChannelMember member = new ChannelMember();
+        member.setRoleId("r-1");
+        member.setStatus("MUTED");
+        Role role = new Role();
+        role.setName("检测角色");
+        when(accessService.requireVisibleChannel("ch-1", "user-2")).thenReturn(channel);
+        when(accessService.findMember("ch-1", "user-2")).thenReturn(member);
+        when(accessService.findRole("ch-1", "r-1")).thenReturn(role);
+        when(accessService.effectivePermissions(role)).thenReturn(java.util.List.of("post.create"));
+
+        ChannelResponse result = channelService.getChannel("ch-1", "user-2");
+        assertThat(result.muteAllUntil()).isEqualTo(java.time.Instant.parse("2030-01-01T00:00:00Z"));
+        assertThat(result.myPermissions()).containsExactly("post.create");
+    }
+
+    @Test
+    void should_use_published_count_for_detail_and_mine_even_if_stored_count_drifted() {
+        Channel detail = channel(Channel.Type.PUBLIC, Channel.Visibility.PUBLIC_VISIBLE);
+        detail.setPostCount(99L);
+        Channel summary = channel(Channel.Type.PUBLIC, Channel.Visibility.PUBLIC_VISIBLE);
+        summary.setPostCount(3L);
+        when(accessService.requireVisibleChannel("ch-1", "user-2")).thenReturn(detail);
+        when(channelMapper.countVisiblePosts("ch-1")).thenReturn(3L);
+        when(channelMapper.selectJoinedChannels("user-2")).thenReturn(java.util.List.of(summary));
+
+        assertThat(channelService.getChannel("ch-1", "user-2").postCount()).isEqualTo(3L);
+        assertThat(channelService.getMyChannels("user-2").get(0).postCount()).isEqualTo(3L);
+        verify(channelMapper, times(1)).countVisiblePosts("ch-1");
     }
 
     @Test

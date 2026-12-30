@@ -14,6 +14,8 @@ export const PAGE_SIZE = 20
 export const SEARCH_PAGE_SIZE = 20
 export const MAX_SEARCH_HISTORY = 10
 export const MAX_MEDIA_COUNT = 9
+/** 帖子手动引用上限，与后端 PostReferenceService.MAX_REFERENCES 一致 */
+export const MAX_POST_REFERENCES = 10
 
 /**
  * 上传控件 accept：与产品支持的格式保持一致（后端 MIME 白名单另有一套，

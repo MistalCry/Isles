@@ -16,7 +16,8 @@
  * 运行：BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/apps-regression.mjs
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const WS_URL = process.env.WS_URL || BASE_URL.replace(/^http/, 'ws').replace(/\/api\/v1\/?$/, '') + '/ws'
@@ -31,22 +32,12 @@ const cleanup = { channelId: null, ownerToken: null, roomId: null, activityId: n
  * 走本机 mysql 客户端；没有客户端时相关用例记为跳过并说明。
  */
 // 用 E2E_ 前缀：外层 shell 里常有项目无关的 DB_* 变量，直接读会被带偏
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 function dbRows(sql) {
   let output
   try {
-    output = execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`, DB.name, '-N', '-B', '-e', sql],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    output = runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,
@@ -193,6 +184,9 @@ function connectStomp(token) {
               socket.send(
                 `SEND\ndestination:${destination}\ncontent-type:application/json\ncontent-length:${Buffer.byteLength(body)}\n\n${body}\u0000`,
               )
+            },
+            hasFrame(match) {
+              return frames.some(match)
             },
             next(match, timeoutMs = 8000) {
               const existing = frames.findIndex(match)
@@ -500,6 +494,14 @@ async function main() {
       )
       const backEvent = JSON.parse(back.body)
       assert(backEvent.data?.from === member.id, '反向信令的 from 应为成员 id')
+      // 保留 B 原有订阅，退房后的新信令只能到达仍在房的 A。
+      await api('DELETE', `/voice-rooms/${room.id}/join`, { token: member.token, expect: [204] })
+      const afterLeave = (item) => item.command === 'MESSAGE' && item.body.includes('after-leave-check')
+      clientA.send(`/app/voice/${room.id}/signal`, { type: 'offer', sdp: 'after-leave-check' })
+      await clientA.next(afterLeave, 4000)
+      await sleep(350)
+      assert(!clientB.hasFrame(afterLeave), '退房后原订阅不得收到新信令')
+      await api('POST', `/voice-rooms/${room.id}/join`, { token: member.token })
       assert(
         clientA.errors.length === 0 && clientB.errors.length === 0,
         '整个转发过程都不应出现 ERROR 帧',
@@ -598,6 +600,18 @@ async function main() {
     assert(activity.capacity === 1, `容量应为 1，实际 ${activity.capacity}`)
   })
 
+  await step('活动：草稿仅管理者可见，普通成员取消报名也遵守可见范围', async () => {
+    const path = `/activities/${activity.id}`
+    const draft = await api('GET', path, { token: owner.token })
+    assert(draft.status === 'DRAFT', '管理员可预览自己的草稿')
+    for (const result of [
+      await api('GET', path, { expect: [404] }),
+      await api('DELETE', `${path}/signup`, { token: member.token, expect: [404] }),
+    ]) {
+      assert(result.error?.code === 'ACTIVITY_NOT_FOUND', '不可见活动须返回 ACTIVITY_NOT_FOUND')
+    }
+  })
+
   await step('活动：发布后成员报名成功，重复报名幂等', async () => {
     const published = await api('POST', `/activities/${activity.id}/publish`, { token: owner.token })
     assert(published.status === 'PUBLISHED', `发布后应为 PUBLISHED，实际 ${published.status}`)
@@ -622,6 +636,45 @@ async function main() {
     const cancelled = await api('DELETE', `/activities/${activity.id}/signup`, { token: member.token })
     assert(cancelled.signedUp === false, '取消后 signedUp 应为 false')
     assert(cancelled.goingCount === 0, `取消后人数应为 0，实际 ${cancelled.goingCount}`)
+  })
+
+  await step('活动：并发争抢最后一席、恢复名额、缩容与清空字段', async () => {
+    const payload = {
+      title: `容量校验${suffix()}`, capacity: 1, location: 'A', description: 'B',
+      startAt: new Date(Date.now() + 3600000).toISOString(),
+      endAt: new Date(Date.now() + 7200000).toISOString(),
+    }
+    const created = await api('POST', `/channels/${channel.id}/activities`, {
+      token: owner.token, body: payload, expect: [201],
+    })
+    const path = `/activities/${created.id}`
+    await api('POST', `${path}/publish`, { token: owner.token })
+    const users = [owner, member]
+    const attempts = await Promise.all(users.map(({ token }) =>
+      api('POST', `${path}/signup`, { token }).catch((err) => {
+        if (err.status !== 422 || err.body?.error?.code !== 'ACTIVITY_FULL') throw err
+        return null
+      }),
+    ))
+    const winners = attempts.filter((result) => result?.signedUp && result.goingCount === 1)
+    assert(winners.length === 1 && attempts.includes(null), '并发请求应只有一人成功，另一人收到 ACTIVITY_FULL')
+    const loser = users[attempts.indexOf(null)]
+    const winner = users[1 - attempts.indexOf(null)]
+    const page = await api('GET', `/channels/${channel.id}/activities`, { token: winner.token })
+    const listed = page.items.find((item) => item.id === created.id)
+    assert(listed?.goingCount === 1 && listed.signedUp, '列表应显示胜者已报名且仅一席')
+    const detail = await api('GET', path, { token: loser.token })
+    assert(detail.goingCount === 1 && !detail.signedUp, '失败方应看到满员但本人未报名')
+    await api('DELETE', `${path}/signup`, { token: winner.token })
+    await api('POST', `${path}/signup`, { token: loser.token })
+    await api('PUT', path, { token: owner.token, body: { title: payload.title, startAt: payload.startAt } })
+    const cleared = await api('GET', path)
+    assert(['capacity', 'location', 'description', 'endAt'].every((key) => cleared[key] == null),
+      '清空可选字段后重新读取仍应为空')
+    const restored = await api('POST', `${path}/signup`, { token: winner.token })
+    assert(restored.goingCount === 2 && restored.signedUp, '取消后重新报名应恢复原有记录')
+    const error = await api('PUT', path, { token: owner.token, body: payload, expect: [400] })
+    assert(error.error?.code === 'VALIDATION_ERROR', '缩容不得低于已报名人数')
   })
 
   await step('活动：开始前 30 分钟提醒只发一次', async () => {

@@ -8,6 +8,8 @@
 - **统一演示密码**：`IslesDemo!2026`（仅用于演示环境；不要用于真实环境，也不要发给不信任的人）
 - **说明**：以下 8 个账号均为虚构人设，不冒充真实人物、公众人物或现有账号；内容基于 [`docs/demo-data-sources.md`](./demo-data-sources.md) 的真实热点改写。
 
+> **第二阶段扩展（2026-12-29）**：新增 21 个虚构用户、7 个公开频道（Minecraft、VRChat、主机、ACG、摄影、健身、开源）、70 条帖子及评论/点赞/好友/热词，见 [demo-expansion-accounts.md](./demo-expansion-accounts.md)。本文件仍为第一阶段（8 用户 / 5 频道 / 42 帖）的说明。
+
 ## 1. 演示账号（8 个）
 
 | # | 用户名 | 昵称 | 地区 | 签名 | 头像 URL | 用户 ID |
@@ -105,6 +107,8 @@ SQL 复核摘要：
 - 全库 `self_likes=4`、`joined_after_post=12` 均来自种子前既有测试数据，与本次种子无关；种子范围内均为 0。
 
 ## 6. 真实账号与既有数据
+
+> 注：2026-12-29 第二阶段扩展灌库时，本机库的实际基线为第一阶段演示数据 + 3 个既有真实账号（users=11、channels=7、posts=43、comments=107）；下表是第一阶段种子当时的历史快照。扩展后的当前总量见 [demo-expansion-accounts.md](./demo-expansion-accounts.md)。
 
 基线（种子前）与种子后对比，`MistalCry`、`wuli123`、`wuli233`（昵称「雾黎」）的 `users` 行（id/username/nickname/status/created_at/updated_at）完全一致，其名下帖子 2、频道 2、成员行 8、评论 0、好友关系 0、通知 0 也完全一致。
 

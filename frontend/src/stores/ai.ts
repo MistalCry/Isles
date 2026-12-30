@@ -4,7 +4,8 @@ import { defineStore } from 'pinia'
 import { getAiStatus, listAiModels, type AiModel, type AiStatus } from '@/api/ai'
 import { resolveErrorMessage } from '@/api/client'
 
-const LAST_MODEL_KEY = 'isles.ai.lastModelId'
+// 旧键混合了自动选择和手动选择。只有明确选择才覆盖平台默认。
+const LAST_MODEL_KEY = 'isles.ai.preferredModelId'
 
 /**
  * AI 能力共享状态：模型可用性（未配置时全站提示）、用户选择的模型与深度思考开关。
@@ -15,16 +16,22 @@ export const useAiStore = defineStore('ai', () => {
   const models = ref<AiModel[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
-  const selectedModelId = ref<string | null>(localStorage.getItem(LAST_MODEL_KEY))
+  const preferredModelId = ref<string | null>(localStorage.getItem(LAST_MODEL_KEY))
   const deepThinking = ref(false)
 
   const configured = computed(() => status.value?.configured === true)
   const enabledModels = computed(() => models.value.filter((model) => model.enabled))
+  const selectedModelId = computed(() =>
+    enabledModels.value.find(m => m.id === preferredModelId.value)?.id
+      ?? enabledModels.value.find(m => m.isDefault)?.id ?? enabledModels.value[0]?.id ?? null,
+  )
   const selectedModel = computed(
     () => enabledModels.value.find((model) => model.id === selectedModelId.value) ?? null,
   )
   const canDeepThinking = computed(() => selectedModel.value?.reasoningEnabled === true)
-  const canVision = computed(() => selectedModel.value?.visionEnabled === true)
+  const visionFallback = computed(() => enabledModels.value.find(m => m.isVisionDefault && m.visionEnabled))
+  const visionModel = computed(() => selectedModel.value?.visionEnabled ? selectedModel.value : visionFallback.value)
+  const canVision = computed(() => Boolean(visionModel.value))
 
   async function load(force = false): Promise<void> {
     if (loading.value) return
@@ -35,7 +42,8 @@ export const useAiStore = defineStore('ai', () => {
       const [nextStatus, nextModels] = await Promise.all([getAiStatus(), listAiModels()])
       status.value = nextStatus
       models.value = nextModels
-      ensureSelectedModel()
+      if (preferredModelId.value && preferredModelId.value !== selectedModelId.value) selectModel(null)
+      if (!canDeepThinking.value) deepThinking.value = false
     } catch (cause) {
       error.value = resolveErrorMessage(cause, t('ai.statusFailed'))
     } finally {
@@ -43,21 +51,8 @@ export const useAiStore = defineStore('ai', () => {
     }
   }
 
-  function ensureSelectedModel(): void {
-    const candidates = enabledModels.value
-    if (candidates.length === 0) {
-      selectedModelId.value = null
-      return
-    }
-    if (selectedModelId.value && candidates.some((model) => model.id === selectedModelId.value)) {
-      return
-    }
-    const fallback = candidates.find((model) => model.isDefault) ?? candidates[0]
-    selectModel(fallback.id)
-  }
-
   function selectModel(modelId: string | null): void {
-    selectedModelId.value = modelId
+    preferredModelId.value = modelId
     if (modelId) {
       localStorage.setItem(LAST_MODEL_KEY, modelId)
       const model = enabledModels.value.find((item) => item.id === modelId)
@@ -86,6 +81,9 @@ export const useAiStore = defineStore('ai', () => {
     models,
     loading,
     error,
+    preferredModelId,
+    visionFallback,
+    visionModel,
     selectedModelId,
     selectedModel,
     enabledModels,

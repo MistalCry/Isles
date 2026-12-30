@@ -38,17 +38,11 @@ export async function getUnreadCount(): Promise<number> {
   }
 }
 
-export async function markNotificationRead(id: string): Promise<NotificationItem | null> {
-  try {
-    const { data } = await http.post(`/notifications/${encodeURIComponent(id)}/read`, undefined, {
-      silent: true,
-    })
-    return data ? toNotification(data) : null
-  } catch {
-    return null
-  }
+export async function markNotificationRead(id: string): Promise<NotificationItem> {
+  const { data } = await http.post(`/notifications/${encodeURIComponent(id)}/read`)
+  return toNotification(data)
 }
 
-export async function markAllNotificationsRead(): Promise<void> {
-  await http.post('/notifications/read-all', undefined, { silent: true })
+export async function markAllNotificationsRead(channelId?: string): Promise<void> {
+  await http.post('/notifications/read-all', undefined, { params: { channelId } })
 }

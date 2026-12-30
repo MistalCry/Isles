@@ -7,7 +7,7 @@
  * 依赖：
  *   - mock-openai 在 1235 端口（`node tools/mock-openai/server.mjs 1235`），
  *     其 /debug/requests 提供请求摘要，用来断言轮次与「服务端实际用了哪个模型」；
- *   - 平台超管账号（默认 admin_demo / Passw0rd123），用于临时创建/删除模型配置。
+ *   - 平台超管账号（必须显式设置），用于临时创建/删除模型配置。
  *
  * 脚本自造数据：临时模型配置（跑完删除）、测试用户、公开频道与帖子（跑完解散）。
  * 不动平台默认模型配置。
@@ -16,10 +16,12 @@
  *   MOCK_URL=http://127.0.0.1:1235 BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/ai-tools-regression.mjs
  */
 
+import { required } from './lib/fixture.mjs'
+
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = (process.env.MOCK_URL || 'http://127.0.0.1:1235').replace(/\/$/, '')
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const results = []
 const cleanup = { modelIds: [], conversationIds: [], channelIds: [], ownerToken: null }

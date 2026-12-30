@@ -8,5 +8,13 @@ import java.util.List;
 public record MemberStatsResponse(
         long memberCount,
         List<RoleDistributionResponse> roleDistribution,
-        List<TrendPointResponse> newMemberTrend) {
+        List<TrendPointResponse> newMemberTrend,
+        Retention retention,
+        Assistant assistant) {
+
+    public record Retention(long day1Eligible, long day1Returned, long day7Eligible, long day7Returned) {
+    }
+
+    public record Assistant(long posts, long interactions, long successful, long completed) {
+    }
 }

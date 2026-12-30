@@ -374,6 +374,10 @@ export interface ModelConfigPayload {
   /** 思考参数下发方式：REASONING_EFFORT / CHAT_TEMPLATE / ENABLE_THINKING / BOTH / NONE */
   thinkingMode?: ThinkingMode
   isDefault: boolean
+  isVisionDefault?: boolean
+  nativeSearch?: boolean
+  isSearchDefault?: boolean
+  searchStrategy?: 'turbo' | 'max'
   enabled: boolean
   timeoutSeconds?: number | null
   maxTokens?: number | null

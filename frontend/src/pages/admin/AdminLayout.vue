@@ -18,6 +18,10 @@ const adminAccess = useAdminAccess()
 const { identity } = adminAccess
 const loading = ref(true)
 const error = ref<string | null>(null)
+const allowed = computed(() => {
+  const required = route.meta.permission as AdminPermission | undefined
+  return identity.value?.admin && (!required || hasPermission(identity.value, required))
+})
 
 /** 菜单按权限点过滤：角色变化无需改前端 */
 const navItems = computed(() =>
@@ -34,6 +38,10 @@ async function loadIdentity(): Promise<void> {
   error.value = null
   try {
     await adminAccess.ensure(true)
+    if (!identity.value) {
+      error.value = t('admin.layout.authFailed')
+      return
+    }
     ensureRouteAllowed()
   } catch (cause) {
     error.value = resolveErrorMessage(cause, t('admin.layout.authFailed'))
@@ -80,7 +88,7 @@ onMounted(loadIdentity)
     <el-skeleton v-if="loading" :rows="6" animated />
     <ErrorState v-else-if="error" :message="error" @retry="loadIdentity" />
     <EmptyState
-      v-else-if="identity && !identity.admin"
+      v-else-if="!allowed"
       :title="t('admin.noPermission')"
       :description="t('admin.noPermissionHint')"
     >

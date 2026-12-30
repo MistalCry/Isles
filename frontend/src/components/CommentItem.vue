@@ -175,6 +175,39 @@ function handleLike(comment: Comment): void {
 </template>
 
 <style scoped lang="scss">
+.comment-item,
+.comment-reply {
+  align-items: flex-start;
+}
+
+.comment-item__avatar,
+.comment-reply__avatar {
+  align-self: flex-start;
+  flex: none;
+  display: flex;
+}
+
+.comment-item__body,
+.comment-reply__body {
+  :deep(.media-viewer--compact) {
+    width: min(100%, 300px);
+    gap: 6px;
+    margin-top: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 72px), 1fr));
+  }
+
+  :deep(.media-viewer--single) {
+    width: clamp(76px, 20%, 124px);
+    max-width: 100%;
+    grid-template-columns: 1fr;
+  }
+
+  :deep(.media-viewer__image) {
+    aspect-ratio: 1;
+    max-height: 100px;
+  }
+}
+
 .comment-item {
   display: flex;
   gap: var(--isles-space-3);
@@ -221,7 +254,7 @@ function handleLike(comment: Comment): void {
 
 .comment-badge {
   padding: 0 6px;
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
   line-height: 16px;
   border-radius: 4px;
 }
@@ -268,7 +301,7 @@ function handleLike(comment: Comment): void {
   color: var(--isles-danger, #e5484d);
 
   &:hover {
-    background: rgb(229 72 77 / 10%);
+    background: var(--isles-danger-soft);
   }
 }
 

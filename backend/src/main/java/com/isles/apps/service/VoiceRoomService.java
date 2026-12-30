@@ -133,13 +133,18 @@ public class VoiceRoomService {
      *   <li>既不在麦位上、也没有 join 登记 → {@link ErrorCode#VOICE_NOT_IN_ROOM}。</li>
      * </ol>
      *
-     * <p>只查「麦位 + 进程内登记」，不查频道成员表：每帧都查库会打爆连接通道，
-     * 而登记只在 join 成功（已校验成员）后写入，等价于成员校验。
+     * <p>进程内登记不能替代当前成员校验，用户进房后可能已退群或被移除。
      */
     public void requireSignalAccess(String roomId, String userId) {
         VoiceRoom room = roomId == null ? null : roomMapper.selectById(roomId);
         if (room == null || !VoiceRoom.Status.OPEN.name().equals(room.getStatus())) {
             throw new AppException(ErrorCode.VOICE_ROOM_CLOSED, "语音房不存在或已关闭");
+        }
+        try {
+            accessService.requireMemberContext(room.getChannelId(), userId);
+        } catch (AppException ex) {
+            presence.leave(roomId, userId);
+            throw new AppException(ErrorCode.VOICE_NOT_IN_ROOM);
         }
         if (presence.isPresent(roomId, userId)) {
             return;
@@ -160,7 +165,6 @@ public class VoiceRoomService {
     public VoiceRoomDtos.RoomView takeSeat(String roomId, int seatIndex, String userId) {
         VoiceRoom room = requireOpenRoom(roomId);
         accessService.requireMemberContext(room.getChannelId(), userId);
-        presence.join(roomId, userId);
         int maxSeats = room.getMaxSeats() == null ? DEFAULT_MAX_SEATS : room.getMaxSeats();
         if (seatIndex < 0 || seatIndex >= maxSeats) {
             throw new AppException(ErrorCode.VOICE_SEAT_INVALID, "麦位序号需在 0-" + (maxSeats - 1) + " 之间");
@@ -186,6 +190,7 @@ public class VoiceRoomService {
             // 唯一键兜底：并发抢同一麦位时后到者在这里失败
             throw new AppException(ErrorCode.VOICE_SEAT_OCCUPIED);
         }
+        presence.join(roomId, userId);
         VoiceRoomDtos.RoomView view = toView(room);
         broadcastState(roomId, "SEAT_TAKEN", view);
         return view;
@@ -194,6 +199,7 @@ public class VoiceRoomService {
     @Transactional
     public VoiceRoomDtos.RoomView leaveSeat(String roomId, String userId) {
         VoiceRoom room = requireOpenRoom(roomId);
+        accessService.requireMemberContext(room.getChannelId(), userId);
         seatMapper.deleteByRoomAndUser(roomId, userId);
         VoiceRoomDtos.RoomView view = toView(room);
         broadcastState(roomId, "SEAT_LEFT", view);
@@ -206,6 +212,7 @@ public class VoiceRoomService {
     @Transactional
     public VoiceRoomDtos.RoomView muteSeat(String roomId, int seatIndex, boolean muted, String userId) {
         VoiceRoom room = requireOpenRoom(roomId);
+        accessService.requireMemberContext(room.getChannelId(), userId);
         VoiceRoomSeat seat = seatMapper.selectByRoom(roomId).stream()
                 .filter(item -> item.getSeatIndex() != null && item.getSeatIndex() == seatIndex)
                 .findFirst()

@@ -9,6 +9,7 @@ import com.isles.common.pagination.PageResult;
 import com.isles.common.time.ClockTimes;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +39,7 @@ public class AuditLogService {
     private final ChannelAuditLogMapper auditLogMapper;
     private final UserMapper userMapper;
     private final JsonSupport jsonSupport;
+    private final MeterRegistry metrics;
 
     /**
      * 记录一条管理日志；detail 为可序列化 Map（变更前后、原因等）。
@@ -58,9 +60,12 @@ public class AuditLogService {
             entry.setDetail(detail == null || detail.isEmpty() ? null : jsonSupport.toJson(detail));
             entry.setIp(resolveClientIp());
             entry.setCreatedAt(ClockTimes.nowUtc());
-            auditLogMapper.insert(entry);
+            if (auditLogMapper.insert(entry) != 1) {
+                throw new IllegalStateException("No audit row inserted");
+            }
         } catch (RuntimeException ex) {
             // 审计失败不影响主业务；记录 WARN 便于排查
+            metrics.counter("isles.channel.audit.write.failures").increment();
             log.warn("管理日志写入失败 channelId={} action={} actorId={}", channelId, action, actorId, ex);
         }
     }

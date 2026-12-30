@@ -11,7 +11,11 @@ const { t } = useI18n()
 
 function openSource(source: AiSource): void {
   if (!source.url) return
-  void router.push(source.url)
+  if (/^https?:\/\//i.test(source.url)) {
+    window.open(source.url, '_blank', 'noopener,noreferrer')
+  } else if (/^\/[^/\\]/.test(source.url)) {
+    void router.push(source.url)
+  }
 }
 </script>
 
@@ -82,7 +86,7 @@ function openSource(source: AiSource): void {
   width: 18px;
   height: 18px;
   color: var(--isles-primary);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
   font-weight: 600;
   background: var(--isles-primary-soft);
   border-radius: 50%;

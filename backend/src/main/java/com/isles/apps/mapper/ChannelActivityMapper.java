@@ -16,6 +16,10 @@ import java.util.List;
 @Mapper
 public interface ChannelActivityMapper extends BaseMapper<ChannelActivity> {
 
+    /** 同一活动的报名、容量和发布状态共用一把行锁，必须先于事务内普通查询执行。 */
+    @Select("SELECT * FROM channel_activities WHERE id = #{id} FOR UPDATE")
+    ChannelActivity selectForUpdate(@Param("id") String id);
+
     @Select("""
             <script>
             SELECT * FROM channel_activities
@@ -28,7 +32,7 @@ public interface ChannelActivityMapper extends BaseMapper<ChannelActivity> {
     List<ChannelActivity> selectByChannel(@Param("channelId") String channelId,
                                           @Param("status") String status,
                                           @Param("limit") int limit,
-                                          @Param("offset") int offset);
+                                          @Param("offset") long offset);
 
     @Select("""
             <script>
@@ -58,7 +62,9 @@ public interface ChannelActivityMapper extends BaseMapper<ChannelActivity> {
      */
     @Update("""
             UPDATE channel_activities SET reminder_sent_at = #{sentAt}
-            WHERE id = #{id} AND reminder_sent_at IS NULL
+            WHERE id = #{id} AND status = 'PUBLISHED' AND reminder_sent_at IS NULL
+              AND start_at = #{startAt} AND start_at >= #{sentAt}
             """)
-    int claimReminder(@Param("id") String id, @Param("sentAt") LocalDateTime sentAt);
+    int claimReminder(@Param("id") String id, @Param("startAt") LocalDateTime startAt,
+                      @Param("sentAt") LocalDateTime sentAt);
 }

@@ -70,7 +70,7 @@ class AiTaskServiceTest {
         commentMapper = mock(CommentMapper.class);
         service = new AiTaskService(settingMapper, taskLogMapper, settingsService, contextService,
                 modelConfigService, postService, commentService, interactionService, boardMapper, channelMapper,
-                commentMapper, AiProperties.defaults());
+                commentMapper, AiProperties.defaults(), org.mockito.Mockito.mock(com.isles.agent.search.WebSearch.class));
     }
 
     @Test
@@ -298,7 +298,7 @@ class AiTaskServiceTest {
         AiProperties disabled = new AiProperties(false, "0 0 * * * *", 60, 1, 120, 8, 20, 200, 1, "", 8000);
         AiTaskService offService = new AiTaskService(settingMapper, taskLogMapper, settingsService, contextService,
                 modelConfigService, postService, commentService, interactionService, boardMapper, channelMapper,
-                commentMapper, disabled);
+                commentMapper, disabled, org.mockito.Mockito.mock(com.isles.agent.search.WebSearch.class));
 
         offService.scanAndRun();
 

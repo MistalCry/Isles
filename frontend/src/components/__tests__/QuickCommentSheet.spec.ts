@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { config, flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent } from 'vue'
+Object.assign(config.global.stubs!, {
+  'el-radio-group': { template: '<div role="radiogroup"><slot /></div>' },
+  'el-radio-button': { template: '<span role="radio"><slot /></span>' },
+})
 
 // 弹窗评论权限回归（用户实测）：非频道成员打开「快捷评论」弹窗时，
 // 输入区必须直接禁用并给出「加入频道」提示，而不是让用户写完再被 403 打回来。
@@ -48,7 +52,10 @@ const POST = {
 /** CommentSection 桩：把 canComment 透到 DOM，用来验证弹窗是否把权限传下去 */
 const CommentSectionStub = defineComponent({
   name: 'CommentSection',
-  props: ['postId', 'postAuthorId', 'channelId', 'commentCount', 'canComment', 'embedded'],
+  props: {
+    postId: String, postAuthorId: String, channelId: String,
+    commentCount: Number, canComment: Boolean, embedded: Boolean,
+  },
   template: '<div class="comment-section-stub" :data-can-comment="String(canComment)"></div>',
 })
 

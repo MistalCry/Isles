@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import { ChatDotRound, Share, Star, StarFilled, View } from '@element-plus/icons-vue'
 import { postsApi } from '@/api'
 import { useRequireLogin } from '@/composables/useRequireLogin'
-import { excerpt, formatCount, formatRelativeTime, sortMedia } from '@/utils/format'
+import { excerpt, formatCount, formatDateTime, formatRelativeTime, formatReportedCount, sortMedia, viewCountHint } from '@/utils/format'
 import type { Comment, Post } from '@/types/models'
 import UserAvatar from './UserAvatar.vue'
 import AiBadge from './AiBadge.vue'
@@ -13,6 +13,7 @@ import UserCardPopover from './UserCardPopover.vue'
 import MediaViewer from './MediaViewer.vue'
 import QuickCommentSheet from './QuickCommentSheet.vue'
 import ShareToDmDialog from './dm/ShareToDmDialog.vue'
+import PostReferences from './PostReferences.vue'
 
 const { t } = useI18n()
 
@@ -21,11 +22,13 @@ const props = withDefaults(
     post: Post
     showChannel?: boolean
     showBoard?: boolean
+    compact?: boolean
     adminMode?: boolean
   }>(),
   {
     showChannel: false,
     showBoard: true,
+    compact: false,
     adminMode: false,
   },
 )
@@ -79,6 +82,11 @@ const channelPath = computed(() => ({
 const channelName = computed(() => props.post.channel?.name ?? t('common.channel'))
 /** 有标题时正文只是补充，压到 2 行；无标题的短帖保留 3 行 */
 const excerptText = computed(() => excerpt(props.post.content, props.post.title ? 120 : 220))
+const editedAtLabel = computed(() => {
+  if (!props.post.editedAt) return ''
+  const time = formatRelativeTime(props.post.editedAt)
+  return time ? t('post.editedAtShort', { time }) : ''
+})
 
 watch(
   () => props.post.likeCount,
@@ -131,7 +139,7 @@ function handleAdminAction(action: string): void {
 </script>
 
 <template>
-  <article class="post-card">
+  <article class="post-card" :class="{ 'post-card--compact': compact }">
     <header v-if="showChannel && post.channel" class="post-card__channel">
       <RouterLink :to="channelPath" class="post-card__channel-link">
         <UserAvatar :src="post.channel?.avatarUrl" :name="channelName" :size="26" square />
@@ -154,9 +162,14 @@ function handleAdminAction(action: string): void {
       </UserCardPopover>
       <el-tag v-if="roleName" size="small" effect="plain" type="info">{{ roleName }}</el-tag>
       <span v-if="post.board && showBoard" class="post-card__board">{{ post.board.name }}</span>
-      <time class="post-card__time" :datetime="post.createdAt">
-        {{ formatRelativeTime(post.createdAt) }}
-      </time>
+      <span class="post-card__time-wrap">
+        <time class="post-card__time" :datetime="post.createdAt">
+          {{ formatRelativeTime(post.createdAt) }}
+        </time>
+        <span v-if="editedAtLabel" class="post-card__edited" :title="formatDateTime(post.editedAt)">
+          {{ editedAtLabel }}
+        </span>
+      </span>
     </header>
 
     <div class="post-card__badges">
@@ -183,6 +196,13 @@ function handleAdminAction(action: string): void {
     >
       <MediaViewer :media="media" :interactive="false" :overflow-count="overflowCount" />
     </RouterLink>
+
+    <PostReferences
+      v-if="(post.references?.length ?? 0) > 0 || (post.followUpReferences?.length ?? 0) > 0"
+      :references="post.references"
+      :follow-up-references="post.followUpReferences"
+      compact
+    />
 
     <RouterLink v-if="post.topComment" :to="topCommentLink" class="post-card__top-comment">
       <span class="post-card__top-comment-label">{{ t('post.topComment') }}</span>
@@ -216,9 +236,9 @@ function handleAdminAction(action: string): void {
         <span>{{ t('common.share') }}</span>
       </button>
 
-      <span class="post-card__views">
+      <span class="post-card__views" :title="viewCountHint(post)">
         <el-icon :size="14"><View /></el-icon>
-        {{ formatCount(post.viewCount) }}
+        {{ formatReportedCount(post.viewCount) }}
       </span>
 
       <div v-if="adminMode" class="post-card__admin" :aria-label="t('post.adminActions')">
@@ -325,9 +345,21 @@ function handleAdminAction(action: string): void {
   border-radius: var(--isles-radius-pill);
 }
 
-.post-card__time {
+.post-card__time-wrap {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: flex-end;
   margin-left: auto;
+}
+
+.post-card__time {
   color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.post-card__edited {
+  color: var(--isles-text-secondary);
   font-size: var(--isles-font-xs);
 }
 
@@ -499,5 +531,28 @@ function handleAdminAction(action: string): void {
     padding-left: 0;
     border-left: none;
   }
+}
+
+.post-card--compact {
+  padding: 12px 16px;
+
+  .post-card__author { margin-bottom: 6px; }
+  .post-card__badges { margin-bottom: 4px; }
+  .post-card__badges:empty { display: none; }
+  .post-card__cover {
+    float: right;
+    width: 25%;
+    margin: 0 0 6px 12px;
+  }
+  .post-card__media { width: min(100%, 340px); }
+  .post-card__media :deep(.media-viewer--single) { width: 42%; }
+  .post-card__media :deep(.media-viewer__image) { max-height: 112px; }
+  .post-card__footer, .post-card__top-comment { clear: both; }
+  .post-card__footer {
+    margin-top: 8px;
+    padding-top: 6px;
+    gap: clamp(8px, 3vw, 20px);
+  }
+  .post-card__top-comment { padding: 5px 8px; }
 }
 </style>

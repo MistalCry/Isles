@@ -33,6 +33,7 @@ public class SearchHotwordService {
     private final HotKeywordMapper hotKeywordMapper;
 
     @Scheduled(cron = "${app.search.hotword-cron:0 20 0 * * ?}")
+    @Transactional
     public void scheduledAggregate() {
         aggregate();
     }
@@ -44,6 +45,7 @@ public class SearchHotwordService {
     public int aggregate() {
         LocalDateTime since = ClockTimes.nowUtc().minusDays(WINDOW_DAYS);
         List<KeywordCountRow> rows = searchLogMapper.selectKeywordCounts(since, MAX_KEYWORDS);
+        hotKeywordMapper.clearRanking();
         LocalDateTime now = ClockTimes.nowUtc();
         for (KeywordCountRow row : rows) {
             HotKeyword keyword = new HotKeyword();
@@ -83,7 +85,7 @@ public class SearchHotwordService {
         if (!keywords.isEmpty()) {
             return keywords.stream().map(HotKeyword::getKeyword).toList();
         }
-        return searchLogMapper.selectPopularKeywords(pattern, limit);
+        return searchLogMapper.selectPopularKeywords(pattern, limit, ClockTimes.nowUtc().minusDays(WINDOW_DAYS));
     }
 
     private HotKeywordResponse toResponse(HotKeyword keyword) {

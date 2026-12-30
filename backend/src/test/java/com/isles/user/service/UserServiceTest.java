@@ -1,6 +1,7 @@
 package com.isles.user.service;
 
 import com.isles.channel.service.ChannelService;
+import com.isles.media.service.MediaAccessService;
 import com.isles.user.dto.UserResponse;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
@@ -18,7 +19,7 @@ class UserServiceTest {
 
     @Test
     void should_expose_is_agent_flag() {
-        UserService service = new UserService(mock(UserMapper.class), mock(ChannelService.class));
+        UserService service = new UserService(mock(UserMapper.class), mock(ChannelService.class), mock(MediaAccessService.class));
 
         User agent = user("user-1", true);
         User human = user("user-2", false);
@@ -29,7 +30,7 @@ class UserServiceTest {
 
     @Test
     void should_treat_null_is_agent_as_human() {
-        UserService service = new UserService(mock(UserMapper.class), mock(ChannelService.class));
+        UserService service = new UserService(mock(UserMapper.class), mock(ChannelService.class), mock(MediaAccessService.class));
 
         UserResponse response = service.toResponse(user("user-3", null));
 

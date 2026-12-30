@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { manageApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
-import { PERMISSION_POINTS } from '@/utils/channelPermissions'
+import { PERMISSION_POINTS, isBoardAdminRole, OWNER_ONLY_PERMISSIONS } from '@/utils/channelPermissions'
 import type { Board, ChannelRoleItem } from '@/types/models'
 
 const { t } = useI18n()
@@ -44,6 +44,7 @@ const form = reactive({
 const permissionGroups = computed(() => {
   const groups = new Map<string, typeof PERMISSION_POINTS>()
   PERMISSION_POINTS.forEach((point) => {
+    if (OWNER_ONLY_PERMISSIONS.includes(point.code)) return
     const list = groups.get(point.group) ?? []
     list.push(point)
     groups.set(point.group, list)
@@ -52,6 +53,7 @@ const permissionGroups = computed(() => {
 })
 
 const isEdit = computed(() => Boolean(props.role))
+const requiresBoard = computed(() => isBoardAdminRole(props.role))
 
 watch(
   () => props.modelValue,
@@ -79,6 +81,10 @@ function handlePermissionChange(code: string, checked: boolean | string | number
 }
 
 async function save(): Promise<void> {
+  if (requiresBoard.value && !form.scopeBoardId) {
+    errorMessage.value = t('manage.members.boardRequired')
+    return
+  }
   if (!form.name.trim()) {
     errorMessage.value = t('manage.role.nameRequired')
     return
@@ -88,9 +94,9 @@ async function save(): Promise<void> {
   try {
     const payload = {
       name: form.name.trim(),
-      description: form.description.trim() || undefined,
+      description: form.description.trim() || (isEdit.value ? '' : undefined),
       permissions: form.permissions,
-      scopeBoardId: form.scopeBoardId || null,
+      scopeBoardId: form.scopeBoardId || (isEdit.value ? '' : null),
     }
     const saved = props.role
       ? await manageApi.updateRole(props.channelId, props.role.id, payload)
@@ -111,13 +117,13 @@ async function save(): Promise<void> {
     <el-alert v-if="errorMessage" :title="errorMessage" type="error" :closable="false" show-icon class="role-editor__alert" />
     <el-form label-position="top" @submit.prevent>
       <el-form-item :label="t('channel.roleName')" required>
-        <el-input v-model="form.name" maxlength="32" show-word-limit :placeholder="t('channel.roleNamePlaceholder')" />
+        <el-input v-model="form.name" :disabled="role?.isSystem" maxlength="32" show-word-limit :placeholder="t('channel.roleNamePlaceholder')" />
       </el-form-item>
       <el-form-item :label="t('common.description')">
         <el-input v-model="form.description" maxlength="200" :placeholder="t('channel.roleDescPlaceholder')" />
       </el-form-item>
-      <el-form-item v-if="boards.length > 0" :label="t('channel.roleBoards')">
-        <el-select v-model="form.scopeBoardId" clearable :placeholder="t('channel.roleAllBoards')">
+      <el-form-item v-if="boards.length > 0 || requiresBoard" :required="requiresBoard" :label="t('channel.roleBoards')">
+        <el-select v-model="form.scopeBoardId" :clearable="!requiresBoard" :placeholder="requiresBoard ? t('manage.members.boardRequired') : t('channel.roleAllBoards')">
           <el-option v-for="board in boards" :key="board.id" :label="board.name" :value="board.id" />
         </el-select>
       </el-form-item>

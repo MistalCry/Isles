@@ -6,7 +6,8 @@ import { channelsApi } from '@/api'
 import { AppError, resolveErrorMessage } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useChannelStore } from '@/stores/channel'
-import { canManageChannel, canManageChannelSummary, resolveChannelPermissions } from '@/utils/channelPermissions'
+import { useRequestSeq } from '@/composables/useRequestSeq'
+import { canOpenSection, firstManageSection, canManageChannelSummary, resolveChannelPermissions } from '@/utils/channelPermissions'
 import type { Channel, ChannelSummary } from '@/types/models'
 import ManageSidebar from '@/components/manage/ManageSidebar.vue'
 import ManageHomeView from './manage/ManageHomeView.vue'
@@ -34,6 +35,7 @@ const channel = ref<Channel | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
 const errorStatus = ref(0)
+const channelRequest = useRequestSeq()
 
 const validSections = [
   'home',
@@ -57,7 +59,7 @@ const activeSection = computed(() => {
 })
 
 const permissions = computed(() => resolveChannelPermissions(channel.value, auth.currentUser?.id))
-const canAccess = computed(() => Boolean(channel.value) && canManageChannel(permissions.value))
+const canAccess = computed(() => Boolean(channel.value) && canOpenSection(activeSection.value, permissions.value))
 const manageableChannels = computed<ChannelSummary[]>(() =>
   channelStore.myChannels.filter((item) => canManageChannelSummary(item, auth.currentUser?.id)),
 )
@@ -82,19 +84,22 @@ function sectionPath(section: string): string {
 }
 
 async function loadChannel(): Promise<void> {
+  const seq = channelRequest.next()
   if (!channelId.value) return
   loading.value = true
   error.value = null
   errorStatus.value = 0
   try {
-    channel.value = await channelsApi.getChannel(channelId.value)
+    const result = await channelsApi.getChannel(channelId.value)
+    if (channelRequest.isLatest(seq)) channel.value = result
   } catch (err) {
+    if (!channelRequest.isLatest(seq)) return
     channel.value = null
     const status = err instanceof AppError ? err.status : 0
     errorStatus.value = status
     error.value = status === 404 ? t('manage.page.notFound') : resolveErrorMessage(err, t('manage.page.loadFailed'))
   } finally {
-    loading.value = false
+    if (channelRequest.isLatest(seq)) loading.value = false
   }
 }
 
@@ -118,6 +123,12 @@ watch(channelId, () => {
 
 watch(activeSection, () => {
   window.scrollTo({ top: 0, behavior: 'smooth' })
+})
+
+watch([permissions, activeSection, loading], () => {
+  if (loading.value || !channel.value || canAccess.value) return
+  const fallback = firstManageSection(permissions.value)
+  if (fallback) void router.replace(sectionPath(fallback))
 })
 
 onMounted(() => {

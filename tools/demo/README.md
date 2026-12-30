@@ -2,6 +2,13 @@
 
 把 `docs/demo-personas.md` 的 8 个虚构用户、5 个公开频道，以及基于 `docs/demo-data-sources.md` 12 条真实热点改写的 42 条帖子、评论/回复、点赞、好友、热词灌入本机开发库。
 
+> **第二阶段扩展（2026-12-29）**：在同一库内再新增 21 个虚构用户、7 个公开频道（方块与红石 / VRChat 夜航站 / 主机与大作 / 二次元放映厅 / 取景框 / 跑过冬天 / 开源与效率）、70 条帖子及评论/点赞/好友/热词。脚本与说明见 [`expansion/README.md`](expansion/README.md)，账号与结果见 [`docs/demo-expansion-accounts.md`](../../docs/demo-expansion-accounts.md)。
+>
+> ```powershell
+> node tools/demo/expansion/seed-expansion.mjs    # 增量种子（需先完成第一阶段种子）
+> node tools/demo/expansion/verify-expansion.mjs  # 只读自检
+> ```
+
 ## 文件
 
 | 文件 | 说明 |

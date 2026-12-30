@@ -120,9 +120,17 @@ public class JoinManageService {
         Channel channel = accessService.requireActiveChannel(channelId);
         ChannelMember member = accessService.findMember(channelId, request.getUserId());
         if (!ChannelAccessService.isActiveMember(member)) {
-            if (request.getInviteId() != null
-                    && channelInviteMapper.incrementUsedCount(request.getInviteId()) == 0) {
-                throw new AppException(ErrorCode.INVITE_EXHAUSTED);
+            if (request.getInviteId() != null) {
+                ChannelInvite invite = channelInviteMapper.selectForReview(request.getInviteId());
+                if (invite == null || !channelId.equals(invite.getChannelId()) || invite.getRevokedAt() != null) {
+                    throw new AppException(ErrorCode.INVITE_INVALID);
+                }
+                if (invite.getExpiresAt() != null && !invite.getExpiresAt().isAfter(ClockTimes.nowUtc())) {
+                    throw new AppException(ErrorCode.INVITE_EXPIRED);
+                }
+                if (channelInviteMapper.incrementUsedCount(request.getInviteId(), channelId) == 0) {
+                    throw new AppException(ErrorCode.INVITE_EXHAUSTED);
+                }
             }
             channelService.addMemberDirectly(channelId, request.getUserId());
         }
@@ -164,7 +172,7 @@ public class JoinManageService {
     }
 
     private JoinRequest requirePendingRequest(String channelId, String requestId) {
-        JoinRequest request = joinRequestMapper.selectById(requestId);
+        JoinRequest request = joinRequestMapper.selectForReview(requestId);
         if (request == null || !channelId.equals(request.getChannelId())) {
             throw new AppException(ErrorCode.JOIN_REQUEST_NOT_FOUND);
         }

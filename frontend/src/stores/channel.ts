@@ -15,6 +15,7 @@ export const useChannelStore = defineStore('channel', () => {
   const myChannelsError = ref<string | null>(null)
   const currentChannel = ref<ChannelSummary | null>(null)
 
+  let generation = 0
   let fetchTask: Promise<void> | null = null
 
   const joinedChannelIds = computed(() => new Set(myChannels.value.map((channel) => channel.id)))
@@ -26,16 +27,20 @@ export const useChannelStore = defineStore('channel', () => {
   async function fetchMyChannels(force = false): Promise<void> {
     if (fetchTask) return fetchTask
     if (!force && myChannels.value.length > 0) return
+    const request = generation
     loadingMyChannels.value = true
     myChannelsError.value = null
     fetchTask = (async () => {
       try {
-        myChannels.value = await channelsApi.getMyChannels()
+        const items = await channelsApi.getMyChannels()
+        if (request === generation) myChannels.value = items
       } catch (error) {
-        myChannelsError.value = resolveErrorMessage(error, t('channel.mineFailed'))
+        if (request === generation) myChannelsError.value = resolveErrorMessage(error, t('channel.mineFailed'))
       } finally {
-        loadingMyChannels.value = false
-        fetchTask = null
+        if (request === generation) {
+          loadingMyChannels.value = false
+          fetchTask = null
+        }
       }
     })()
     return fetchTask
@@ -55,6 +60,8 @@ export const useChannelStore = defineStore('channel', () => {
   }
 
   function clear(): void {
+    generation++
+    fetchTask = null
     myChannels.value = []
     currentChannel.value = null
     myChannelsError.value = null
@@ -62,15 +69,18 @@ export const useChannelStore = defineStore('channel', () => {
   }
 
   async function createChannel(payload: CreateChannelPayload): Promise<Channel> {
+    const request = generation
     const channel = await channelsApi.createChannel(payload)
-    if (channel?.id) {
+    if (request === generation && channel?.id) {
       upsertMyChannel(channel)
     }
     return channel
   }
 
   async function joinChannel(channelId: string): Promise<Channel> {
+    const request = generation
     const channel = await channelsApi.joinChannel(channelId)
+    if (request !== generation) return channel
     upsertMyChannel(channel ?? { id: channelId, name: '' })
     if (currentChannel.value?.id === channelId) {
       currentChannel.value = null

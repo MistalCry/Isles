@@ -14,6 +14,8 @@ import com.isles.comment.entity.Comment;
 import com.isles.comment.mapper.CommentMapper;
 import com.isles.common.dto.MediaItem;
 import com.isles.common.error.AppException;
+import com.isles.common.ratelimit.RateLimitPolicy;
+import com.isles.common.ratelimit.RateLimitService;
 import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
 import com.isles.common.media.MediaPayloads;
@@ -25,6 +27,7 @@ import com.isles.interaction.service.InteractionService;
 import com.isles.post.dto.CreatePostRequest;
 import com.isles.post.dto.UpdatePostRequest;
 import com.isles.post.dto.PostResponse;
+import com.isles.post.dto.PostReferenceResponse;
 import com.isles.post.dto.UserPostPage;
 import com.isles.post.dto.TopCommentResponse;
 import com.isles.post.entity.Post;
@@ -62,6 +65,14 @@ public class PostService {
 
     /** 「我的帖子」默认/最大分页。 */
     private static final int DEFAULT_MY_POSTS_SIZE = 20;
+    static void checkMediaCount(String format, String content, long attachments) {
+        if (!Post.ContentFormat.HTML.name().equals(format)) return;
+        int embedded = org.jsoup.Jsoup.parseBodyFragment(content).select("img,video").size();
+        if (embedded + attachments > MediaPayloads.MAX_MEDIA_COUNT) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "正文图片、视频及附件合计不能超过 9 个");
+        }
+    }
+
     private static final int MAX_MY_POSTS_SIZE = 50;
 
     /** 浏览量去重窗口：同一会话 30 分钟内重复访问只计一次。 */
@@ -71,11 +82,12 @@ public class PostService {
     private static final String TAB_HOT = "hot";
     private static final String TAB_ESSENCE = "essence";
     /** 置顶帖上限：与前端置顶区展示条数一致（docs/03 FR-POST-05）。 */
-    private static final int MAX_PINNED = 20;
+    public static final int MAX_PINNED = 20;
 
     /** 进程内浏览去重（多实例场景见类注释：各实例独立计数）。 */
     private final PostViewDeduper viewDeduper = new PostViewDeduper(VIEW_DEDUPE_WINDOW);
 
+    private final RateLimitService rateLimits;
     private final PostMapper postMapper;
     private final PostMediaMapper postMediaMapper;
     private final CommentMapper commentMapper;
@@ -88,6 +100,7 @@ public class PostService {
     private final AuditLogService auditLogService;
     private final com.isles.channel.service.MentionService mentionService;
     private final com.isles.platform.wordfilter.SensitiveWordService sensitiveWordService;
+    private final PostReferenceService referenceService;
 
     /**
      * 发帖：校验成员身份、禁言状态、板块归属与媒体合法性；事务内写帖子、媒体与计数。
@@ -95,9 +108,10 @@ public class PostService {
     @Transactional
     public PostResponse createPost(String channelId, CreatePostRequest request, String userId) {
         accessService.requireInteractionPermission(channelId, userId, ChannelPermissions.POST_CREATE);
+        rateLimits.check(RateLimitPolicy.CHANNEL_POST, "channel:" + channelId.toUpperCase(java.util.Locale.ROOT));
 
         Board board = boardMapper.selectById(request.boardId());
-        if (board == null) {
+        if (board == null || board.getDeletedAt() != null) {
             throw new AppException(ErrorCode.BOARD_NOT_FOUND);
         }
         if (!channelId.equals(board.getChannelId())) {
@@ -120,17 +134,22 @@ public class PostService {
                 Post.ContentFormat.HTML.name().equals(contentFormat));
         content = inspection.text();
         List<MediaItem> media = MediaPayloads.normalize(request.media());
+        checkMediaCount(contentFormat, content, media.size());
         if (request.title() != null && request.title().length() > 200) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "标题最长 200 个字符");
         }
 
         LocalDateTime now = ClockTimes.nowUtc();
+        List<String> referenceIds = referenceService.normalizeForCreate(request.referencePostIds());
         Post post = new Post();
         post.setId(UlidGenerator.generate());
+        referenceService.validateVisible(referenceIds, userId, post.getId());
         post.setChannelId(channelId);
         post.setBoardId(board.getId());
         post.setAuthorId(userId);
-        post.setTitle(request.title() == null || request.title().isBlank() ? null : request.title().trim());
+        var titleInspection = request.title() == null || request.title().isBlank()
+                ? null : sensitiveWordService.inspect(request.title().trim(), false);
+        post.setTitle(titleInspection == null ? null : titleInspection.text());
         post.setContent(content);
         post.setContentFormat(contentFormat);
         post.setCoverUrl(request.coverUrl());
@@ -145,6 +164,7 @@ public class PostService {
         post.setStatus(Post.Status.PUBLISHED.name());
         post.setCreatedAt(now);
         post.setUpdatedAt(now);
+        post.setContentVersion(0);
         postMapper.insert(post);
 
         for (int index = 0; index < media.size(); index++) {
@@ -162,6 +182,7 @@ public class PostService {
             postMedia.setCreatedAt(now);
             postMediaMapper.insert(postMedia);
         }
+        referenceService.replaceReferences(post.getId(), referenceIds, now);
 
         channelMapper.addPostCount(channelId, 1);
         boardMapper.addPostCount(board.getId(), 1);
@@ -171,6 +192,9 @@ public class PostService {
         mentionService.notifyMentions(channelId, post.getId(), null, content, userId);
         // 敏感词命中记录（内容已按模式处理：打码或已放行）
         sensitiveWordService.recordHits("POST", post.getId(), userId, inspection);
+        if (titleInspection != null) {
+            sensitiveWordService.recordHits("POST", post.getId(), userId, titleInspection);
+        }
         return toResponses(List.of(post), userId).get(0);
     }
 
@@ -180,9 +204,19 @@ public class PostService {
     @Transactional
     public PostResponse updatePost(String postId, UpdatePostRequest request, String userId) {
         Post post = requirePublishedPost(postId);
+        accessService.requireVisibleChannel(post.getChannelId(), userId);
         if (!post.getAuthorId().equals(userId)) {
             throw new AppException(ErrorCode.FORBIDDEN, "只能编辑自己的帖子");
         }
+        accessService.requireInteractionPermission(post.getChannelId(), userId, ChannelPermissions.POST_CREATE);
+
+        int loadedVersion = post.getContentVersion() == null ? 0 : post.getContentVersion();
+        Integer requestedVersion = request.contentVersion();
+        if (requestedVersion != null && requestedVersion != loadedVersion) {
+            // 陈旧页面（例如人工打开后 AI 先追加了进展）必须在任何写入前拒绝，避免覆盖新内容
+            throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请刷新后重试");
+        }
+        int expectedVersion = requestedVersion == null ? loadedVersion : requestedVersion;
 
         String contentFormat = request.contentFormat() == null ? post.getContentFormat() : request.contentFormat();
         String content = request.content() == null ? post.getContent() : request.content();
@@ -196,9 +230,27 @@ public class PostService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "标题最长 200 个字符");
         }
 
+        var inspection = request.content() == null && request.contentFormat() == null
+                ? null : sensitiveWordService.inspect(content, Post.ContentFormat.HTML.name().equals(contentFormat));
+        if (inspection != null) {
+            content = inspection.text();
+        }
+        var titleInspection = request.title() == null || request.title().isBlank()
+                ? null : sensitiveWordService.inspect(request.title().trim(), false);
+        if (Post.ContentFormat.HTML.name().equals(contentFormat) && content.contains("<")) {
+            long attachments = request.media() == null
+                    ? postMediaMapper.selectCount(Wrappers.<PostMedia>lambdaQuery().eq(PostMedia::getPostId, postId))
+                    : request.media().size();
+            checkMediaCount(contentFormat, content, attachments);
+        }
+        LocalDateTime now = ClockTimes.nowUtc();
+        boolean referencesChanged = referenceService.replaceIfPresent(postId, request.referencePostIds(), userId, now);
         Map<String, Object> detail = new LinkedHashMap<>();
+        if (referencesChanged) {
+            detail.put("referencePostIds", "updated");
+        }
         if (request.title() != null) {
-            String title = request.title().isBlank() ? null : request.title().trim();
+            String title = titleInspection == null ? null : titleInspection.text();
             if (!Objects.equals(title, post.getTitle())) {
                 detail.put("title", title);
             }
@@ -219,7 +271,6 @@ public class PostService {
         if (request.media() != null) {
             List<MediaItem> media = MediaPayloads.normalize(request.media());
             postMediaMapper.delete(Wrappers.<PostMedia>lambdaQuery().eq(PostMedia::getPostId, postId));
-            LocalDateTime now = ClockTimes.nowUtc();
             for (int index = 0; index < media.size(); index++) {
                 MediaItem item = media.get(index);
                 PostMedia postMedia = new PostMedia();
@@ -240,10 +291,97 @@ public class PostService {
         if (detail.isEmpty()) {
             return getPostDetail(postId, userId);
         }
-        post.setUpdatedAt(ClockTimes.nowUtc());
-        postMapper.updateById(post);
+        post.setContentVersion(expectedVersion);
+        post.setEditedAt(now);
+        post.setUpdatedAt(now);
+        if (postMapper.updateAuthorContent(post) == 0) {
+            Post current = postMapper.selectById(postId);
+            if (current == null || current.getDeletedAt() != null
+                    || !Post.Status.PUBLISHED.name().equals(current.getStatus())) {
+                throw new AppException(ErrorCode.POST_NOT_FOUND);
+            }
+            throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请刷新后重试");
+        }
+        if (inspection != null) {
+            sensitiveWordService.recordHits("POST", postId, userId, inspection);
+        }
+        if (titleInspection != null) {
+            sensitiveWordService.recordHits("POST", postId, userId, titleInspection);
+        }
         auditLogService.record(post.getChannelId(), userId, ChannelAuditLog.Action.POST_UPDATE, "POST", postId, detail);
         return getPostDetail(postId, userId);
+    }
+
+    /**
+     * AI 跟进回填旧帖（V22）：在当前最新正文后追加进展/结果块并引用新跟进帖。
+     *
+     * <p>硬约束：
+     * <ul>
+     *   <li>只编辑同一作者自己的已发布帖子；已删除/已下架返回 false（跳过，不阻塞其它旧帖）；</li>
+     *   <li>先 {@code SELECT ... FOR UPDATE} 读取最新内容，再追加，**保留原文与人工编辑**；</li>
+     *   <li>版本号条件更新，冲突时抛 409 由外层事务回滚，绝不静默覆盖；</li>
+     *   <li>复用发帖权限与敏感词校验路径。</li>
+     * </ul>
+     *
+     * @param block 已格式化的进展/结果块
+     * @return 是否实际编辑
+     */
+    @Transactional
+    public boolean appendFollowUpUpdate(String postId, String authorId, String block, String followPostId,
+                                        LocalDateTime now) {
+        if (postId == null || authorId == null || followPostId == null || block == null || block.isBlank()) {
+            return false;
+        }
+        if (postId.equals(followPostId)) {
+            return false;
+        }
+        Post post = postMapper.selectByIdForUpdate(postId);
+        if (post == null || post.getDeletedAt() != null
+                || !Post.Status.PUBLISHED.name().equals(post.getStatus())
+                || !authorId.equals(post.getAuthorId())) {
+            return false;
+        }
+        accessService.requireInteractionPermission(post.getChannelId(), authorId, ChannelPermissions.POST_CREATE);
+        String format = post.getContentFormat() == null ? Post.ContentFormat.PLAIN.name() : post.getContentFormat();
+        // 只审核新增块，原文与人工编辑内容原样保留
+        var inspection = sensitiveWordService.inspect(block, false);
+        String safeBlock = inspection == null ? block : inspection.text();
+        String newContent = appendBlock(post.getContent(), format, safeBlock);
+        if (Post.ContentFormat.HTML.name().equals(format)) {
+            newContent = HtmlSanitizer.sanitize(newContent);
+        }
+        if (newContent == null || newContent.isBlank()) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "正文不能为空");
+        }
+        referenceService.addFollowUpReferenceIfAbsent(postId, followPostId, authorId, now);
+        int currentVersion = post.getContentVersion() == null ? 0 : post.getContentVersion();
+        post.setContent(newContent);
+        post.setContentFormat(format);
+        post.setContentVersion(currentVersion);
+        post.setEditedAt(now);
+        post.setUpdatedAt(now);
+        if (postMapper.updateAuthorContent(post) == 0) {
+            throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请重试");
+        }
+        if (inspection != null) {
+            sensitiveWordService.recordHits("POST", postId, authorId, inspection);
+        }
+        Map<String, Object> detail = new LinkedHashMap<>();
+        detail.put("content", "updated");
+        detail.put("followUpPostId", followPostId);
+        auditLogService.record(post.getChannelId(), authorId, ChannelAuditLog.Action.POST_UPDATE, "POST", postId,
+                detail);
+        return true;
+    }
+
+    private String appendBlock(String original, String format, String block) {
+        String base = original == null ? "" : original;
+        if (Post.ContentFormat.HTML.name().equals(format)) {
+            String escaped = org.springframework.web.util.HtmlUtils.htmlEscape(block)
+                    .replace("\r\n", "\n").replace("\n", "<br>");
+            return base + "<hr><p>" + escaped + "</p>";
+        }
+        return base.isBlank() ? block : base + "\n\n" + block;
     }
 
     /**
@@ -400,6 +538,8 @@ public class PostService {
             return List.of();
         }
         List<String> postIds = posts.stream().map(Post::getId).toList();
+        Map<String, Long> participants = PostViews.participants(postMapper, postIds);
+        PostReferenceService.ReferenceBundle referenceBundle = referenceService.loadAllForPosts(postIds, viewerId);
         Set<String> authorIds = posts.stream().map(Post::getAuthorId).collect(Collectors.toSet());
         Set<String> channelIds = posts.stream().map(Post::getChannelId).collect(Collectors.toSet());
         Set<String> boardIds = posts.stream().map(Post::getBoardId).collect(Collectors.toSet());
@@ -435,6 +575,7 @@ public class PostService {
                     .map(item -> new MediaItem(item.getMediaType(), item.getUrl(), item.getThumbUrl(),
                             item.getWidth(), item.getHeight(), item.getDurationMs()))
                     .toList();
+            PostViews views = PostViews.of(post, participants);
             responses.add(new PostResponse(
                     post.getId(),
                     post.getChannelId(),
@@ -450,7 +591,8 @@ public class PostService {
                     post.getContentFormat(),
                     post.getCoverUrl(),
                     media,
-                    post.getViewCount(),
+                    views.displayed(),
+                    views.recorded(),
                     post.getLikeCount(),
                     post.getCommentCount(),
                     post.getShareCount(),
@@ -462,9 +604,23 @@ public class PostService {
                     toTopComment(topComments.get(post.getId()), authors, likedTopCommentIds),
                     // AI 标识：内容级标记 + 作者级标记（作者已在上面批量加载，不额外查库）
                     Boolean.TRUE.equals(post.getIsAiGenerated()),
-                    author != null && Boolean.TRUE.equals(author.getIsAgent())));
+                    author != null && Boolean.TRUE.equals(author.getIsAgent()),
+                    ClockTimes.toInstant(post.getEditedAt()),
+                    post.getContentVersion() == null ? 0 : post.getContentVersion(),
+                    referenceBundle.manual().getOrDefault(post.getId(), List.of()),
+                    referenceBundle.followUp().getOrDefault(post.getId(), List.of())));
         }
         return responses;
+    }
+
+    /** 供搜索等其它帖子卡片入口复用批量引用组装（仍只查一层，不递归）。 */
+    public Map<String, List<PostReferenceResponse>> referencesFor(List<String> postIds, String viewerId) {
+        return referenceService.loadForPosts(postIds, viewerId);
+    }
+
+    /** 供搜索等入口一次获取人工引用与系统后续帖引用（批量、不递归）。 */
+    public PostReferenceService.ReferenceBundle referenceBundleFor(List<String> postIds, String viewerId) {
+        return referenceService.loadAllForPosts(postIds, viewerId);
     }
 
     private TopCommentResponse toTopComment(Comment comment, Map<String, User> authors,

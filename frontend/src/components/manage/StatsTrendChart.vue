@@ -8,7 +8,7 @@ const { t } = useI18n()
 const props = withDefaults(
   defineProps<{
     points: TrendPoint[]
-    metric?: 'visits' | 'posts' | 'members'
+    metric?: 'visits' | 'posts' | 'members' | 'newMembers' | 'interactions' | 'activeRate'
     label?: string
   }>(),
   {
@@ -18,13 +18,16 @@ const props = withDefaults(
 )
 
 const values = computed(() => props.points.map((point) => Number(point[props.metric] ?? 0)))
-const maxValue = computed(() => Math.max(1, ...values.value))
+const maxValue = computed(() => Math.max(0, ...values.value))
+function formatMetric(value: number): string {
+  return props.metric === 'activeRate' ? `${(100 * value).toFixed(1)}%` : String(value)
+}
 const bars = computed(() =>
   props.points.map((point, index) => ({
     date: point.date,
     label: point.date ? point.date.slice(5) : t('manage.stats.dayN', { n: index + 1 }),
-    value: values.value[index] ?? 0,
-    height: `${Math.max(3, Math.round(((values.value[index] ?? 0) / maxValue.value) * 100))}%`,
+    value: formatMetric(values.value[index] ?? 0),
+    height: `${Math.round(((values.value[index] ?? 0) / (maxValue.value || 1)) * 100)}%`,
   })),
 )
 </script>
@@ -33,7 +36,7 @@ const bars = computed(() =>
   <div class="trend-chart">
     <div class="trend-chart__head">
       <strong>{{ label || t('manage.stats.trend') }}</strong>
-      <span class="muted">{{ t('manage.stats.peak', { value: maxValue }) }}</span>
+      <span class="muted">{{ t('manage.stats.peak', { value: formatMetric(maxValue) }) }}</span>
     </div>
     <div v-if="points.length > 0" class="trend-chart__bars" role="img" :aria-label="t('common.trendChart', { label: label || t('manage.stats.trend') })">
       <div v-for="bar in bars" :key="bar.label + bar.value" class="trend-chart__bar">
@@ -69,19 +72,20 @@ const bars = computed(() =>
   flex-direction: column;
   align-items: center;
   justify-content: flex-end;
-  min-width: 28px;
+  min-width: 38px;
   height: 100%;
 }
 
 .trend-chart__value {
   margin-bottom: 2px;
   color: var(--isles-text-muted);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .trend-chart__column {
   width: 60%;
-  min-height: 3px;
+  flex: none;
+  max-height: calc(100% - 40px);
   background: linear-gradient(180deg, var(--isles-primary), var(--isles-primary-soft));
   border-radius: 4px 4px 0 0;
 }
@@ -89,7 +93,7 @@ const bars = computed(() =>
 .trend-chart__label {
   margin-top: 4px;
   color: var(--isles-text-muted);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
   white-space: nowrap;
 }
 

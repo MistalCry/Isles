@@ -66,7 +66,8 @@ class ChannelAiSettingsServiceTest {
         modelConfigService = mock(AiModelConfigService.class);
         passwordEncoder = mock(PasswordEncoder.class);
         service = new ChannelAiSettingsService(settingMapper, taskLogMapper, channelMapper, channelMemberMapper,
-                roleMapper, userMapper, accessService, modelConfigService, passwordEncoder);
+                roleMapper, userMapper, accessService, modelConfigService, passwordEncoder,
+                mock(com.isles.media.service.MediaAccessService.class));
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.isles.dm.dto.ConversationResponse;
 import com.isles.dm.dto.CreateConversationRequest;
 import com.isles.dm.dto.DmMessageResponse;
 import com.isles.dm.dto.MarkReadResponse;
+import com.isles.dm.dto.MuteConversationRequest;
 import com.isles.dm.dto.SendMessageRequest;
 import com.isles.dm.dto.UnreadCountResponse;
 import com.isles.dm.service.DmService;
@@ -15,6 +16,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -58,6 +60,11 @@ public class DmController {
     @GetMapping("/conversations/{id}")
     public ConversationResponse getConversation(@PathVariable String id) {
         return dmService.getConversation(id, currentUserProvider.requireUserId());
+    }
+
+    @PutMapping("/conversations/{id}/mute")
+    public ConversationResponse setMuted(@PathVariable String id, @Valid @RequestBody MuteConversationRequest request) {
+        return dmService.setMuted(id, currentUserProvider.requireUserId(), request.muted());
     }
 
     /**

@@ -2,9 +2,10 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Bell, Search, Setting } from '@element-plus/icons-vue'
-import { formatCount } from '@/utils/format'
+import { formatReportedCount } from '@/utils/format'
 import type { Channel } from '@/types/models'
 import UserAvatar from './UserAvatar.vue'
+import ChannelJoinButton from './ChannelJoinButton.vue'
 
 const { t } = useI18n()
 
@@ -74,8 +75,8 @@ const isPrivate = computed(() => props.channel.type === 'PRIVATE')
         </div>
         <p class="channel-header__meta">
           <span>{{ channelNo }}</span>
-          <span>{{ t('common.memberSuffix', { n: formatCount(channel.memberCount) }) }}</span>
-          <span>{{ t('common.postSuffix', { n: formatCount(channel.postCount) }) }}</span>
+          <span>{{ t('common.memberSuffix', { n: formatReportedCount(channel.memberCount) }) }}</span>
+          <span>{{ t('common.postSuffix', { n: formatReportedCount(channel.postCount) }) }}</span>
         </p>
         <p v-if="channel.description" class="channel-header__description line-clamp-2">
           {{ channel.description }}
@@ -92,13 +93,13 @@ const isPrivate = computed(() => props.channel.type === 'PRIVATE')
         <el-button v-if="showSettings" circle :aria-label="t('channel.settingsLabel')" @click="$emit('settings')">
           <el-icon><Setting /></el-icon>
         </el-button>
-        <el-button
-          v-if="!joined"
-          type="primary"
-          :loading="joining"
-          @click="$emit('join')"
-        >{{ t('userCard.joinChannel') }}</el-button>
-        <el-tag v-else type="success" effect="plain" round>{{ t('channel.joined') }}</el-tag>
+        <ChannelJoinButton
+          :joined="joined"
+          :joining="joining"
+          :private-channel="isPrivate"
+          tone="accent"
+          @join="$emit('join')"
+        />
       </div>
     </div>
   </header>
@@ -195,7 +196,7 @@ const isPrivate = computed(() => props.channel.type === 'PRIVATE')
   align-items: center;
   justify-content: flex-end;
 
-  :deep(.el-button) {
+  :deep(.el-button:not(.join-button)) {
     background: rgba(255, 255, 255, 0.16);
     border-color: rgba(255, 255, 255, 0.28);
     color: #fff;
@@ -203,16 +204,6 @@ const isPrivate = computed(() => props.channel.type === 'PRIVATE')
     &:hover {
       background: rgba(255, 255, 255, 0.28);
       border-color: rgba(255, 255, 255, 0.4);
-    }
-  }
-
-  :deep(.el-button--primary) {
-    background: var(--isles-accent);
-    border-color: var(--isles-accent);
-
-    &:hover {
-      background: #c85c26;
-      border-color: #c85c26;
     }
   }
 

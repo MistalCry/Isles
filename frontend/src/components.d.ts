@@ -23,6 +23,7 @@ declare module 'vue' {
     ChannelCard: typeof import('./components/ChannelCard.vue')['default']
     ChannelHeader: typeof import('./components/ChannelHeader.vue')['default']
     ChannelInviteSection: typeof import('./components/channel/ChannelInviteSection.vue')['default']
+    ChannelJoinButton: typeof import('./components/ChannelJoinButton.vue')['default']
     ChannelMemberList: typeof import('./components/channel/ChannelMemberList.vue')['default']
     ChannelProfileForm: typeof import('./components/channel/ChannelProfileForm.vue')['default']
     ChannelSettingsDialog: typeof import('./components/channel/ChannelSettingsDialog.vue')['default']
@@ -88,6 +89,7 @@ declare module 'vue' {
     ShareToDmDialog: typeof import('./components/dm/ShareToDmDialog.vue')['default']
     Sidebar: typeof import('./components/Sidebar.vue')['default']
     StatsTrendChart: typeof import('./components/manage/StatsTrendChart.vue')['default']
+    ThemeToggle: typeof import('./components/ThemeToggle.vue')['default']
     UserAvatar: typeof import('./components/UserAvatar.vue')['default']
     UserCardPopover: typeof import('./components/UserCardPopover.vue')['default']
   }

@@ -54,6 +54,15 @@ public class SecurityConfig {
         this.allowedOrigins = allowedOrigins;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void validateOrigins(@Value("${app.security.require-secrets:false}") boolean production) {
+        if (production && (allowedOrigins.isBlank() || allowedOrigins.contains("*")
+                || Arrays.stream(allowedOrigins.split(",")).map(String::trim)
+                        .noneMatch(origin -> origin.startsWith("https://") || origin.startsWith("http://")))) {
+            throw new IllegalStateException("生产 CORS_ALLOWED_ORIGINS 需要显式列出来源，禁止通配符");
+        }
+    }
+
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder(BCRYPT_COST);

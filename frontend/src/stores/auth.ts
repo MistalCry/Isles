@@ -2,7 +2,7 @@ import { t } from '@/i18n'
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi } from '@/api'
-import { setAccessToken } from '@/api/token'
+import { beginSession, getSessionVersion, setAccessToken } from '@/api/token'
 import type { CurrentUser, LoginPayload, RegisterPayload } from '@/types/models'
 
 /**
@@ -15,39 +15,50 @@ export const useAuthStore = defineStore('auth', () => {
   const isReady = ref(false)
 
   let bootstrapTask: Promise<void> | null = null
+  let refreshing: Promise<string | null> | null = null
 
   const isAuthenticated = computed(() => Boolean(accessToken.value && currentUser.value))
   const displayName = computed(() => currentUser.value?.nickname || currentUser.value?.username || t('auth.guest'))
 
   function applyToken(token: string | null): void {
     accessToken.value = token
-    setAccessToken(token)
+    setAccessToken(token, refresh)
   }
 
   function clearSession(): void {
+    beginSession()
+    refreshing = null
     applyToken(null)
     currentUser.value = null
   }
 
   async function fetchMe(): Promise<CurrentUser> {
+    const session = getSessionVersion()
     const user = await authApi.getMe()
-    currentUser.value = user
+    if (session === getSessionVersion()) currentUser.value = user
     return user
   }
 
   async function refresh(): Promise<string | null> {
-    try {
-      const token = await authApi.refreshAccessToken()
+    if (refreshing) return refreshing
+    const session = getSessionVersion()
+    refreshing = authApi.refreshAccessToken().then(token => {
+      if (session !== getSessionVersion()) return null
       applyToken(token)
       return token
-    } catch {
-      clearSession()
+    }).catch(() => {
+      if (session === getSessionVersion()) clearSession()
       return null
-    }
+    }).finally(() => {
+      if (session === getSessionVersion()) refreshing = null
+    })
+    return refreshing
   }
 
   async function login(payload: LoginPayload): Promise<CurrentUser> {
     const response = await authApi.login(payload)
+    beginSession()
+    refreshing = null
     applyToken(response.accessToken)
     if (response.user) {
       currentUser.value = response.user

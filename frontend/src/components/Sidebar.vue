@@ -27,6 +27,7 @@ import { useSiteStore } from '@/stores/site'
 import { useAdminAccess } from '@/composables/useAdminAccess'
 import { formatRelativeTime } from '@/utils/format'
 import UserAvatar from './UserAvatar.vue'
+import ThemeToggle from './ThemeToggle.vue'
 import ProfileEditDialog from './ProfileEditDialog.vue'
 import CreateChannelDialog from './CreateChannelDialog.vue'
 import type { Channel } from '@/types/models'
@@ -68,13 +69,34 @@ function openManage(channelId: string): void {
 }
 
 const signature = computed(() => currentUser.value?.signature || t('nav.noSignature'))
-const activeChannelId = computed(() => (route.name === 'channel' ? String(route.params.id) : ''))
+const activeChannelId = computed(() => {
+  if (route.name === 'channel' || route.name === 'voice-room' || route.name === 'channel-app') {
+    return String(route.params.id ?? '')
+  }
+  if (route.name === 'manage') return String(route.params.channelId ?? '')
+  return ''
+})
+const activeConversationId = computed(() =>
+  route.name === 'message-detail' ? String(route.params.id ?? '') : '',
+)
 const showCurrentChannel = computed(
-  () => Boolean(currentChannel.value && !channelStore.isJoined(currentChannel.value.id)),
+  () => currentChannel.value?.id === activeChannelId.value && !channelStore.isJoined(activeChannelId.value),
+)
+
+const scrollPane = ref<HTMLElement | null>(null)
+
+// 路由、频道详情和已加入列表可能按任意顺序到达。仅在定位目标变化时滚动。
+watch(
+  [scrollPane, activeChannelId, showCurrentChannel, myChannelsExpanded, () => channelStore.isJoined(activeChannelId.value)],
+  () => {
+    if (!activeChannelId.value) return
+    scrollPane.value?.querySelector('.channel-item.is-active')?.scrollIntoView({ block: 'nearest' })
+  },
+  { flush: 'post' },
 )
 
 function isActive(name: string): boolean {
-  return route.name === name
+  return route.meta?.navKey === name || route.name === name
 }
 
 function notifyNavigate(): void {
@@ -170,7 +192,7 @@ watch(
 
 <template>
   <div class="sidebar">
-    <div class="sidebar__scroll">
+    <div ref="scrollPane" class="sidebar__scroll">
       <RouterLink to="/feed" class="brand" :aria-label="t('nav.home')" @click="notifyNavigate">
         <svg class="brand__mark" viewBox="0 0 64 64" aria-hidden="true">
           <rect width="64" height="64" rx="16" fill="currentColor" />
@@ -189,6 +211,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('search') }"
+          :aria-current="isActive('search') ? 'page' : undefined"
           @click="goTo('search')"
         >
           <el-icon><Search /></el-icon>
@@ -198,6 +221,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('ai') }"
+          :aria-current="isActive('ai') ? 'page' : undefined"
           @click="goTo('ai')"
         >
           <el-icon><ChatDotRound /></el-icon>
@@ -207,6 +231,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('feed') }"
+          :aria-current="isActive('feed') ? 'page' : undefined"
           @click="goTo('feed')"
         >
           <el-icon><HomeFilled /></el-icon>
@@ -216,6 +241,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('hot') }"
+          :aria-current="isActive('hot') ? 'page' : undefined"
           @click="goTo('hot')"
         >
           <el-icon><HotWater /></el-icon>
@@ -225,6 +251,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('notifications') }"
+          :aria-current="isActive('notifications') ? 'page' : undefined"
           @click="goTo('notifications')"
         >
           <el-icon><Bell /></el-icon>
@@ -240,7 +267,12 @@ watch(
 
       <section class="sidebar__section">
         <div class="section-head">
-          <button type="button" class="section-title" @click="myChannelsExpanded = !myChannelsExpanded">
+          <button
+            type="button"
+            class="section-title"
+            :aria-expanded="myChannelsExpanded"
+            @click="myChannelsExpanded = !myChannelsExpanded"
+          >
             <el-icon :size="14" class="section-title__caret" :class="{ 'is-collapsed': !myChannelsExpanded }">
               <ArrowDown />
             </el-icon>{{ t('nav.myChannels') }}</button>
@@ -258,6 +290,7 @@ watch(
                   :to="{ name: 'channel', params: { id: channel.id } }"
                   class="channel-item"
                   :class="{ 'is-active': activeChannelId === channel.id }"
+                  :aria-current="activeChannelId === channel.id ? 'page' : undefined"
                   @click="notifyNavigate"
                 >
                   <UserAvatar :src="channel.avatarUrl" :name="channel.name" :size="24" square />
@@ -273,7 +306,13 @@ watch(
               </li>
             </ul>
             <p v-else class="section-hint">{{ t('nav.channelEmpty') }}</p>
-            <RouterLink to="/my-channels" class="section-more" @click="notifyNavigate">{{ t('nav.viewAllChannels') }}</RouterLink>
+            <RouterLink
+              to="/my-channels"
+              class="section-more"
+              :class="{ 'is-active': isActive('my-channels') }"
+              :aria-current="isActive('my-channels') ? 'page' : undefined"
+              @click="notifyNavigate"
+            >{{ t('nav.viewAllChannels') }}</RouterLink>
           </template>
           <p v-else class="section-hint">{{ t('nav.channelLoadHint') }}</p>
         </div>
@@ -285,6 +324,7 @@ watch(
           type="button"
           class="nav-item"
           :class="{ 'is-active': isActive('my-posts') }"
+          :aria-current="isActive('my-posts') ? 'page' : undefined"
           @click="goTo('my-posts')"
         >
           <el-icon><Document /></el-icon>
@@ -300,6 +340,7 @@ watch(
         <RouterLink
           :to="{ name: 'channel', params: { id: currentChannel.id } }"
           class="channel-item is-active"
+          aria-current="page"
           @click="notifyNavigate"
         >
           <UserAvatar :src="currentChannel.avatarUrl" :name="currentChannel.name" :size="24" square />
@@ -309,7 +350,12 @@ watch(
 
       <section class="sidebar__section">
         <div class="section-head">
-          <button type="button" class="section-title" @click="messagesExpanded = !messagesExpanded">
+          <button
+            type="button"
+            class="section-title"
+            :aria-expanded="messagesExpanded"
+            @click="messagesExpanded = !messagesExpanded"
+          >
             <el-icon :size="14" class="section-title__caret" :class="{ 'is-collapsed': !messagesExpanded }">
               <ArrowDown />
             </el-icon>
@@ -327,7 +373,13 @@ watch(
             <p v-if="dmLoading && recentConversations.length === 0" class="section-hint">{{ t('nav.dmLoading') }}</p>
             <ul v-else-if="recentConversations.length > 0" class="channel-list">
               <li v-for="conversation in recentConversations" :key="conversation.id">
-                <button type="button" class="channel-item dm-item" @click="goConversation(conversation.id)">
+                <button
+                  type="button"
+                  class="channel-item dm-item"
+                  :class="{ 'is-active': activeConversationId === conversation.id }"
+                  :aria-current="activeConversationId === conversation.id ? 'page' : undefined"
+                  @click="goConversation(conversation.id)"
+                >
                   <UserAvatar
                     :src="conversation.peer.avatarUrl"
                     :name="conversation.peer.nickname || conversation.peer.username"
@@ -336,7 +388,7 @@ watch(
                   <span class="channel-item__name">
                     {{ conversation.peer.nickname || conversation.peer.username }}
                   </span>
-                  <span v-if="conversation.unreadCount > 0" class="dm-item__unread">
+                  <span v-if="!conversation.muted && conversation.unreadCount > 0" class="dm-item__unread">
                     {{ conversation.unreadCount > 99 ? '99+' : conversation.unreadCount }}
                   </span>
                   <small v-else-if="conversation.lastMessage" class="dm-item__time">
@@ -346,7 +398,13 @@ watch(
               </li>
             </ul>
             <p v-else class="section-hint">{{ t('nav.dmEmpty') }}</p>
-            <RouterLink to="/messages" class="section-more" @click="notifyNavigate">{{ t('nav.viewAllDm') }}</RouterLink>
+            <RouterLink
+              to="/messages"
+              class="section-more"
+              :class="{ 'is-active': route.name === 'messages' }"
+              :aria-current="route.name === 'messages' ? 'page' : undefined"
+              @click="notifyNavigate"
+            >{{ t('nav.viewAllDm') }}</RouterLink>
           </template>
           <p v-else class="section-hint">{{ t('nav.dmLoadHint') }}</p>
         </div>
@@ -354,6 +412,9 @@ watch(
     </div>
 
     <footer class="sidebar__footer">
+      <div class="sidebar__theme">
+        <ThemeToggle />
+      </div>
       <el-dropdown v-if="isAuthenticated && currentUser" trigger="click" @command="handleUserCommand">
         <button type="button" class="user-card">
           <UserAvatar :src="currentUser.avatarUrl" :name="auth.displayName" :size="36" />
@@ -440,8 +501,8 @@ watch(
 
   small {
     color: var(--isles-text-muted);
-    font-size: 10px;
-    letter-spacing: 0.18em;
+    font-size: var(--isles-font-xs);
+    letter-spacing: 0.14em;
     text-transform: uppercase;
   }
 }
@@ -482,6 +543,7 @@ watch(
     color: var(--isles-primary);
     font-weight: 600;
     background: var(--isles-primary-soft);
+    box-shadow: inset 3px 0 0 var(--isles-primary);
 
     .el-icon {
       color: var(--isles-primary);
@@ -526,6 +588,10 @@ watch(
 
 .section-title--static {
   cursor: default;
+  color: var(--isles-primary);
+}
+
+.section-title.is-active {
   color: var(--isles-primary);
 }
 
@@ -580,6 +646,7 @@ watch(
     color: var(--isles-primary);
     font-weight: 600;
     background: var(--isles-primary-soft);
+    box-shadow: inset 3px 0 0 var(--isles-primary);
   }
 }
 
@@ -593,8 +660,8 @@ watch(
 .channel-item__manage {
   flex-shrink: 0;
   padding: 0 6px;
-  font-size: 10px;
-  line-height: 16px;
+  font-size: var(--isles-font-xs);
+  line-height: 18px;
   color: var(--isles-primary);
   cursor: pointer;
   background: var(--isles-primary-soft, rgb(64 128 255 / 12%));
@@ -636,20 +703,20 @@ watch(
 
 .dm-item__unread {
   flex: none;
-  min-width: 16px;
+  min-width: 18px;
   padding: 0 5px;
   color: #fff;
-  font-size: 10px;
-  line-height: 16px;
+  font-size: var(--isles-font-xs);
+  line-height: 18px;
   text-align: center;
-  background: var(--isles-danger);
+  background: var(--isles-danger-solid);
   border-radius: var(--isles-radius-pill);
 }
 
 .dm-item__time {
   flex: none;
   color: var(--isles-text-muted);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .section-hint {
@@ -671,6 +738,11 @@ watch(
   &:hover {
     text-decoration: underline;
   }
+
+  &.is-active {
+    font-weight: 600;
+    text-decoration: underline;
+  }
 }
 
 .messages-placeholder {
@@ -687,6 +759,10 @@ watch(
   flex: none;
   padding: var(--isles-space-3);
   border-top: 1px solid var(--isles-border);
+}
+
+.sidebar__theme {
+  margin-bottom: var(--isles-space-2);
 }
 
 .user-card {
@@ -723,7 +799,7 @@ watch(
   small {
     overflow: hidden;
     color: var(--isles-text-muted);
-    font-size: 11px;
+    font-size: var(--isles-font-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

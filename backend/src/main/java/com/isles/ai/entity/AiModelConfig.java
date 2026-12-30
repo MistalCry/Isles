@@ -32,6 +32,10 @@ public class AiModelConfig {
     /** 是否启用工具调用（function calling）；关闭时问答使用关键词检索（V8） */
     private Boolean toolCallEnabled;
     private Boolean isDefault;
+    private Boolean isVisionDefault;
+    private Boolean nativeSearch;
+    private Boolean isSearchDefault;
+    private String searchStrategy;
     private Boolean enabled;
     private Integer timeoutSeconds;
     private Integer maxTokens;

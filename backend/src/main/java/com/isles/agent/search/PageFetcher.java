@@ -20,6 +20,8 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.List;
+import java.util.ArrayList;
 
 /**
  * 网页正文抓取（工具 {@code fetch_page}，docs/12 §4 P1）。
@@ -61,7 +63,10 @@ public class PageFetcher {
      * @throws AppException {@link ErrorCode#AGENT_FETCH_BLOCKED}（内网/非法协议/重定向）或
      *                      {@link ErrorCode#AGENT_FETCH_FAILED}（网络失败/非 HTML）
      */
-    public String fetch(String rawUrl) {
+    public record Figure(String page, String image, String title, String author, String license) {}
+    public record Article(String text, List<Figure> figures) {}
+
+    public Article fetch(String rawUrl) {
         URI uri = parseAndCheck(rawUrl);
         int timeoutSeconds = timeoutSeconds();
         try {
@@ -73,26 +78,23 @@ public class PageFetcher {
                     .build();
             HttpResponse<InputStream> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofInputStream());
-            int status = response.statusCode();
-            if (status >= 300 && status < 400) {
-                throw new AppException(ErrorCode.AGENT_FETCH_BLOCKED, "不跟随重定向（防 SSRF）：HTTP " + status);
-            }
-            if (status != 200) {
-                throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "目标站点返回 HTTP " + status);
-            }
-            String contentType = response.headers().firstValue("content-type").orElse("").toLowerCase(Locale.ROOT);
-            if (!contentType.isEmpty() && !contentType.contains("html") && !contentType.contains("text/plain")) {
-                throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "只支持 HTML/纯文本，实际类型：" + contentType);
-            }
-            byte[] body;
             try (InputStream stream = response.body()) {
-                body = stream.readNBytes(MAX_BYTES);
+                int status = response.statusCode();
+                if (status >= 300 && status < 400) {
+                    throw new AppException(ErrorCode.AGENT_FETCH_BLOCKED, "不跟随重定向（防 SSRF）：HTTP " + status);
+                }
+                if (status != 200) {
+                    throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "目标站点返回 HTTP " + status);
+                }
+                String type = response.headers().firstValue("content-type").orElse("").toLowerCase(Locale.ROOT);
+                if (!type.isEmpty() && !type.contains("html") && !type.contains("text/plain")) {
+                    throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "只支持 HTML/纯文本，实际类型：" + type);
+                }
+                var html = new String(stream.readNBytes(MAX_BYTES), StandardCharsets.UTF_8);
+                var page = article(uri, html, type.contains("html"));
+                if (page.text().isEmpty()) throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "页面没有可读正文");
+                return page;
             }
-            String text = extractText(new String(body, StandardCharsets.UTF_8));
-            if (text.isEmpty()) {
-                throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "页面没有可读正文（可能是纯 JS 渲染）");
-            }
-            return text;
         } catch (IOException ex) {
             log.warn("网页抓取失败 url={} reason={}", uri, ex.toString());
             throw new AppException(ErrorCode.AGENT_FETCH_FAILED, "抓取失败：" + ex.getMessage());
@@ -205,6 +207,42 @@ public class PageFetcher {
         }
         String text = Jsoup.parse(html).text().replaceAll("\\s+", " ").trim();
         return truncate(text, MAX_TEXT_LENGTH);
+    }
+
+    // A site-wide footer licence does not establish the rights to a particular photo.
+    static Article article(URI uri, String html, boolean allowFigures) {
+        var doc = Jsoup.parse(html, uri.toString());
+        var figures = new ArrayList<Figure>();
+        if (allowFigures && "https".equalsIgnoreCase(uri.getScheme()) && uri.getUserInfo() == null
+                && uri.getRawQuery() == null && uri.toString().length() <= 400) {
+            for (var figure : doc.select("figure")) {
+                var images = figure.select("img[src]");
+                var author = figure.selectFirst("figcaption [rel~=\\bauthor\\b], figcaption [itemprop=creator]");
+                var licenses = figure.select("figcaption a[rel~=\\blicense\\b][href]");
+                if (images.size() != 1 || author == null || licenses.size() != 1) continue;
+                var image = images.first();
+                String title = image.attr("alt").strip();
+                if (title.isEmpty() || author.text().isBlank()) continue;
+                String href = image.absUrl("src");
+                if (href.length() > 1024) continue;
+                figures.add(new Figure(uri.toString(), href, title, author.text(), licenses.first().absUrl("href")));
+                if (figures.size() >= 4) break;
+            }
+        }
+        return new Article(truncate(doc.text().replaceAll("\\s+", " ").trim(), MAX_TEXT_LENGTH), List.copyOf(figures));
+    }
+
+    public byte[] readFigure(Figure figure) throws IOException {
+        URI page = URI.create(figure.page());
+        URI image = parseAndCheck(figure.image());
+        if (!"https".equalsIgnoreCase(image.getScheme()) || !image.getHost().equalsIgnoreCase(page.getHost())
+                || image.getRawUserInfo() != null || (image.getPort() != -1 && image.getPort() != 443)
+                || image.getRawQuery() != null) return null;
+        var result = Jsoup.connect(image.toString()).followRedirects(false).timeout(5000)
+                .maxBodySize(MAX_BYTES + 1).ignoreContentType(true).execute();
+        if (result.statusCode() != 200 || !"image/jpeg".equalsIgnoreCase(result.contentType())) return null;
+        byte[] bytes = result.bodyAsBytes();
+        return bytes.length <= MAX_BYTES ? bytes : null;
     }
 
     private int timeoutSeconds() {

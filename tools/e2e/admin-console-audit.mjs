@@ -13,7 +13,7 @@
  *   node tools/e2e/admin-console-audit.mjs
  *   BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/admin-console-audit.mjs
  *
- * 需要一个平台超管账号（默认 admin_demo / Passw0rd123，可用环境变量覆盖）：
+ * 需要一个平台超管账号（通过环境变量指定）：
  *   ADMIN_USERNAME=xxx ADMIN_PASSWORD=yyy node tools/e2e/admin-console-audit.mjs
  * 没有超管时先用 `isles.bat admin <用户名>` 把一个账号提为平台管理员。
  *
@@ -22,9 +22,11 @@
  * 注册限流 5 次/小时/IP，重复运行请用 RATE_LIMIT_ENABLED=false 启动后端。
  */
 
+import { required } from './lib/fixture.mjs'
+
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const results = []
 /** 失败也要兜底清理的资源 */

@@ -3,8 +3,9 @@ import { useI18n } from 'vue-i18n'
 import { nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type InputInstance } from 'element-plus'
 import { ChatDotRound, Picture } from '@element-plus/icons-vue'
-import { commentsApi, manageApi, mediaApi } from '@/api'
+import { commentsApi, manageApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
+import { useMediaBatch } from '@/composables/useMediaBatch'
 import { useAuthStore } from '@/stores/auth'
 import { useCursorList } from '@/composables/useCursorList'
 import { useRequireLogin } from '@/composables/useRequireLogin'
@@ -62,10 +63,9 @@ const submitting = ref(false)
 /** 评论附件：图片/视频（≤9）与表情，与文字至少有一项非空 */
 const mediaItems = ref<MediaItem[]>([])
 const emojis = ref<string[]>([])
-const uploading = ref(false)
-/** 上传进度与失败重试 */
-const uploadPercent = ref(0)
-const failedUpload = ref<File | null>(null)
+const { uploading, uploadPercent, failedUpload, pending, handleFiles, retryUpload, resetUploads } = useMediaBatch(
+  () => mediaItems.value.length, item => mediaItems.value.push(item), () => submitting.value,
+)
 const fileInput = ref<HTMLInputElement>()
 const inputRef = ref<InputInstance>()
 const likingIds = reactive(new Set<string>())
@@ -87,6 +87,9 @@ watch(
   () => {
     replyTarget.value = null
     content.value = ''
+    resetUploads()
+    mediaItems.value = []
+    emojis.value = []
     void list.refresh()
   },
 )
@@ -108,56 +111,6 @@ function cancelReply(): void {
 function triggerFilePicker(): void {
   if (!requireLogin(t('comment.uploadLoginRequired'))) return
   fileInput.value?.click()
-}
-
-async function handleFiles(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  if (files.length === 0) return
-  const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
-  if (remaining <= 0) {
-    ElMessage.warning(t('comment.mediaLimit', { n: MAX_MEDIA_COUNT }))
-    return
-  }
-  for (const file of files.slice(0, remaining)) {
-    const invalid = mediaApi.validateMediaFile(file)
-    if (invalid) {
-      ElMessage.warning(invalid)
-      continue
-    }
-    if (mediaApi.isPreviewUnsupported(file)) {
-      // HEIC 等格式浏览器无法预览，明确告知「按原图上传」，避免用户以为是失败
-      ElMessage.info(t('media.heicNoPreview'))
-    }
-    await uploadFile(file)
-  }
-}
-
-/** 单个文件上传：带百分比，失败时记住文件供「重试」 */
-async function uploadFile(file: File): Promise<void> {
-  uploading.value = true
-  uploadPercent.value = 0
-  failedUpload.value = null
-  try {
-    mediaItems.value.push(
-      await mediaApi.uploadMedia(file, (percent) => {
-        uploadPercent.value = percent
-      }),
-    )
-  } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, t('comment.mediaUploadFailed')))
-    failedUpload.value = file
-  } finally {
-    uploading.value = false
-    uploadPercent.value = 0
-  }
-}
-
-async function retryUpload(): Promise<void> {
-  const file = failedUpload.value
-  if (!file) return
-  await uploadFile(file)
 }
 
 function removeMedia(index: number): void {
@@ -225,6 +178,8 @@ async function submit(): Promise<void> {
     ElMessage.warning(t('comment.joinBeforePost'))
     return
   }
+  if (submitting.value || pending.value) return
+  const postId = props.postId
   const message = validateComment(content.value, mediaItems.value.length, emojis.value.length)
   if (message) {
     ElMessage.warning(message)
@@ -232,7 +187,7 @@ async function submit(): Promise<void> {
   }
   submitting.value = true
   try {
-    const created = await commentsApi.createComment(props.postId, {
+    const created = await commentsApi.createComment(postId, {
       content: content.value.trim(),
       parentId: replyTarget.value
         ? (replyTarget.value.parentId ?? replyTarget.value.id)
@@ -241,6 +196,7 @@ async function submit(): Promise<void> {
       media: mediaItems.value,
       emoji: emojis.value,
     })
+    if (postId !== props.postId) return
     content.value = ''
     mediaItems.value = []
     emojis.value = []
@@ -317,6 +273,7 @@ const placeholder = () => (auth.isAuthenticated ? t('comment.placeholder') : t('
           show-word-limit
           :placeholder="placeholder()"
           :aria-label="placeholder()"
+          :readonly="submitting"
           @keydown.ctrl.enter.prevent="submit"
         />
         <div v-if="mediaItems.length > 0" class="comment-composer__media">
@@ -369,7 +326,7 @@ const placeholder = () => (auth.isAuthenticated ? t('comment.placeholder') : t('
             <button
               type="button"
               class="comment-composer__tool"
-              :disabled="uploading || !auth.isAuthenticated"
+              :disabled="pending || submitting || !auth.isAuthenticated || mediaItems.length >= MAX_MEDIA_COUNT"
               :aria-label="t('media.uploadMedia')"
               :title="t('media.formatsHint')"
               @click="triggerFilePicker"
@@ -380,6 +337,9 @@ const placeholder = () => (auth.isAuthenticated ? t('comment.placeholder') : t('
             <button v-if="failedUpload && !uploading" type="button" class="comment-composer__tool" @click="retryUpload">
               {{ t('media.uploadRetry') }}
             </button>
+            <button v-if="failedUpload" type="button" class="comment-composer__tool" @click="resetUploads">
+              {{ t('media.discardPending') }}
+            </button>
             <span v-if="mediaItems.length > 0" class="muted">{{ mediaItems.length }} / {{ MAX_MEDIA_COUNT }}</span>
             <span class="muted">{{ t('comment.shortcutHint') }}</span>
           </div>
@@ -387,6 +347,7 @@ const placeholder = () => (auth.isAuthenticated ? t('comment.placeholder') : t('
             type="primary"
             size="small"
             :loading="submitting"
+            :disabled="pending || submitting"
             @click="submit"
           >
             {{ auth.isAuthenticated ? t('comment.submit') : t('comment.submitGuest') }}

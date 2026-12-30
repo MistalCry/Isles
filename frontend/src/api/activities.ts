@@ -81,36 +81,27 @@ function itemsOf(data: unknown): unknown[] {
   return Array.isArray(record.items) ? record.items : []
 }
 
-/**
- * 频道活动列表。
- * 后端默认只返回已发布（PUBLISHED）的活动；管理中心要传 status=DRAFT 才能看到草稿。
- */
-export async function listChannelActivities(
+async function activityPage(
   channelId: string,
-  options: { status?: ActivityPublishState; page?: number; size?: number } = {},
-): Promise<ChannelActivity[]> {
+  params: { status?: ActivityPublishState; page: number; size: number },
+): Promise<{ items: ChannelActivity[]; total: number }> {
   const { data } = await http.get(`/channels/${encodeURIComponent(channelId)}/activities`, {
-    params: {
-      status: options.status,
-      page: options.page ?? 1,
-      size: options.size ?? 50,
-    },
+    params,
   })
-  return itemsOf(data)
+  const items = itemsOf(data)
     .map(toChannelActivity)
     .filter((item): item is ChannelActivity => Boolean(item))
-    .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())
+  return { items, total: Number(data?.total ?? items.length) }
 }
 
-/** 管理中心：草稿 + 已发布一起取（后端一次只认一个 status） */
-export async function listManageActivities(channelId: string): Promise<ChannelActivity[]> {
-  const [drafts, published] = await Promise.all([
-    listChannelActivities(channelId, { status: 'DRAFT' }).catch(() => []),
-    listChannelActivities(channelId, { status: 'PUBLISHED' }).catch(() => []),
-  ])
-  return [...drafts, ...published].sort(
-    (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime(),
-  )
+/** 频道页即使由管理员浏览，也只展示已发布活动。 */
+export async function listChannelActivities(channelId: string): Promise<ChannelActivity[]> {
+  return (await activityPage(channelId, { status: 'PUBLISHED', page: 1, size: 50 })).items
+}
+
+/** 不传 status 时，后端按管理权限返回所有状态（含可删除的已取消活动）。 */
+export function listManageActivities(channelId: string, page = 1, size = 50) {
+  return activityPage(channelId, { page, size })
 }
 
 function toPayload(payload: Partial<ActivityPayload>): Record<string, unknown> {
@@ -156,10 +147,12 @@ export async function cancelChannelActivity(activityId: string): Promise<Channel
   return toChannelActivity(data)
 }
 
-export async function signupActivity(activityId: string): Promise<void> {
-  await http.post(`/activities/${encodeURIComponent(activityId)}/signup`)
+export async function signupActivity(activityId: string): Promise<ChannelActivity | null> {
+  const { data } = await http.post(`/activities/${encodeURIComponent(activityId)}/signup`)
+  return toChannelActivity(data)
 }
 
-export async function cancelActivitySignup(activityId: string): Promise<void> {
-  await http.delete(`/activities/${encodeURIComponent(activityId)}/signup`)
+export async function cancelActivitySignup(activityId: string): Promise<ChannelActivity | null> {
+  const { data } = await http.delete(`/activities/${encodeURIComponent(activityId)}/signup`)
+  return toChannelActivity(data)
 }

@@ -105,6 +105,37 @@ public class AgentGuard {
     }
 
     /**
+     * 跟进帖发帖前检查（V22）：复用平台日上限、人设日上限与最短发帖间隔。
+     *
+     * <p>不复用「7 天内话题重复」：跟进帖天然围绕首帖同一事件，重复由事件级
+     * 进展指纹与唯一约束控制，不能因为话题相同而误拦合法进展。
+     */
+    public GuardResult checkFollowUpPost(AgentProfile profile) {
+        LocalDateTime since = todayStart();
+        long platformLimit = settingService.getInt("agent.dailyPostLimit");
+        if (platformLimit > 0
+                && runMapper.countOutputSinceAll(AgentRun.OutputType.POST.name(), since) >= platformLimit) {
+            return GuardResult.blocked("全平台当日发帖已达上限（" + platformLimit + "）");
+        }
+        int profileLimit = profile.getPostsPerDay() == null ? 0 : profile.getPostsPerDay();
+        if (profileLimit <= 0) {
+            return GuardResult.blocked("该代理未开放发帖（postsPerDay=0）");
+        }
+        long posted = runMapper.countOutputSince(profile.getUserId(), AgentRun.OutputType.POST.name(), since);
+        if (posted >= profileLimit) {
+            return GuardResult.blocked("该代理今日发帖已达上限（" + posted + "/" + profileLimit + "）");
+        }
+        Duration postInterval = minPostInterval();
+        if (!postInterval.isZero()) {
+            LocalDateTime last = runMapper.lastOutputAt(profile.getUserId(), AgentRun.OutputType.POST.name());
+            if (last != null && last.plus(postInterval).isAfter(ClockTimes.nowUtc())) {
+                return GuardResult.blocked("距上次发帖不足 " + humanInterval(postInterval));
+            }
+        }
+        return GuardResult.ok();
+    }
+
+    /**
      * 评论前检查：人设日上限 → 评论间隔。
      */
     public GuardResult checkComment(AgentProfile profile) {

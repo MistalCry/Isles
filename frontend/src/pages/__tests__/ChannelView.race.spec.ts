@@ -42,6 +42,7 @@ vi.mock('@/api/activities', () => ({
 }))
 
 import ChannelView from '@/pages/ChannelView.vue'
+import PostComposer from '@/components/PostComposer.vue'
 
 /** 只渲染频道名与置顶帖标题，便于断言「当前到底是哪个频道的数据」 */
 const ChannelHeaderStub = defineComponent({
@@ -105,6 +106,25 @@ beforeEach(() => {
 })
 
 describe('ChannelView 切频道竞态', () => {
+  it('发帖后读取最新总数，较早发帖的迟到计数不能覆盖新值', async () => {
+    channelCalls.A.resolve({ ...channel('A', 'A 频道'), postCount: 5 })
+    const wrapper = await mountView()
+    const count = () => wrapper.get('.channel-about__stats dd').text()
+    expect(count()).toBe('5')
+    const earlier = deferred<unknown>()
+    mocks.getChannel.mockReturnValueOnce(earlier.promise)
+    mocks.getChannel.mockResolvedValueOnce({ ...channel('A', 'A 频道'), postCount: 11 })
+    const composer = wrapper.getComponent(PostComposer)
+    composer.vm.$emit('published', { channelId: 'A', id: 'p1' })
+    composer.vm.$emit('published', { channelId: 'A', id: 'p2' })
+    await flushPromises()
+    expect(count()).toBe('11')
+    earlier.resolve({ ...channel('A', 'A 频道'), postCount: 8 })
+    await flushPromises()
+    expect(count()).toBe('11')
+    wrapper.unmount()
+  })
+
   it('A 的响应后到时不会覆盖 B 的频道信息', async () => {
     const wrapper = await mountView()
 

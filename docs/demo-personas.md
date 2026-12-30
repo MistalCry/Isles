@@ -1,5 +1,7 @@
 # 「群岛 Isles」演示数据 · 虚构用户与频道人设
 
+- **第二阶段扩展（2026-12-29）**：新增 21 个虚构用户与 7 个公开频道的人设/成员/板块定义见 [`tools/demo/expansion/personas.mjs`](../tools/demo/expansion/personas.mjs)，账号与结果见 [demo-expansion-accounts.md](./demo-expansion-accounts.md)。
+
 - **创建日期**：2026-12-29
 - **用途**：为演示环境提供看起来真实的虚构用户、频道与头像/封面；不冒充真实人物、公众人物或现有账号。
 - **演示账号密码**：`IslesDemo!2026`（仅用于演示，请勿在真实环境复用；上线体验时建议只发给信任的人）

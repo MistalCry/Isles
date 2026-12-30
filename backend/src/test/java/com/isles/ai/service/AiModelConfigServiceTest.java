@@ -94,8 +94,9 @@ class AiModelConfigServiceTest {
 
         AiResponses.ModelResponse response = service.create(new AiRequests.ModelConfigRequest(
                 "本地 LMStudio", "http://localhost:1234/v1", "sk-secret-123456", "qwen2.5-vl-7b",
-                true, false, "CHAT_TEMPLATE", true, true, 60, 2048, true), "admin-1");
+                true, false, "CHAT_TEMPLATE", true, true, 60, 2048, true, true, null, null, null), "admin-1");
 
+        assertThat(response.isVisionDefault()).isTrue();
         assertThat(response.apiKeyConfigured()).isTrue();
         assertThat(response.apiKeyMasked()).isEqualTo("******");
         assertThat(response.isDefault()).isTrue();
@@ -111,15 +112,44 @@ class AiModelConfigServiceTest {
         AiModelConfig existing = config("cfg-1", true, true);
         existing.setApiKey(cipher.encrypt("old-secret"));
         existing.setApiKeyEncrypted(true);
+        existing.setIsVisionDefault(true);
         when(mapper.selectById("cfg-1")).thenReturn(existing);
         when(mapper.selectCount(any())).thenReturn(0L);
         when(mapper.updateById(any(AiModelConfig.class))).thenReturn(1);
 
         service.update("cfg-1", new AiRequests.ModelConfigRequest(
                 "本地 LMStudio", "http://localhost:1234/v1", "******", "qwen2.5-vl-7b",
-                true, false, "CHAT_TEMPLATE", true, true, 60, 2048, false));
+                true, false, "CHAT_TEMPLATE", true, true, 60, 2048, false, null, null, null, null));
 
+        assertThat(existing.getIsVisionDefault()).isTrue();
         assertThat(cipher.decrypt(existing.getApiKey())).isEqualTo("old-secret");
+    }
+
+    @Test
+    void should_require_enabled_vision_model_for_fallback() {
+        for (boolean enabled : List.of(true, false)) {
+            var request = new AiRequests.ModelConfigRequest("test", "http://localhost:1234/v1",
+                    null, "test", !enabled, false, "NONE", false, enabled, 30, 256, false, true, null, null, null);
+            assertThatThrownBy(() -> service.create(request, "admin"))
+                    .isInstanceOfSatisfying(AppException.class,
+                            ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        }
+    }
+
+    @Test
+    void should_choose_explicit_vision_fallback_only_for_images_and_never_retry_same_config() {
+        AiModelConfig text = config("text", true, true);
+        text.setVisionEnabled(false);
+        AiModelConfig vision = config("vl", true, false);
+        vision.setIsVisionDefault(true);
+        when(mapper.selectOne(any())).thenReturn(vision);
+
+        assertThat(service.routeImages(text, false)).isSameAs(text);
+        assertThat(service.routeImages(text, true)).isSameAs(vision);
+        assertThat(service.routeImages(vision, true)).isSameAs(vision);
+        assertThat(service.visionFallback(vision)).isNull();
+        when(mapper.selectOne(any())).thenReturn(null);
+        assertThat(service.routeImages(text, true)).isSameAs(text);
     }
 
     @Test

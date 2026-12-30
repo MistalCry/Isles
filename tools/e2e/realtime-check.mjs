@@ -171,6 +171,10 @@ async function main() {
     expect: [200, 201],
     body: { userId: bob.id },
   })
+  const path = `/dm/conversations/${conversation.id}`
+  const setMuted = (muted) => api('PUT', path + '/mute', { token: bob.token, body: { muted } })
+  assert((await setMuted(true)).muted === true, 'bob 应能单独开启免打扰')
+  assert((await api('GET', path, { token: alice.token })).muted === false, 'alice 的提醒偏好应独立')
   const sentAt = Date.now()
   await api('POST', `/dm/conversations/${conversation.id}/messages`, {
     token: alice.token,
@@ -184,6 +188,20 @@ async function main() {
   console.log(`  ✓ 私信实时推送（${Date.now() - sentAt}ms）`)
 
   client.close()
+  const bobUnread = async () => (await api('GET', '/dm/unread-count', { token: bob.token })).total
+  assert((await bobUnread()) === 0, '免打扰不计入全站未读')
+  assert((await api('GET', path, { token: bob.token })).unreadCount === 1, '免打扰保留会话未读')
+  await setMuted(false)
+  assert((await bobUnread()) === 1, '关闭免打扰应恢复汇总')
+  const send = () => api('POST', path + '/messages', {
+    token: alice.token, body: { type: 'TEXT', content: 'retry', clientMessageId: 'retry-once' }, expect: [201],
+  })
+  const retries = await Promise.all([send(), send(), send()])
+  assert(new Set(retries.map(row => row.id)).size === 1, '并发重发应复用一条消息')
+  assert((await bobUnread()) === 2, '重发只增加一条未读')
+  const read = await api('POST', path + '/read', { token: bob.token })
+  assert(read.readCount === 2 && (await bobUnread()) === 0, '会话和消息未读应同步清零')
+  console.log('  ✓ 免打扰独立、会话未读保留、并发发送幂等、已读清零')
 
   // 通知推送：bob 点赞 alice 的帖子，alice 的连接应收到通知事件
 

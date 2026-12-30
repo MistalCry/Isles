@@ -3,16 +3,19 @@ import { useI18n } from 'vue-i18n'
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Picture, Promotion } from '@element-plus/icons-vue'
-import { channelsApi, mediaApi } from '@/api'
+import { channelsApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
+import { useMediaBatch } from '@/composables/useMediaBatch'
 import { useAuthStore } from '@/stores/auth'
 import { useRequireLogin } from '@/composables/useRequireLogin'
 import { EMOJI_LIST, MAX_MEDIA_COUNT, MEDIA_ACCEPT } from '@/constants/app'
-import type { Board, MediaItem, Post } from '@/types/models'
+import type { Board, MediaItem, Post, PostReference } from '@/types/models'
+import { toReferenceIds } from '@/utils/postReferences'
 import UserAvatar from './UserAvatar.vue'
 import RichTextEditor from './RichTextEditor.vue'
 import ImageCropUpload from './media/ImageCropUpload.vue'
 import MentionPicker from './MentionPicker.vue'
+import PostReferencePicker from './PostReferencePicker.vue'
 import { mentionToken } from '@/utils/mention'
 
 const { t } = useI18n()
@@ -45,16 +48,15 @@ const title = ref('')
 const boardId = ref(props.defaultBoardId || props.boards[0]?.id || '')
 const mediaItems = ref<MediaItem[]>([])
 const coverUrl = ref<string | null>(null)
-const uploading = ref(false)
-/**
- * 整批上传标记：多选文件是串行上传的，`uploading` 在文件之间会短暂回落，
- * 用它兜住「刚好在换文件的空档点发布」这一帧。
- */
-const batchUploading = ref(false)
-/** 当前文件的上传进度（0-100）与失败待重试文件 */
-const uploadPercent = ref(0)
-const failedUpload = ref<File | null>(null)
+const references = ref<PostReference[]>([])
 const submitting = ref(false)
+const editorBusy = ref(false)
+const coverBusy = ref(false)
+const mediaCount = computed(() => mediaItems.value.length + (isFull.value ? (content.value.match(/<(?:img|video)\b/gi)?.length ?? 0) : 0))
+const { uploading, uploadPercent, failedUpload, pending, handleFiles, retryUpload, resetUploads } = useMediaBatch(
+  () => mediaCount.value, item => mediaItems.value.push(item), () => submitting.value || editorBusy.value,
+)
+const busy = computed(() => pending.value || editorBusy.value || coverBusy.value)
 const editorRef = ref<{ insertText: (text: string) => void } | null>(null)
 const errorMessage = ref<string | null>(null)
 const fileInputRef = ref<HTMLInputElement>()
@@ -62,7 +64,7 @@ const fileInputRef = ref<HTMLInputElement>()
 const isFull = computed(() => props.mode === 'full')
 const plainText = computed(() => content.value.replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim())
 const canSubmit = computed(
-  () => plainText.value.length > 0 && !submitting.value && !uploading.value && !batchUploading.value,
+  () => plainText.value.length > 0 && !submitting.value && !busy.value && mediaCount.value <= MAX_MEDIA_COUNT,
 )
 
 watch(
@@ -84,80 +86,30 @@ function triggerFilePicker(): void {
   fileInputRef.value?.click()
 }
 
-async function handleFiles(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
-  if (files.length === 0) return
-  const remaining = MAX_MEDIA_COUNT - mediaItems.value.length
-  if (remaining <= 0) {
-    ElMessage.warning(t('comment.mediaLimit', { n: MAX_MEDIA_COUNT }))
-    return
-  }
-  batchUploading.value = true
-  try {
-    for (const file of files.slice(0, remaining)) {
-      const invalid = mediaApi.validateMediaFile(file)
-      if (invalid) {
-        ElMessage.warning(invalid)
-        continue
-      }
-      if (mediaApi.isPreviewUnsupported(file)) {
-        // HEIC 等格式浏览器无法预览，明确告知「按原图上传」，避免用户以为是失败
-        ElMessage.info(t('media.heicNoPreview'))
-      }
-      await uploadFile(file)
-    }
-  } finally {
-    batchUploading.value = false
-  }
-}
-
-/** 单个文件上传：带百分比，失败时记住文件供「重试」 */
-async function uploadFile(file: File): Promise<boolean> {
-  uploading.value = true
-  uploadPercent.value = 0
-  errorMessage.value = null
-  failedUpload.value = null
-  try {
-    const uploaded = await mediaApi.uploadMedia(file, (percent) => {
-      uploadPercent.value = percent
-    })
-    mediaItems.value.push(uploaded)
-    return true
-  } catch (err) {
-    errorMessage.value = resolveErrorMessage(err, t('comment.mediaUploadFailed'))
-    failedUpload.value = file
-    return false
-  } finally {
-    uploading.value = false
-    uploadPercent.value = 0
-  }
-}
-
-async function retryUpload(): Promise<void> {
-  const file = failedUpload.value
-  if (!file) return
-  await uploadFile(file)
-}
-
 function removeMedia(index: number): void {
   mediaItems.value.splice(index, 1)
 }
 
 function reset(): void {
+  resetUploads()
   content.value = ''
   title.value = ''
   mediaItems.value = []
   coverUrl.value = null
+  references.value = []
   errorMessage.value = null
 }
 
 async function submit(): Promise<void> {
   if (!requireLogin(t('post.publishLoginRequired'))) return
-  if (uploading.value || batchUploading.value) {
+  if (submitting.value) return
+  if (busy.value) {
     // 上传还没结束就发布，会把正在传的图片整批丢掉
     ElMessage.warning(t('post.uploadingWait'))
+    return
+  }
+  if (mediaCount.value > MAX_MEDIA_COUNT) {
+    ElMessage.warning(t('comment.mediaLimit', { n: MAX_MEDIA_COUNT }))
     return
   }
   if (!plainText.value) {
@@ -175,6 +127,7 @@ async function submit(): Promise<void> {
   submitting.value = true
   errorMessage.value = null
   try {
+    const referencePostIds = toReferenceIds(references.value)
     const post = await channelsApi.createChannelPost(props.channelId, {
       boardId: boardId.value,
       title: title.value.trim() || undefined,
@@ -183,6 +136,7 @@ async function submit(): Promise<void> {
       contentFormat: isFull.value ? 'HTML' : 'PLAIN',
       coverUrl: isFull.value ? coverUrl.value : undefined,
       media: mediaItems.value,
+      ...(referencePostIds.length > 0 ? { referencePostIds } : {}),
     })
     ElMessage.success(t('post.published'))
     reset()
@@ -221,8 +175,11 @@ function insertMention(payload: { id: string; name: string }): void {
       <RichTextEditor
         ref="editorRef"
         v-model="content"
+        :attachment-count="mediaItems.length"
+        :disabled="submitting || pending"
         :min-height="240"
         :placeholder="t('post.longContentHint')"
+        @busy="editorBusy = $event"
       />
     </template>
 
@@ -254,6 +211,14 @@ function insertMention(payload: { id: string; name: string }): void {
       </div>
     </div>
 
+    <div class="post-composer__references">
+      <PostReferencePicker
+        v-model="references"
+        :channel-id="channelId"
+        :disabled="submitting"
+      />
+    </div>
+
     <div class="post-composer__toolbar">
       <el-popover trigger="click" :width="220" placement="top-start">
         <template #reference>
@@ -269,7 +234,7 @@ function insertMention(payload: { id: string; name: string }): void {
       <button
         type="button"
         class="composer-btn"
-        :disabled="uploading"
+        :disabled="busy || submitting || mediaCount >= MAX_MEDIA_COUNT"
         :aria-label="t('media.uploadMedia')"
         :title="t('media.formatsHint')"
         @click="triggerFilePicker"
@@ -282,8 +247,11 @@ function insertMention(payload: { id: string; name: string }): void {
         {{ t('media.uploadRetry') }}
       </button>
 
-      <span v-if="mediaItems.length > 0" class="muted post-composer__count">
-        {{ mediaItems.length }} / {{ MAX_MEDIA_COUNT }}
+      <button v-if="failedUpload" type="button" class="composer-btn composer-btn--text" @click="resetUploads">
+        {{ t('media.discardPending') }}
+      </button>
+      <span v-if="mediaCount > 0" class="muted post-composer__count">
+        {{ mediaCount }} / {{ MAX_MEDIA_COUNT }}
       </span>
 
       <MentionPicker :channel-id="channelId" :label="t('post.mentionLabel')" :disabled="!auth.isAuthenticated" @select="insertMention" />
@@ -300,11 +268,13 @@ function insertMention(payload: { id: string; name: string }): void {
       <span class="muted">{{ t('post.coverHint') }}</span>
       <ImageCropUpload
         v-model="coverUrl"
+        :disabled="submitting"
         :aspect-ratio="16 / 9"
         :max-output-width="0"
         :box-width="320"
         :label="t('media.crop.coverLabel')"
         :hint="t('media.crop.coverHint')"
+        @busy="coverBusy = $event"
       />
     </div>
 
@@ -417,6 +387,10 @@ function insertMention(payload: { id: string; name: string }): void {
   border: none;
   border-radius: 50%;
   cursor: pointer;
+}
+
+.post-composer__references {
+  margin-top: var(--isles-space-3);
 }
 
 .post-composer__toolbar {

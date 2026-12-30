@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { searchApi, channelsApi } from '@/api'
 import { resolveErrorMessage } from '@/api/client'
 import { useCursorList } from '@/composables/useCursorList'
+import { useRequestSeq } from '@/composables/useRequestSeq'
 import type { ChannelSummary, Post } from '@/types/models'
 import SearchPanel from '@/components/SearchPanel.vue'
 import ChannelCard from '@/components/ChannelCard.vue'
@@ -22,7 +23,7 @@ const router = useRouter()
 
 const activeTab = ref<SearchTab>(normalizeTab(route.query.type))
 const keyword = computed(() => String(route.query.q ?? '').trim())
-const channelId = computed(() => String(route.query.channelId ?? '').trim())
+const channelId = computed(() => route.query.scope === 'channel' ? String(route.query.channelId ?? '').trim() : '')
 const scope = computed<'global' | 'channel'>(() =>
   route.query.scope === 'channel' && channelId.value ? 'channel' : 'global',
 )
@@ -82,24 +83,29 @@ function normalizeTab(value: unknown): SearchTab {
   return 'all'
 }
 
+const requests = useRequestSeq()
 async function searchAllResults(): Promise<void> {
   if (!keyword.value) return
+  const request = requests.next()
   allLoading.value = true
   allError.value = ''
   try {
-    allResult.value = await searchApi.searchAll(keyword.value, {
+    const result = await searchApi.searchAll(keyword.value, {
       scope: scope.value,
       channelId: channelId.value || undefined,
     })
+    if (requests.isLatest(request)) allResult.value = result
   } catch (error) {
+    if (!requests.isLatest(request)) return
     allError.value = resolveErrorMessage(error, t('search.failed'))
     allResult.value = null
   } finally {
-    allLoading.value = false
+    if (requests.isLatest(request)) allLoading.value = false
   }
 }
 
 function runSearch(): void {
+  requests.invalidate()
   if (!keyword.value) {
     allResult.value = null
     return
@@ -115,7 +121,7 @@ function runSearch(): void {
   }
 }
 
-watch([keyword, activeTab], runSearch, { immediate: true })
+watch([keyword, activeTab, channelId], runSearch, { immediate: true })
 
 watch(
   () => route.query.type,
@@ -165,16 +171,16 @@ watch([channelSort, postSort], () => {
 
 watch(
   channelId,
-  async (id) => {
-    if (!id || scope.value !== 'channel') {
-      channelName.value = ''
-      return
-    }
+  async (id, _, onCleanup) => {
+    channelName.value = ''
+    if (!id) return
+    let active = true
+    onCleanup(() => { active = false })
     try {
       const channel = await channelsApi.getChannel(id)
-      channelName.value = channel.name
+      if (active) channelName.value = channel.name
     } catch {
-      channelName.value = ''
+      if (active) channelName.value = ''
     }
   },
   { immediate: true },

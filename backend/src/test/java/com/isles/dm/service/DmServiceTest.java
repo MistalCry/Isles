@@ -72,13 +72,32 @@ class DmServiceTest {
         friendService = mock(FriendService.class);
         realtimePublisher = mock(RealtimePublisher.class);
         dmService = new DmService(conversationMapper, messageMapper, userMapper, userService, postService,
-                channelAccessService, friendService, realtimePublisher, new RealtimeDispatch(), new JsonSupport());
+                channelAccessService, friendService, realtimePublisher, new RealtimeDispatch(), new JsonSupport(),
+                mock(com.isles.realtime.service.RealtimeEventLog.class));
+    }
+
+    @Test
+    void muteIsPrivateAndPreservesBothUnreadCounters() {
+        DmConversation row = conversation();
+        row.setUnreadLow(2L);
+        row.setUnreadHigh(4L);
+        when(conversationMapper.lockById("conv-1")).thenReturn(row);
+        when(conversationMapper.selectById("conv-1")).thenReturn(row);
+        ConversationResponse result = dmService.setMuted("conv-1", "user-2", true);
+        assertThat(result.muted()).isTrue();
+        assertThat(result.unreadCount()).isEqualTo(4);
+        verify(conversationMapper).setMuted("conv-1", "user-2", true);
+        ConversationResponse peer = dmService.getConversation("conv-1", "user-1");
+        assertThat(peer.muted()).isFalse();
+        assertThat(peer.unreadCount()).isEqualTo(2);
+        assertError(() -> dmService.setMuted("conv-1", "other", true), ErrorCode.CONVERSATION_NOT_FOUND);
+        verify(conversationMapper, never()).setMuted("conv-1", "other", true);
     }
 
     @Test
     void should_send_text_message_and_increment_receiver_unread() {
         DmConversation conversation = conversation();
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation);
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation);
         when(userMapper.selectById("user-1")).thenReturn(user("user-1", "sender", "发送者"));
         when(messageMapper.insert(any(DmMessage.class))).thenReturn(1);
         stubUpdateLastMessage();
@@ -112,7 +131,7 @@ class DmServiceTest {
         DmConversation conversation = conversation();
         conversation.setUserLowId("user-8");
         conversation.setUserHighId("user-9");
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation);
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation);
 
         assertError(() -> dmService.sendMessage("conv-1",
                 new SendMessageRequest("TEXT", "你好", null, null, null, null, null), "user-1"),
@@ -122,7 +141,7 @@ class DmServiceTest {
 
     @Test
     void should_reject_send_when_blocked() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
         org.mockito.Mockito.doThrow(new AppException(ErrorCode.BLOCKED))
                 .when(friendService).assertCanMessage("user-1", "user-2");
 
@@ -134,7 +153,7 @@ class DmServiceTest {
 
     @Test
     void should_reject_blank_text_message() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
 
         assertError(() -> dmService.sendMessage("conv-1",
                 new SendMessageRequest("TEXT", "   ", null, null, null, null, null), "user-1"),
@@ -144,7 +163,7 @@ class DmServiceTest {
 
     @Test
     void should_reject_image_without_media() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
 
         assertError(() -> dmService.sendMessage("conv-1",
                 new SendMessageRequest("IMAGE", null, null, null, null, null, null), "user-1"),
@@ -154,7 +173,7 @@ class DmServiceTest {
 
     @Test
     void should_send_image_and_store_media_payload() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
         when(userMapper.selectById("user-1")).thenReturn(user("user-1", "sender", "发送者"));
         when(messageMapper.insert(any(DmMessage.class))).thenReturn(1);
         stubUpdateLastMessage();
@@ -174,7 +193,7 @@ class DmServiceTest {
 
     @Test
     void should_build_post_share_payload_for_receiver() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
         when(userMapper.selectById("user-1")).thenReturn(user("user-1", "sender", "发送者"));
         when(messageMapper.insert(any(DmMessage.class))).thenReturn(1);
         stubUpdateLastMessage();
@@ -203,7 +222,7 @@ class DmServiceTest {
 
     @Test
     void should_reject_share_when_receiver_cannot_view_channel() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
         when(postService.requirePublishedPost("post-1")).thenReturn(post());
         when(channelAccessService.requireVisibleChannel("ch-1", "user-1")).thenReturn(channel());
         when(channelAccessService.requireVisibleChannel("ch-1", "user-2"))
@@ -217,7 +236,7 @@ class DmServiceTest {
 
     @Test
     void should_mark_read_and_push_read_receipt() {
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation());
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation());
         when(messageMapper.markRead(eq("conv-1"), eq("user-1"), any(LocalDateTime.class))).thenReturn(3);
         when(conversationMapper.resetUnread(eq("conv-1"), eq("user-1"), any(LocalDateTime.class))).thenReturn(1);
 
@@ -282,7 +301,7 @@ class DmServiceTest {
         DmConversation conversation = conversation();
         DmMessage existing = message();
         existing.setClientMessageId("cid-1");
-        when(conversationMapper.selectById("conv-1")).thenReturn(conversation);
+        when(conversationMapper.lockById("conv-1")).thenReturn(conversation);
         when(messageMapper.selectByClientMessageId("conv-1", "user-1", "cid-1")).thenReturn(existing);
         when(userMapper.selectBatchIds(any())).thenReturn(List.of(user("user-1", "sender", "发送者")));
 

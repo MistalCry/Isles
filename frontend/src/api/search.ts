@@ -18,6 +18,8 @@ export interface SearchQuery {
   limit?: number
   scope?: 'global' | 'channel'
   channelId?: string
+  /** 静默请求：不弹全局错误提示（引用候选等内联错误态场景使用） */
+  silent?: boolean
 }
 
 function searchParams(query: SearchQuery, type: 'channel' | 'post') {
@@ -33,12 +35,18 @@ function searchParams(query: SearchQuery, type: 'channel' | 'post') {
 }
 
 export async function searchChannels(query: SearchQuery): Promise<PageResult<ChannelSummary>> {
-  const { data } = await http.get('/search', { params: searchParams(query, 'channel') })
+  const { data } = await http.get('/search', {
+    params: searchParams(query, 'channel'),
+    silent: query.silent,
+  })
   return toPage(extractPage<unknown>(data), searchItemToChannel)
 }
 
 export async function searchPosts(query: SearchQuery): Promise<PageResult<Post>> {
-  const { data } = await http.get('/search', { params: searchParams(query, 'post') })
+  const { data } = await http.get('/search', {
+    params: searchParams(query, 'post'),
+    silent: query.silent,
+  })
   return toPage(extractPage<unknown>(data), searchItemToPost)
 }
 

@@ -59,7 +59,7 @@ watch(
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: linear-gradient(135deg, var(--isles-primary-soft), #d8e8ed);
+  background: linear-gradient(135deg, var(--isles-primary-soft), var(--isles-border));
   color: var(--isles-primary-strong);
   font-weight: 600;
   user-select: none;

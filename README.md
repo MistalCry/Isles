@@ -25,7 +25,7 @@
 | 社交 | 双向好友、拉黑、私信（文本 / 图片 / 帖子分享）、未读、实时推送 |
 | 发现 | 动态流、全站热门、频道推荐（可「换一批」）、搜索（热词 / 联想 / 筛选）、频道内搜索 |
 | AI | 频道问问（流式 / 深度思考 / 图片 / 重新生成 / 编辑重发 / 来源引用）、频道助手（日报 / 周报 / 榜单 / 自动发帖评论点赞 / **被动接话**） |
-| 平台后台 | **运行时平台配置**（22 项，保存即生效）、平台角色与权限点（超管/运营/审核/只读，读写分离）、操作审计、举报处置、内容下架与恢复、用户处罚（封禁/禁言/警告）、**公告发布**、**敏感词库与命中记录**、平台趋势与热词维护、用户 / 频道治理、平台数据、AI 模型配置（含**思考参数模式**） |
+| 平台后台 | **运行时平台配置**（保存后生效）、平台角色与权限点（超管/运营/审核/只读，读写分离）、操作审计、举报处置、内容下架与恢复、用户处罚（封禁/禁言/警告）、**公告发布**、**敏感词库与命中记录**、平台趋势与热词维护、用户 / 频道治理、平台数据、AI 模型配置（含**思考参数模式**） |
 
 ---
 
@@ -52,7 +52,7 @@ cd MySocialChannel2
 
 ### 2. 初始化数据库
 
-**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V8 迁移。
+**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V19 迁移。
 
 ```sql
 CREATE DATABASE my_social_channel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -64,7 +64,7 @@ GRANT ALL PRIVILEGES ON my_social_channel_test.* TO 'isles_app'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-**方式 B**：手工导入结构文件（**不含任何数据**，39 张表）。
+**方式 B**：手工导入结构文件（49 张业务表，含搜索预算锁的初始化行，不含用户数据）。
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE my_social_channel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
@@ -72,7 +72,7 @@ mysql -u root -p my_social_channel < database/schema.sql
 # 表已建好，启动后端时必须关闭 Flyway：SPRING_FLYWAY_ENABLED=false
 ```
 
-> `database/schema.sql` 由 `mysqldump --no-data` 从 V1–V8 全部应用后的库导出，说明见 [database/README.md](database/README.md)。
+> `database/schema.sql` 已与 V1–V19 迁移后的列、索引及键约束核对，说明见 [database/README.md](database/README.md)。
 
 ### 3. 配置环境变量
 
@@ -101,7 +101,7 @@ mvn spring-boot:run
 ```
 
 - 默认端口 `8080`，健康检查：<http://127.0.0.1:8080/actuator/health> 应返回 `{"status":"UP"}`
-- 首次启动会自动执行 Flyway 迁移（V1–V8），并创建上传目录
+- 首次启动会自动执行 Flyway 迁移（V1–V19），并创建上传目录
 - 可用 `SERVER__PORT=8082 mvn spring-boot:run` 换端口
 
 ### 5. 启动前端
@@ -267,7 +267,7 @@ MySocialChannel2/
 ├── CONTRIBUTING.md           # 贡献入口
 ├── isles.bat                 # Windows 一键启动/停止
 ├── database/
-│   ├── schema.sql            # 数据库结构（仅结构，不含数据）
+│   ├── schema.sql            # 数据库结构与搜索锁初始化
 │   └── README.md             # 建库与导入说明
 ├── docs/                     # 全部项目文档（唯一事实来源）
 │   ├── 00-工程开发规范.md … 10-路线图与里程碑.md
@@ -278,7 +278,7 @@ MySocialChannel2/
 │   ├── src/main/java/com/isles/{common,config,auth,user,channel,post,comment,interaction,
 │   │                              feed,search,notification,media,manage,analytics,dm,social,ai,admin,realtime}
 │   └── src/main/resources/
-│       ├── db/migration/     # Flyway V1–V8
+│       ├── db/migration/     # Flyway V1–V19
 │       └── openapi/          # OpenAPI 契约（isles-api.yaml）
 ├── frontend/                 # Vue 3 + TypeScript + Vite 前端
 │   └── src/{api,components,composables,layouts,pages,router,stores,styles,types,utils}
@@ -292,12 +292,13 @@ MySocialChannel2/
 
 | 文档 | 说明 |
 | --- | --- |
+| [质量审查](docs/16-质量审查与优化建议.md) · [需求核对矩阵](docs/17-需求核对矩阵.md) | 缺陷、实测结果、升级注意事项与优化优先级 |
 | [docs/README.md](docs/README.md) | 文档总索引 **← 先看这里** |
 | [工程开发规范](docs/00-工程开发规范.md) | 编码、Git、评审、测试、API、安全、发布规范 |
 | [架构设计](docs/02-架构设计.md) | 系统架构、技术选型、模块划分 |
 | [需求规格](docs/03-需求规格.md) | 功能需求、权限矩阵、验收标准 |
 | [API 设计](docs/05-API设计.md) | 全量接口契约；机器可读：`backend/src/main/resources/openapi/isles-api.yaml` |
-| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与 V1–V8 变更 |
+| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与 V1–V19 变更 |
 | [安全与合规](docs/07-安全与合规.md) | 认证、授权、限流、上传、隐私与 AI 内容规则 |
 | [测试策略](docs/08-测试策略.md) | 分层测试、必测场景与落地情况 |
 | [部署与运维](docs/09-部署与运维.md) | Docker Compose / Nginx / 备份 |

@@ -40,8 +40,9 @@ class AiToolRegistryTest {
         List<AiToolDefinition> globalTools = registry.definitions(false);
 
         assertThat(channelTools).extracting(AiToolDefinition::name)
-                .containsExactly(AiToolRegistry.SEARCH_CHANNEL_POSTS, AiToolRegistry.SEARCH_GLOBAL_POSTS,
+                .containsExactly(AiToolRegistry.SEARCH_CHANNEL_POSTS,
                         AiToolRegistry.GET_POST_DETAIL);
+        assertThat(registry.execute(AiToolRegistry.SEARCH_GLOBAL_POSTS, "{}", "channel").posts()).isEmpty();
         assertThat(globalTools).extracting(AiToolDefinition::name)
                 .containsExactly(AiToolRegistry.SEARCH_GLOBAL_POSTS, AiToolRegistry.GET_POST_DETAIL);
     }
@@ -100,10 +101,13 @@ class AiToolRegistryTest {
 
     @Test
     void should_tolerate_broken_arguments_and_unknown_tool() {
-        when(contextService.retrieve("", null, 5)).thenReturn(List.of());
-
-        // 非法 JSON 按空参数处理，不抛异常
-        assertThat(registry.execute(AiToolRegistry.SEARCH_GLOBAL_POSTS, "not-json", null).posts()).isEmpty();
+        for (String arguments : List.of("not-json", "{}", "{\"query\":[]}", "{\"query\":\" \"}")) {
+            assertThat(registry.execute(AiToolRegistry.SEARCH_GLOBAL_POSTS, arguments, null).content())
+                    .contains("invalid_argument");
+            assertThat(registry.execute(AiToolRegistry.SEARCH_CHANNEL_POSTS, arguments, "c").content())
+                    .contains("invalid_argument");
+        }
+        verify(contextService, org.mockito.Mockito.never()).retrieve(any(), any(), anyInt());
         assertThat(registry.execute("delete_everything", "{}", null).content()).contains("unknown_tool");
     }
 

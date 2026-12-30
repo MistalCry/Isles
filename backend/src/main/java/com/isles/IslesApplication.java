@@ -14,8 +14,6 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
  *
  * <p>Mapper 扫描按 {@link Mapper} 注解过滤（而非逐包枚举），新增业务模块无需改动本文件；
  * 各模块 mapper/row 下的查询行对象不带注解，不会被误注册为 Mapper。
- * 启动时可能出现 MyBatis "Bean already defined" 的 WARN（与启动器自动扫描重叠），
- * 属于幂等跳过，不影响功能。
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan("com.isles")

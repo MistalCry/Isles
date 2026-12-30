@@ -2,11 +2,15 @@ package com.isles.auth.controller;
 
 import com.isles.common.ratelimit.RateLimit;
 import com.isles.common.ratelimit.RateLimitPolicy;
+import com.isles.common.ratelimit.RateLimitService;
+import com.isles.common.security.TokenHasher;
 import com.isles.auth.dto.LoginRequest;
 import com.isles.auth.dto.LoginResponse;
 import com.isles.auth.dto.RefreshResponse;
 import com.isles.auth.dto.RegisterRequest;
 import com.isles.auth.service.AuthService;
+import com.isles.auth.service.JwtService;
+import com.isles.media.security.MediaViewerResolver;
 import com.isles.user.dto.UserResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -39,9 +43,12 @@ public class AuthController {
 
     private static final String REFRESH_COOKIE = "refresh_token";
     private static final String REFRESH_COOKIE_PATH = "/api/v1/auth";
+    private static final String MEDIA_COOKIE_PATH = "/uploads";
     private static final String TOKEN_TYPE = "Bearer";
 
     private final AuthService authService;
+    private final RateLimitService rateLimits;
+    private final JwtService jwtService;
 
     @Value("${app.auth.cookie-secure:false}")
     private boolean cookieSecure;
@@ -51,6 +58,9 @@ public class AuthController {
 
     @Value("${app.auth.refresh-token-days:7}")
     private long refreshTokenDays;
+
+    @Value("${app.media.token-hours:12}")
+    private long mediaTokenHours;
 
     @RateLimit(RateLimitPolicy.REGISTER)
     @PostMapping("/register")
@@ -63,9 +73,12 @@ public class AuthController {
     @PostMapping("/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest,
                                HttpServletResponse httpResponse) {
+        String account = request.username().trim().toLowerCase(java.util.Locale.ROOT);
+        rateLimits.check(RateLimitPolicy.LOGIN_ACCOUNT, "account:" + TokenHasher.sha256Hex(account));
         AuthService.LoginResult result = authService.login(request, httpRequest.getHeader(HttpHeaders.USER_AGENT),
                 httpRequest.getRemoteAddr());
         writeRefreshCookie(httpResponse, result.refreshToken(), Duration.ofDays(refreshTokenDays));
+        writeMediaCookie(httpResponse, result.user().id(), Duration.ofHours(mediaTokenHours));
         return new LoginResponse(result.accessToken(), TOKEN_TYPE, result.expiresInSeconds(), result.user());
     }
 
@@ -75,6 +88,7 @@ public class AuthController {
         AuthService.RefreshResult result = authService.refresh(rawRefreshToken,
                 httpRequest.getHeader(HttpHeaders.USER_AGENT), httpRequest.getRemoteAddr());
         writeRefreshCookie(httpResponse, result.refreshToken(), Duration.ofDays(refreshTokenDays));
+        writeMediaCookie(httpResponse, jwtService.parseUserId(result.accessToken()), Duration.ofHours(mediaTokenHours));
         return new RefreshResponse(result.accessToken(), TOKEN_TYPE, result.expiresInSeconds());
     }
 
@@ -84,6 +98,7 @@ public class AuthController {
                        HttpServletResponse httpResponse) {
         authService.logout(rawRefreshToken);
         writeRefreshCookie(httpResponse, "", Duration.ZERO);
+        writeMediaCookie(httpResponse, "", Duration.ZERO);
     }
 
     @GetMapping("/me")
@@ -97,6 +112,19 @@ public class AuthController {
                 .secure(cookieSecure)
                 .sameSite(cookieSameSite)
                 .path(REFRESH_COOKIE_PATH)
+                .maxAge(maxAge)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void writeMediaCookie(HttpServletResponse response, String value, Duration maxAge) {
+        String token = maxAge.isZero() || value == null || value.isBlank()
+                ? "" : jwtService.generateMediaToken(value);
+        ResponseCookie cookie = ResponseCookie.from(MediaViewerResolver.MEDIA_COOKIE, token)
+                .httpOnly(true)
+                .secure(cookieSecure)
+                .sameSite(cookieSameSite)
+                .path(MEDIA_COOKIE_PATH)
                 .maxAge(maxAge)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());

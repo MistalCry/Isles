@@ -94,6 +94,22 @@ public class AiModelConfigService {
                 .toList();
     }
 
+    /** 仅使用管理员指定的已启用视觉兜底，不向任意模型转发图片。 */
+    public AiModelConfig visionFallback(AiModelConfig current) {
+        if (Boolean.TRUE.equals(current.getIsVisionDefault())) return null;
+        AiModelConfig fallback = modelConfigMapper.selectOne(Wrappers.<AiModelConfig>lambdaQuery()
+                .eq(AiModelConfig::getEnabled, true)
+                .eq(AiModelConfig::getVisionEnabled, true)
+                .eq(AiModelConfig::getIsVisionDefault, true));
+        return fallback != null && !fallback.getId().equals(current.getId()) ? fallback : null;
+    }
+
+    public AiModelConfig routeImages(AiModelConfig selected, boolean hasImages) {
+        if (!hasImages || Boolean.TRUE.equals(selected.getVisionEnabled())) return selected;
+        AiModelConfig fallback = visionFallback(selected);
+        return fallback == null ? selected : fallback;
+    }
+
     public AiModelConfig requireById(String id) {
         AiModelConfig config = id == null ? null : modelConfigMapper.selectById(id);
         if (config == null) {
@@ -295,6 +311,40 @@ public class AiModelConfigService {
         config.setName(request.name().trim());
         config.setBaseUrl(request.baseUrl().trim());
         config.setModel(request.model().trim());
+        boolean canRoute = request.enabled() && request.visionEnabled();
+        if (Boolean.TRUE.equals(request.isVisionDefault()) && !canRoute) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "视觉兜底必须启用且支持图片");
+        }
+        boolean visionDefault = canRoute && Boolean.TRUE.equals(request.isVisionDefault() == null
+                ? config.getIsVisionDefault() : request.isVisionDefault());
+        if (visionDefault) {
+            modelConfigMapper.update(null, Wrappers.<AiModelConfig>lambdaUpdate()
+                    .set(AiModelConfig::getIsVisionDefault, false)
+                    .eq(AiModelConfig::getIsVisionDefault, true)
+                    .ne(AiModelConfig::getId, config.getId()));
+        }
+        config.setIsVisionDefault(visionDefault);
+        boolean nativeSearch = Boolean.TRUE.equals(request.nativeSearch() == null
+                ? config.getNativeSearch() : request.nativeSearch());
+        if (nativeSearch && !com.isles.agent.search.BailianSearch.supports(config.getBaseUrl())) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "原生搜索需要百炼北京接入点");
+        }
+        boolean usable = nativeSearch && request.enabled();
+        if (!usable && Boolean.TRUE.equals(request.isSearchDefault())) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "默认搜索模型必须启用并支持原生搜索");
+        }
+        boolean searchDefault = usable && Boolean.TRUE.equals(request.isSearchDefault() == null
+                ? config.getIsSearchDefault() : request.isSearchDefault());
+        if (searchDefault) {
+            modelConfigMapper.update(null, Wrappers.<AiModelConfig>lambdaUpdate()
+                    .set(AiModelConfig::getIsSearchDefault, false)
+                    .eq(AiModelConfig::getIsSearchDefault, true)
+                    .ne(AiModelConfig::getId, config.getId()));
+        }
+        config.setNativeSearch(nativeSearch);
+        config.setIsSearchDefault(searchDefault);
+        if (request.searchStrategy() != null) config.setSearchStrategy(request.searchStrategy());
+        if (config.getSearchStrategy() == null) config.setSearchStrategy("turbo");
         config.setVisionEnabled(request.visionEnabled());
         config.setReasoningEnabled(request.reasoningEnabled());
         config.setThinkingMode(request.thinkingMode() == null || request.thinkingMode().isBlank()
@@ -306,7 +356,7 @@ public class AiModelConfigService {
         config.setTimeoutSeconds(request.timeoutSeconds() == null
                 ? properties.defaultTimeoutSeconds()
                 : request.timeoutSeconds());
-        config.setMaxTokens(request.maxTokens() == null ? 2048 : request.maxTokens());
+        config.setMaxTokens(request.maxTokens() == null ? 8192 : request.maxTokens());
         String apiKey = request.apiKey();
         if (apiKey != null && !apiKey.isBlank() && !MASKED_API_KEY.equals(apiKey)) {
             config.setApiKey(apiKeyCipher.encrypt(apiKey));
@@ -335,7 +385,9 @@ public class AiModelConfigService {
                 config.getApiKey() != null && !config.getApiKey().isBlank(),
                 masked,
                 ClockTimes.toInstant(config.getCreatedAt()),
-                Boolean.TRUE.equals(config.getToolCallEnabled()));
+                Boolean.TRUE.equals(config.getToolCallEnabled()), Boolean.TRUE.equals(config.getIsVisionDefault()),
+                Boolean.TRUE.equals(config.getNativeSearch()), Boolean.TRUE.equals(config.getIsSearchDefault()),
+                config.getSearchStrategy());
     }
 
     private String maskApiKey(String apiKey, Boolean encrypted) {

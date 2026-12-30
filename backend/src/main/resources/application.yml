@@ -115,6 +115,12 @@ app:
     api-key-secret: ${AI_API_KEY_SECRET:}
     # 单次请求携带文本上限（字符，粗略 token 控制）
     max-context-chars: 8000
+  media:
+    # 媒体 Cookie 只用于 /uploads 读取；过期后由刷新登录态续期。
+    token-hours: ${MEDIA_TOKEN_HOURS:12}
+  realtime:
+    # 断线补拉事件保留时长；超过后旧游标返回 expired，客户端改走全量刷新。
+    event-retention-hours: ${REALTIME_EVENT_RETENTION_HOURS:168}
 
 logging:
   level:

@@ -40,6 +40,16 @@ class CorsConfigTest {
     }
 
     @Test
+    void productionRejectsCredentialedWildcardsAndEmptyOrigins() {
+        for (String origins : new String[]{"*", "https://*.example.com", " ", ","}) {
+            SecurityConfig config = new SecurityConfig(
+                    mock(JwtAuthenticationFilter.class), mock(JsonErrorWriter.class), origins);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> config.validateOrigins(true))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
     void should_reject_foreign_origin() {
         CorsConfiguration configuration = corsConfig("http://localhost:5173,http://127.0.0.1:5173");
 

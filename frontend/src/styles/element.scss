@@ -45,12 +45,80 @@
   --el-overlay-color-lighter: rgba(16, 32, 41, 0.4);
 }
 
+/* 深色主题：覆盖 Element Plus 的浅色阶变量；基础色继续引用 tokens.css 的语义变量 */
+html.dark:root {
+  --el-color-primary-light-3: #7fd2df;
+  --el-color-primary-light-5: #4f9dad;
+  --el-color-primary-light-7: #2e5e68;
+  --el-color-primary-light-8: #244a53;
+  --el-color-primary-light-9: var(--isles-primary-soft);
+  --el-color-primary-dark-2: var(--isles-primary-strong);
+
+  --el-color-success-light-3: #72d6a4;
+  --el-color-success-light-5: #3f9d70;
+  --el-color-success-light-7: #2a5c45;
+  --el-color-success-light-8: #1f4634;
+  --el-color-success-light-9: var(--isles-success-soft);
+  --el-color-success-dark-2: #8fe3ba;
+
+  --el-color-warning-light-3: #f0c47a;
+  --el-color-warning-light-5: #b08a45;
+  --el-color-warning-light-7: #6b4f22;
+  --el-color-warning-light-8: #4f3a19;
+  --el-color-warning-light-9: var(--isles-warning-soft);
+  --el-color-warning-dark-2: #f4d08e;
+
+  --el-color-danger-light-3: #f4a3a3;
+  --el-color-danger-light-5: #b96464;
+  --el-color-danger-light-7: #6b2f2f;
+  --el-color-danger-light-8: #4f2323;
+  --el-color-danger-light-9: var(--isles-danger-soft);
+  --el-color-danger-dark-2: #f7b8b8;
+  --el-color-error-light-3: #f4a3a3;
+  --el-color-error-light-5: #b96464;
+  --el-color-error-light-7: #6b2f2f;
+  --el-color-error-light-8: #4f2323;
+  --el-color-error-light-9: var(--isles-danger-soft);
+  --el-color-error-dark-2: #f7b8b8;
+
+  --el-mask-color: var(--isles-mask);
+  --el-overlay-color-lighter: rgba(0, 0, 0, 0.6);
+}
+
 .el-button {
   font-weight: 500;
 }
 
 .el-button--primary {
   --el-button-text-color: var(--isles-text-inverse);
+}
+
+/* 深色下实心按钮统一用深色文字，避免浅色语义底 + 白字对比度不足 */
+html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed),
+html.dark .el-button--success:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed),
+html.dark .el-button--warning:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed),
+html.dark .el-button--danger:not(.is-plain):not(.is-text):not(.is-link):not(.is-dashed) {
+  --el-button-text-color: var(--isles-text-inverse);
+  --el-button-hover-text-color: var(--isles-text-inverse);
+  --el-button-active-text-color: var(--isles-text-inverse);
+  --el-button-disabled-text-color: var(--isles-text-muted);
+  --el-button-disabled-bg-color: var(--isles-surface-muted);
+  --el-button-disabled-border-color: var(--isles-border);
+}
+
+/* 选中态单选框/复选按钮/分页页码：浅青底配深色字 */
+html.dark .el-radio-button {
+  --el-radio-button-checked-text-color: var(--isles-text-inverse);
+}
+
+html.dark .el-checkbox-button {
+  --el-checkbox-button-checked-text-color: var(--isles-text-inverse);
+}
+
+html.dark .el-pagination.is-background .el-pager li.is-active,
+html.dark .el-pagination.is-background .btn-prev.is-active,
+html.dark .el-pagination.is-background .btn-next.is-active {
+  color: var(--isles-text-inverse);
 }
 
 .el-tag {

@@ -143,6 +143,21 @@ async function main() {
     const search = await call('GET', '/search?q=E2E', { auth: false })
     assert(Array.isArray(search.data.items), '搜索应返回 items')
     assert(search.data.items.some((item) => item.id === postId), '搜索结果应命中刚发的帖子')
+    const rows = data => Array.isArray(data) ? data : data.items
+    const channels = await call('GET', '/search?type=channel&q=' + encodeURIComponent(publicChannel.name))
+    const mine = await call('GET', '/channels/mine')
+    const detail = await call('GET', '/channels/' + publicChannel.id)
+    for (const channel of [detail.data, ...[channels, mine].map(result =>
+      rows(result.data).find(item => item.id === publicChannel.id))]) {
+      assert(channel?.postCount === 1, '搜索、详情和我的频道应各显示 1 个帖子')
+    }
+    const feed = await call('GET', '/feed?sort=latest')
+    const results = [search, feed].map(result => rows(result.data).find(item => item.id === postId))
+    for (const item of results) {
+      assert(item?.commentCount === 1 && item.viewCount >= 1, '搜索和动态浏览数应覆盖评论参与人数')
+      assert(Number.isInteger(item.recordedViewCount), '应同时返回原始浏览计数')
+    }
+    assert(results[0].viewCount === results[1].viewCount, '同一帖的搜索和动态计数应一致')
     const hot = await call('GET', '/hot?limit=5', { auth: false })
     assert(Array.isArray(hot.data.items), '热门应返回 items')
     const suggest = await call('GET', '/search/suggest?q=E2E')
@@ -237,6 +252,10 @@ async function main() {
     assert(Array.isArray(content.data.boardDistribution), '内容分析应包含板块分布')
     const members = await call('GET', `/channels/${publicChannel.id}/stats/members?days=7`)
     assert(Array.isArray(members.data.roleDistribution), '成员分析应包含身份组分布')
+    assert(members.data.retention?.day1Eligible === 0 && members.data.retention.day7Returned === 0,
+      '今日新建频道不应将未到观察期的成员计入留存')
+    assert(members.data.assistant?.completed === 0 && members.data.assistant.posts === 0,
+      '没有助手活动的频道应返回零计数')
 
     const logs = await call('GET', `/channels/${publicChannel.id}/audit-logs?page=1&size=20`)
     assert(Array.isArray(logs.data.items) && logs.data.total >= 1, '管理日志应有记录')

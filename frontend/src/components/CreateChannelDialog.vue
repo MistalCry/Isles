@@ -2,14 +2,11 @@
 import { useI18n } from 'vue-i18n'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { Picture } from '@element-plus/icons-vue'
-import { mediaApi } from '@/api'
+import ImageCropUpload from './media/ImageCropUpload.vue'
 import { resolveErrorMessage } from '@/api/client'
 import { useChannelStore } from '@/stores/channel'
 import { validateChannelDescription, validateChannelName } from '@/utils/validators'
-import { IMAGE_ACCEPT } from '@/constants/app'
 import type { Channel, ChannelType, ChannelVisibility } from '@/types/models'
-import UserAvatar from './UserAvatar.vue'
 
 const { t } = useI18n()
 
@@ -27,7 +24,6 @@ const visible = computed({
 })
 
 const formRef = ref<FormInstance>()
-const fileInputRef = ref<HTMLInputElement>()
 const submitting = ref(false)
 const uploading = ref(false)
 const errorMessage = ref<string | null>(null)
@@ -79,34 +75,8 @@ watch(visible, (open) => {
   if (!open) resetForm()
 })
 
-function triggerFilePicker(): void {
-  fileInputRef.value?.click()
-}
-
-async function handleAvatarChange(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  const invalid = mediaApi.validateMediaFile(file)
-  if (invalid) {
-    ElMessage.warning(invalid)
-    return
-  }
-  uploading.value = true
-  try {
-    const media = await mediaApi.uploadMedia(file)
-    form.avatarUrl = media.url
-    ElMessage.success(t('channel.create.avatarUploaded'))
-  } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, t('channel.create.avatarFailed')))
-  } finally {
-    uploading.value = false
-  }
-}
-
 async function handleSubmit(): Promise<void> {
-  if (!formRef.value) return
+  if (!formRef.value || uploading.value || submitting.value) return
   const valid = await formRef.value.validate().catch(() => false)
   if (!valid) return
   submitting.value = true
@@ -143,20 +113,18 @@ async function handleSubmit(): Promise<void> {
 
     <el-form ref="formRef" :model="form" :rules="rules" label-position="top" @submit.prevent>
       <div class="create-channel__avatar">
-        <UserAvatar :src="form.avatarUrl" :name="form.name || t('channel.create.island')" :size="64" square />
-        <div class="create-channel__avatar-actions">
-          <el-button size="small" :icon="Picture" :loading="uploading" @click="triggerFilePicker">
-            {{ t('channel.create.avatarUpload') }}
-          </el-button>
-          <span class="muted">{{ t('channel.create.avatarHint') }}</span>
-        </div>
-        <input
-          ref="fileInputRef"
-          type="file"
-          :accept="IMAGE_ACCEPT"
-          class="visually-hidden"
-          :aria-label="t('channel.avatarPick')"
-          @change="handleAvatarChange"
+        <ImageCropUpload
+          :model-value="form.avatarUrl"
+          :aspect-ratio="1"
+          :allow-original="false"
+          :max-output-width="1024"
+          :box-width="220"
+          :preview-width="88"
+          :label="t('channel.create.avatarUpload')"
+          :hint="t('media.crop.squareHint')"
+          :disabled="submitting"
+          @update:model-value="form.avatarUrl = $event ?? ''"
+          @busy="uploading = $event"
         />
       </div>
 
@@ -194,7 +162,7 @@ async function handleSubmit(): Promise<void> {
 
     <template #footer>
       <el-button @click="visible = false">{{ t('common.cancel') }}</el-button>
-      <el-button type="primary" :loading="submitting" @click="handleSubmit">{{ t('manage.nav.createChannel') }}</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="uploading" @click="handleSubmit">{{ t('manage.nav.createChannel') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -209,13 +177,6 @@ async function handleSubmit(): Promise<void> {
   gap: var(--isles-space-3);
   align-items: center;
   margin-bottom: var(--isles-space-4);
-}
-
-.create-channel__avatar-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--isles-font-xs);
 }
 
 .create-channel__select {

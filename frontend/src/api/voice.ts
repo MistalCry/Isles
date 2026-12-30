@@ -112,6 +112,10 @@ export async function joinVoiceRoom(roomId: string): Promise<VoiceRoom | null> {
   return toVoiceRoom(data)
 }
 
+export async function leaveVoiceRoom(roomId: string): Promise<void> {
+  await http.delete(`/voice-rooms/${encodeURIComponent(roomId)}/join`, { silent: true })
+}
+
 export async function takeVoiceSeat(roomId: string, seatIndex: number): Promise<VoiceRoom | null> {
   const { data } = await http.post(`/voice-rooms/${encodeURIComponent(roomId)}/seats`, { seatIndex })
   return toVoiceRoom(data)

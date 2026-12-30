@@ -50,6 +50,10 @@ public class Post {
     private String status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+    /** 作者最近一次实际编辑时间（V22）；置顶/加精/计数更新不会改动此列。 */
+    private LocalDateTime editedAt;
+    /** 作者内容版本号（V22）：编辑时乐观并发校验，避免覆盖人工编辑。 */
+    private Integer contentVersion;
     private LocalDateTime deletedAt;
 
     public enum ContentFormat {

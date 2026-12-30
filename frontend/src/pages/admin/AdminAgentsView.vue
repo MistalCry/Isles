@@ -17,6 +17,7 @@ import {
   deleteAdminAgent,
   getAgentSwitches,
   isRequestTimeout,
+  listAdminAgentFollowUps,
   listAdminAgentRuns,
   listAdminAgents,
   pauseAdminAgent,
@@ -24,6 +25,7 @@ import {
   runAdminAgentNow,
   updateAdminAgent,
   type AgentPage,
+  type AgentFollowTask,
   type AgentProfile,
   type AgentRun,
   type AgentStatus,
@@ -48,6 +50,8 @@ const size = ref(20)
 
 /** 平台总开关 agent.enabled（后台配置项，缺省视为关闭） */
 const globalEnabled = ref<boolean | null>(null)
+/** 事件跟进全局开关（/admin/agents/switches.followUpEnabled）；null = 后端未返回，不擅自推断 */
+const followUpEnabled = ref<boolean | null>(null)
 const dailyPostLimit = ref(0)
 const dailyTokenBudget = ref(0)
 const busyId = ref<string | null>(null)
@@ -62,7 +66,7 @@ const searchProvider = ref<string | null>(null)
 const searchBaseUrl = ref<string | null>(null)
 const searchLoaded = ref(false)
 
-const SEARCH_PROVIDER_LABELS: Record<string, string> = { SEARXNG: 'SearXNG', TAVILY: 'Tavily' }
+const SEARCH_PROVIDER_LABELS: Record<string, string> = { AUTO: 'Bailian + SearXNG', SEARXNG: 'SearXNG' }
 
 const searchState = computed(() => {
   if (!searchLoaded.value) {
@@ -103,6 +107,7 @@ const form = ref({
   tone: 'casual' as AgentTone,
   interests: [] as string[],
   activeHours: [] as Array<[number, number]>,
+  timezone: 'UTC',
   postsPerDay: 2,
   commentsPerDay: 8,
   channels: [] as string[],
@@ -126,6 +131,25 @@ const runsAgent = ref<AgentUser | null>(null)
 const runs = ref<AgentRun[]>([])
 const runsLoading = ref(false)
 const runsError = ref<string | null>(null)
+
+const followsOpen = ref(false)
+const followsAgent = ref<AgentUser | null>(null)
+const follows = ref<AgentFollowTask[]>([])
+const followsLoading = ref(false)
+const followsError = ref<string | null>(null)
+
+/** 常用 IANA 时区；后端支持任意合法 IANA 值，下拉可创建自定义项 */
+const TIMEZONE_OPTIONS = [
+  'UTC',
+  'Asia/Shanghai',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Europe/London',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Los_Angeles',
+  'Australia/Sydney',
+]
 
 /** 工具名 → i18n key（docs/12 §4）；未知工具名原样展示 */
 const TOOL_KEYS: Record<string, string> = {
@@ -206,6 +230,83 @@ function lastRunType(status?: string | null): 'success' | 'warning' | 'danger' |
   return 'info'
 }
 
+function agentTimezone(agent: AgentUser): string {
+  return agent.profile.timezone?.trim() || 'UTC'
+}
+
+function hourText(hour: number): string {
+  const safe = Number.isFinite(hour) ? Math.min(24, Math.max(0, Math.round(hour))) : 0
+  return `${String(safe).padStart(2, '0')}:00`
+}
+
+/** 列表里直接展示活跃时段与 AI 时区，避免误读成 UTC */
+function activeHoursSummary(agent: AgentUser): string {
+  const timezone = agentTimezone(agent)
+  const ranges = agent.profile.activeHours ?? []
+  if (ranges.length === 0) return t('admin.agents.activeHoursAllDay', { timezone })
+  const text = ranges.map(([start, end]) => `${hourText(start)}–${hourText(end)}`).join(', ')
+  return t('admin.agents.activeHoursSummary', { ranges: text, timezone })
+}
+
+const timezoneOptions = computed(() => {
+  const current = form.value.timezone?.trim()
+  return current && !TIMEZONE_OPTIONS.includes(current) ? [...TIMEZONE_OPTIONS, current] : TIMEZONE_OPTIONS
+})
+
+function followStatusLabel(status: string): string {
+  const value = String(status ?? '').toUpperCase()
+  if (value === 'TRACKING') return t('admin.agents.followStatusTracking')
+  if (value === 'COMPLETED') return t('admin.agents.followStatusCompleted')
+  if (value === 'CANCELLED') return t('admin.agents.followStatusCancelled')
+  return value || '—'
+}
+
+function followStatusType(status: string): 'success' | 'warning' | 'info' {
+  const value = String(status ?? '').toUpperCase()
+  if (value === 'COMPLETED') return 'success'
+  if (value === 'CANCELLED') return 'info'
+  return 'warning'
+}
+
+function followHorizonLabel(horizon: string): string {
+  const value = String(horizon ?? '').toUpperCase()
+  if (value === 'LONG') return t('admin.agents.followHorizonLong')
+  if (value === 'NORMAL') return t('admin.agents.followHorizonNormal')
+  return value || '—'
+}
+
+function checkOutcomeLabel(outcome: string): string {
+  const value = String(outcome ?? '').toUpperCase()
+  switch (value) {
+    case 'NO_CHANGE':
+      return t('admin.agents.followOutcomeNoChange')
+    case 'PROGRESS':
+      return t('admin.agents.followOutcomeProgress')
+    case 'TERMINAL':
+      return t('admin.agents.followOutcomeTerminal')
+    case 'UNVERIFIED':
+      return t('admin.agents.followOutcomeUnverified')
+    case 'FAILED':
+      return t('admin.agents.followOutcomeFailed')
+    case 'SKIPPED':
+      return t('admin.agents.followOutcomeSkipped')
+    case 'CANCELLED':
+      return t('admin.agents.followOutcomeCancelled')
+    default:
+      return value || '—'
+  }
+}
+
+function postKindLabel(kind: string): string {
+  return String(kind ?? '').toUpperCase() === 'FOLLOW_UP'
+    ? t('admin.agents.followFollowPost')
+    : t('admin.agents.followRootPost')
+}
+
+function followTaskTitle(task: AgentFollowTask): string {
+  return task.title?.trim() || task.searchTopic?.trim() || t('post.references.untitled')
+}
+
 async function loadGlobalSwitch(): Promise<void> {
   // 优先用专用开关接口（顺带拿到每日上限），失败再退回配置项
   const switches = await getAgentSwitches()
@@ -213,9 +314,14 @@ async function loadGlobalSwitch(): Promise<void> {
     globalEnabled.value = switches.enabled
     dailyPostLimit.value = switches.dailyPostLimit
     dailyTokenBudget.value = switches.dailyTokenBudget
+    followUpEnabled.value =
+      switches.followUpEnabled === undefined || switches.followUpEnabled === null
+        ? null
+        : Boolean(switches.followUpEnabled)
     return
   }
   globalEnabled.value = null
+  followUpEnabled.value = null
 }
 
 /** 联网搜索开关读配置中心（需要 CONFIG_READ；读不到就显示「状态未知」） */
@@ -347,10 +453,11 @@ async function openEdit(agent: AgentUser): Promise<void> {
     tone: agent.profile.tone,
     interests: [...agent.profile.interests],
     activeHours: agent.profile.activeHours.map((range) => [...range] as [number, number]),
+    timezone: agentTimezone(agent),
     postsPerDay: agent.profile.postsPerDay,
     commentsPerDay: agent.profile.commentsPerDay,
     channels: [...agent.profile.channels],
-    toolsEnabled: [...agent.profile.toolsEnabled],
+    toolsEnabled: agent.profile.toolsEnabled.filter((name) => TOOLS.includes(name)),
   }
   formError.value = null
   editOpen.value = true
@@ -383,10 +490,11 @@ async function saveProfile(): Promise<void> {
     interests: form.value.interests.map((item) => item.trim()).filter(Boolean),
     tone: form.value.tone,
     activeHours: form.value.activeHours,
+    timezone: form.value.timezone.trim() || 'UTC',
     postsPerDay: form.value.postsPerDay,
     commentsPerDay: form.value.commentsPerDay,
     channels: form.value.channels,
-    toolsEnabled: form.value.toolsEnabled,
+    toolsEnabled: form.value.toolsEnabled.length ? form.value.toolsEnabled : ['none'],
   }
   try {
     // 模型没改过就不下发（undefined 语义），改了才把「跟随默认」转成 null
@@ -521,6 +629,25 @@ async function openRuns(agent: AgentUser): Promise<void> {
   }
 }
 
+async function openFollowUps(agent: AgentUser): Promise<void> {
+  followsAgent.value = agent
+  follows.value = []
+  followsError.value = null
+  followsOpen.value = true
+  followsLoading.value = true
+  try {
+    // 跟进子资源接口认 userId，不是人设 id
+    const result = await listAdminAgentFollowUps(agent.userId)
+    if (followsAgent.value?.userId !== agent.userId) return
+    follows.value = result.items
+  } catch (cause) {
+    if (followsAgent.value?.userId !== agent.userId) return
+    followsError.value = resolveErrorMessage(cause, t('admin.agents.followUpsLoadFailed'))
+  } finally {
+    if (followsAgent.value?.userId === agent.userId) followsLoading.value = false
+  }
+}
+
 /** 每条日志的 tool_calls_json 只解析一次（模板里会渲染多次） */
 const toolCallCache = new Map<string, ToolCallView[]>()
 
@@ -603,6 +730,14 @@ onMounted(() => {
         <el-tag v-if="globalEnabled !== null" :type="globalEnabled ? 'success' : 'danger'" effect="plain">
           {{ globalEnabled ? t('admin.agents.globalOn') : t('admin.agents.globalOff') }}
         </el-tag>
+        <el-tag
+          v-if="followUpEnabled !== null && followUpEnabled !== undefined"
+          :type="followUpEnabled ? 'success' : 'info'"
+          effect="plain"
+          :title="t('admin.agents.followUpHint')"
+        >
+          {{ followUpEnabled ? t('admin.agents.followUpOn') : t('admin.agents.followUpOff') }}
+        </el-tag>
         <span v-if="dailyPostLimit > 0" class="muted admin-agents__quota">
           {{ t('admin.agents.quota', { posts: dailyPostLimit, tokens: dailyTokenBudget }) }}
         </span>
@@ -658,6 +793,7 @@ onMounted(() => {
                 {{ toneLabel(row.profile.tone) }} ·
                 {{ t('admin.agents.limitsShort', { posts: row.profile.postsPerDay, comments: row.profile.commentsPerDay }) }}
               </p>
+              <p class="cell-sub">{{ activeHoursSummary(row as AgentUser) }}</p>
             </template>
           </el-table-column>
           <el-table-column :label="t('admin.agents.columnModel')" width="150">
@@ -697,8 +833,9 @@ onMounted(() => {
               <p class="cell-sub">{{ t('admin.agents.runsCount', { n: row.runCount }) }}</p>
             </template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="240" align="right" fixed="right">
+          <el-table-column :label="t('common.actions')" width="320" align="right" fixed="right">
             <template #default="{ row }">
+              <el-button text size="small" @click="openFollowUps(row as AgentUser)">{{ t('admin.agents.followUps') }}</el-button>
               <el-button text size="small" @click="openRuns(row as AgentUser)">{{ t('admin.agents.logs') }}</el-button>
               <el-button v-if="canManage" text size="small" @click="openEdit(row as AgentUser)">{{ t('common.edit') }}</el-button>
               <el-button
@@ -828,6 +965,19 @@ onMounted(() => {
             <el-radio value="dry">{{ t('admin.agents.toneDry') }}</el-radio>
           </el-radio-group>
         </el-form-item>
+        <el-form-item :label="t('admin.agents.timezone')">
+          <el-select
+            v-model="form.timezone"
+            filterable
+            allow-create
+            default-first-option
+            :placeholder="t('admin.agents.timezonePlaceholder')"
+            class="agent-form__full"
+          >
+            <el-option v-for="zone in timezoneOptions" :key="zone" :label="zone" :value="zone" />
+          </el-select>
+          <p class="agent-form__hint">{{ t('admin.agents.timezoneHint') }}</p>
+        </el-form-item>
         <el-form-item :label="t('admin.agents.activeHours')">
           <div class="agent-hours">
             <div v-for="(range, index) in form.activeHours" :key="index" class="agent-hours__row">
@@ -838,7 +988,7 @@ onMounted(() => {
               <el-button text type="danger" size="small" @click="removeHourRange(index)">{{ t('common.delete') }}</el-button>
             </div>
             <el-button text type="primary" size="small" @click="addHourRange">{{ t('admin.agents.addHourRange') }}</el-button>
-            <p class="agent-form__hint">{{ t('admin.agents.activeHoursHint') }}</p>
+            <p class="agent-form__hint">{{ t('admin.agents.activeHoursHint', { timezone: form.timezone || 'UTC' }) }}</p>
           </div>
         </el-form-item>
         <el-form-item :label="t('admin.agents.limits')">
@@ -963,6 +1113,122 @@ onMounted(() => {
         </li>
       </ul>
     </el-drawer>
+
+    <!-- 事件跟进（只读）：任务状态、进展、来源与最近检查 -->
+    <el-drawer
+      v-model="followsOpen"
+      :title="t('admin.agents.followUpsTitle', { name: followsAgent?.displayName ?? '' })"
+      size="620px"
+    >
+      <LoadingState v-if="followsLoading" :rows="4" />
+      <ErrorState
+        v-else-if="followsError"
+        :message="followsError"
+        @retry="followsAgent && openFollowUps(followsAgent)"
+      />
+      <EmptyState
+        v-else-if="follows.length === 0"
+        :title="t('admin.agents.followUpsEmpty')"
+        :description="t('admin.agents.followUpsEmptyHint')"
+      />
+      <ul v-else class="agent-follows">
+        <li v-for="task in follows" :key="task.id" class="agent-follow">
+          <header class="agent-follow__head">
+            <el-tag size="small" :type="followStatusType(task.status)" effect="plain">
+              {{ followStatusLabel(task.status) }}
+            </el-tag>
+            <strong class="agent-follow__title">{{ followTaskTitle(task) }}</strong>
+            <el-tag size="small" type="info" effect="plain">{{ followHorizonLabel(task.horizon) }}</el-tag>
+          </header>
+
+          <p class="agent-follow__meta">
+            <span>{{ t('admin.agents.followProgress', { n: task.progressCount }) }}</span>
+            <span v-if="task.lastProgressAt">
+              {{ t('admin.agents.followLastProgress', { time: formatDateTime(task.lastProgressAt) }) }}
+            </span>
+            <span v-if="task.expiresAt">
+              {{ t('admin.agents.followExpiresAt', { time: formatDateTime(task.expiresAt) }) }}
+            </span>
+          </p>
+
+          <p v-if="task.searchTopic" class="agent-follow__topic">
+            {{ t('admin.agents.followTopic', { topic: task.searchTopic }) }}
+          </p>
+          <p class="agent-follow__meta">
+            <span v-if="task.lastCheckedAt">
+              {{ t('admin.agents.followLastCheckedAt', { time: formatDateTime(task.lastCheckedAt) }) }}
+            </span>
+            <span v-if="task.nextCheckAt">
+              {{ t('admin.agents.followNextCheckAt', { time: formatDateTime(task.nextCheckAt) }) }}
+            </span>
+            <span v-if="task.lastCheckOutcome">
+              {{ checkOutcomeLabel(task.lastCheckOutcome) }}
+            </span>
+          </p>
+          <p v-if="task.lastCheckError" class="agent-follow__error">{{ task.lastCheckError }}</p>
+
+          <section v-if="task.posts.length > 0" class="agent-follow__section">
+            <h5 class="agent-follow__section-title">{{ t('admin.agents.followPosts') }}</h5>
+            <ul class="agent-follow__posts">
+              <li v-for="link in task.posts" :key="`${link.postId}-${link.kind}`">
+                <el-tag size="small" effect="plain" :type="link.kind === 'FOLLOW_UP' ? 'success' : 'info'">
+                  {{ postKindLabel(link.kind) }}
+                </el-tag>
+                <RouterLink :to="{ name: 'post', params: { id: link.postId } }" class="link">
+                  {{ t('admin.agents.followViewPost') }}
+                </RouterLink>
+                <span v-if="link.createdAt" class="muted">{{ formatDateTime(link.createdAt) }}</span>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="task.sources.length > 0" class="agent-follow__section">
+            <h5 class="agent-follow__section-title">{{ t('admin.agents.followSources', { n: task.sources.length }) }}</h5>
+            <ul class="agent-follow__sources">
+              <li v-for="(source, index) in task.sources" :key="`${source.url}-${index}`">
+                <a :href="source.url" target="_blank" rel="noopener noreferrer" class="link">
+                  {{ source.title || source.url }}
+                </a>
+                <span class="muted">
+                  {{
+                    [source.publisher, t('admin.agents.followSourceUsed', { n: source.usedCount })]
+                      .filter(Boolean)
+                      .join(' · ')
+                  }}
+                </span>
+              </li>
+            </ul>
+          </section>
+
+          <section v-if="task.recentChecks.length > 0" class="agent-follow__section">
+            <h5 class="agent-follow__section-title">{{ t('admin.agents.followChecks', { n: task.recentChecks.length }) }}</h5>
+            <ul class="agent-follow__checks">
+              <li v-for="check in task.recentChecks" :key="check.id">
+                <div class="agent-follow__check-head">
+                  <el-tag size="small" effect="plain">{{ checkOutcomeLabel(check.outcome) }}</el-tag>
+                  <span class="muted">{{ formatDateTime(check.checkedAt) }}</span>
+                  <span v-if="check.localDate" class="muted">
+                    {{ t('admin.agents.followLocalDate', { date: check.localDate }) }}
+                  </span>
+                  <span v-if="check.tokensIn || check.tokensOut" class="muted">
+                    {{ t('admin.agents.tokens', { in: check.tokensIn, out: check.tokensOut }) }}
+                  </span>
+                  <RouterLink
+                    v-if="check.followPostId"
+                    :to="{ name: 'post', params: { id: check.followPostId } }"
+                    class="link"
+                  >
+                    {{ t('admin.agents.followViewPost') }}
+                  </RouterLink>
+                </div>
+                <p v-if="check.summary" class="agent-follow__summary">{{ check.summary }}</p>
+                <p v-if="check.error" class="agent-follow__error">{{ check.error }}</p>
+              </li>
+            </ul>
+          </section>
+        </li>
+      </ul>
+    </el-drawer>
   </section>
 </template>
 
@@ -1047,7 +1313,7 @@ onMounted(() => {
 .model-option__code {
   color: var(--isles-text-muted);
   font-family: var(--isles-font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
 }
 
 .agent-failure--high {
@@ -1146,7 +1412,7 @@ onMounted(() => {
   max-height: 260px;
   overflow: auto;
   padding: var(--isles-space-2);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
   background: var(--isles-surface);
   border-radius: var(--isles-radius-sm);
   white-space: pre-wrap;
@@ -1180,7 +1446,7 @@ onMounted(() => {
 .tool-call__raw-name {
   color: var(--isles-text-muted);
   font-family: var(--isles-font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
 }
 
 .tool-call__fields {
@@ -1250,11 +1516,109 @@ onMounted(() => {
   :deep(.el-collapse-item__header) {
     height: 26px;
     color: var(--isles-text-muted);
-    font-size: 11px;
+    font-size: var(--isles-font-xs);
   }
 
   :deep(.el-collapse-item__wrap) {
     background: transparent;
   }
+}
+
+.agent-follows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--isles-space-3);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.agent-follow {
+  padding: var(--isles-space-3);
+  background: var(--isles-surface-muted);
+  border-radius: var(--isles-radius-md);
+}
+
+.agent-follow__head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+}
+
+.agent-follow__title {
+  font-size: var(--isles-font-sm);
+  overflow-wrap: anywhere;
+}
+
+.agent-follow__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  margin-top: var(--isles-space-2);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
+}
+
+.agent-follow__topic {
+  margin-top: var(--isles-space-2);
+  color: var(--isles-text-secondary);
+  font-size: var(--isles-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.agent-follow__error {
+  margin-top: var(--isles-space-2);
+  color: var(--isles-danger, #e5484d);
+  font-size: var(--isles-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.agent-follow__summary {
+  margin-top: 4px;
+  color: var(--isles-text-secondary);
+  font-size: var(--isles-font-xs);
+  overflow-wrap: anywhere;
+}
+
+.agent-follow__section {
+  margin-top: var(--isles-space-3);
+  padding-top: var(--isles-space-2);
+  border-top: 1px solid var(--isles-border);
+}
+
+.agent-follow__section-title {
+  margin-bottom: var(--isles-space-2);
+  font-size: var(--isles-font-xs);
+  font-weight: 600;
+  color: var(--isles-text-secondary);
+}
+
+.agent-follow__posts,
+.agent-follow__sources,
+.agent-follow__checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--isles-space-2);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  font-size: var(--isles-font-xs);
+}
+
+.agent-follow__posts li,
+.agent-follow__sources li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.agent-follow__check-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-2);
+  align-items: center;
 }
 </style>

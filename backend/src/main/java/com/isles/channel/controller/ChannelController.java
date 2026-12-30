@@ -1,5 +1,6 @@
 package com.isles.channel.controller;
 
+import com.isles.analytics.service.ChannelViewService;
 import com.isles.channel.dto.BoardResponse;
 import com.isles.channel.dto.ChannelResponse;
 import com.isles.channel.dto.CreateChannelRequest;
@@ -29,6 +30,7 @@ public class ChannelController {
 
     private final ChannelService channelService;
     private final CurrentUserProvider currentUserProvider;
+    private final ChannelViewService channelViewService;
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -43,7 +45,10 @@ public class ChannelController {
 
     @GetMapping("/{id}")
     public ChannelResponse getChannel(@PathVariable String id) {
-        return channelService.getChannel(id, currentUserProvider.currentUserIdOrNull());
+        String viewerId = currentUserProvider.currentUserIdOrNull();
+        ChannelResponse response = channelService.getChannel(id, viewerId);
+        channelViewService.recordView(response.id(), null, viewerId);
+        return response;
     }
 
     @PostMapping("/{id}/join")

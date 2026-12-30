@@ -15,27 +15,22 @@
  *
  * 运行：
  *   BASE_URL=http://127.0.0.1:8082/api/v1 node tools/e2e/wordfilter-failclosed.mjs
- * 需要平台超管（ADMIN_USERNAME / ADMIN_PASSWORD）与本机 mysql 客户端（E2E_DB_* 可覆盖）。
+ * 需要平台超管（ADMIN_USERNAME / ADMIN_PASSWORD）与本机 mysql 客户端（E2E_DB_* 必填）。
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const MODE_KEY = 'content.sensitiveWord.mode'
 const ENABLED_KEY = 'content.sensitiveWord.enabled'
 const TABLE = 'sensitive_words'
 const BACKUP = 'sensitive_words_e2e_bak'
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 const results = []
 const cleanup = {
@@ -114,12 +109,7 @@ function suffix() {
 
 function dbExec(sql) {
   try {
-    return execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`,
-        '--default-character-set=utf8mb4', DB.name, '-N', '-B', '-e', sql],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    return runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,
@@ -130,7 +120,7 @@ function dbExec(sql) {
 function tableExists(name) {
   const out = dbExec(
     `SELECT COUNT(*) FROM information_schema.tables
-     WHERE table_schema='${DB.name}' AND table_name='${name}'`,
+     WHERE table_schema=DATABASE() AND table_name='${name}'`,
   )
   return Number(out.trim()) > 0
 }

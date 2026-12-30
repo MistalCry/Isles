@@ -18,6 +18,20 @@ import java.util.List;
 @Mapper
 public interface PostMapper extends BaseMapper<Post> {
 
+    record CommentParticipants(String postId, long participantCount) {
+    }
+
+    @Select("""
+            <script>
+            SELECT post_id AS postId, COUNT(DISTINCT author_id) AS participantCount
+            FROM comments
+            WHERE status = 'PUBLISHED' AND deleted_at IS NULL AND post_id IN
+              <foreach item="pid" collection="postIds" open="(" separator="," close=")">#{pid}</foreach>
+            GROUP BY post_id
+            </script>
+            """)
+    List<CommentParticipants> countCommentParticipants(@Param("postIds") List<String> postIds);
+
     /**
      * 频道帖子流 - 最新（含精华筛选）。
      *
@@ -43,6 +57,19 @@ public interface PostMapper extends BaseMapper<Post> {
                                    @Param("cursorId") String cursorId,
                                    @Param("limit") int limit);
 
+    String MY_POST_FILTER = """
+            WHERE author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
+            <if test="channelId != null">AND channel_id = #{channelId}</if>
+              AND EXISTS (
+                  SELECT 1 FROM channels c
+                  WHERE c.id = posts.channel_id AND c.status = 'ACTIVE' AND c.deleted_at IS NULL
+                    AND (c.type = 'PUBLIC' OR c.visibility = 'PUBLIC_VISIBLE' OR EXISTS (
+                        SELECT 1 FROM channel_members m WHERE m.channel_id = c.id
+                          AND m.user_id = #{authorId} AND m.status IN ('ACTIVE', 'MUTED')
+                    ))
+              )
+            """;
+
     /**
      * 我的帖子：按发布时间倒序（同一毫秒用 id 兜底），支持按频道过滤。
      *
@@ -51,8 +78,7 @@ public interface PostMapper extends BaseMapper<Post> {
     @Select("""
             <script>
             SELECT * FROM posts
-            WHERE author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
-            <if test="channelId != null">AND channel_id = #{channelId}</if>
+            """ + MY_POST_FILTER + """
             ORDER BY created_at DESC, id DESC
             LIMIT #{limit} OFFSET #{offset}
             </script>
@@ -65,8 +91,7 @@ public interface PostMapper extends BaseMapper<Post> {
     @Select("""
             <script>
             SELECT COUNT(*) FROM posts
-            WHERE author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
-            <if test="channelId != null">AND channel_id = #{channelId}</if>
+            """ + MY_POST_FILTER + """
             </script>
             """)
     long countUserPosts(@Param("authorId") String authorId, @Param("channelId") String channelId);
@@ -171,6 +196,27 @@ public interface PostMapper extends BaseMapper<Post> {
     List<Post> searchVisiblePosts(@Param("pattern") String pattern,
                                   @Param("cursorId") String cursorId,
                                   @Param("limit") int limit);
+
+    /**
+     * 全站搜索帖子 - 最新（可见频道 ID 由服务层预先取出）。
+     * 与 JOIN 版本语义一致；配合 (status, deleted_at, id) 索引可倒序扫描并提前结束。
+     */
+    @Select("""
+            <script>
+            SELECT p.* FROM posts p
+            WHERE p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+              AND p.channel_id IN
+              <foreach item="cid" collection="channelIds" open="(" separator="," close=")">#{cid}</foreach>
+              AND (p.title LIKE #{pattern} OR p.content LIKE #{pattern})
+            <if test="cursorId != null">AND p.id &lt; #{cursorId}</if>
+            ORDER BY p.id DESC
+            LIMIT #{limit}
+            </script>
+            """)
+    List<Post> searchVisiblePostsInChannels(@Param("pattern") String pattern,
+                                            @Param("channelIds") List<String> channelIds,
+                                            @Param("cursorId") String cursorId,
+                                            @Param("limit") int limit);
 
     /**
      * 内容管理列表：关键词/发帖人/板块/状态/时间筛选，ULID 游标分页（含已删除/隐藏）。
@@ -377,9 +423,33 @@ public interface PostMapper extends BaseMapper<Post> {
             """)
     List<com.isles.post.mapper.row.BoardPostCountRow> countPostsByBoard(@Param("channelId") String channelId);
 
+    /** 当前读，不能使用事务开始时的快照。暂时下架的置顶帖保留名额，避免恢复时突破上限。 */
+    @Select("""
+            SELECT id FROM posts
+            WHERE channel_id = #{channelId} AND is_pinned = 1 AND status != 'DELETED' AND deleted_at IS NULL
+            FOR UPDATE
+            """)
+    List<String> selectReservedPinIds(@Param("channelId") String channelId);
+
+    /** 仅更新作者可编辑字段，避免并发编辑覆盖置顶、删除、下架状态及实时互动计数。 */
+    @Update("""
+            UPDATE posts SET title = #{title,jdbcType=VARCHAR}, content = #{content},
+                             content_format = #{contentFormat},
+                             cover_url = #{coverUrl,jdbcType=VARCHAR}, edited_at = #{editedAt},
+                             content_version = content_version + 1, updated_at = #{updatedAt}
+            WHERE id = #{id} AND author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
+              AND content_version = #{contentVersion}
+            """)
+    int updateAuthorContent(Post post);
+
+    /** 当前读并锁定帖子行（AI 跟进回填旧帖时读取最新正文，保留人工编辑）。 */
+    @Select("SELECT * FROM posts WHERE id = #{id} FOR UPDATE")
+    Post selectByIdForUpdate(@Param("id") String id);
+
     @Update("""
             UPDATE posts SET is_pinned = #{pinned}, pinned_at = #{pinnedAt}, updated_at = CURRENT_TIMESTAMP(3)
-            WHERE id = #{id}
+            WHERE id = #{id} AND deleted_at IS NULL AND status != 'DELETED'
+              AND (#{pinned} = 0 OR status = 'PUBLISHED')
             """)
     int updatePinned(@Param("id") String id, @Param("pinned") boolean pinned,
                      @Param("pinnedAt") LocalDateTime pinnedAt);
@@ -392,7 +462,7 @@ public interface PostMapper extends BaseMapper<Post> {
 
     @Update("""
             UPDATE posts SET status = 'DELETED', deleted_at = CURRENT_TIMESTAMP(3), updated_at = CURRENT_TIMESTAMP(3)
-            WHERE id = #{id}
+            WHERE id = #{id} AND deleted_at IS NULL AND status != 'DELETED'
             """)
     int softDelete(@Param("id") String id);
 

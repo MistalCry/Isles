@@ -45,6 +45,10 @@ public class Channel {
      */
     @TableField(exist = false)
     private String roleName;
+    @TableField(exist = false)
+    private String rolePermissions;
+    @TableField(exist = false)
+    private String roleScopeBoardId;
 
     /** 公开（自由加入）/ 私密（仅邀请加入）。 */
     public enum Type {

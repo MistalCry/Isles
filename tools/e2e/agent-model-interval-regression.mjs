@@ -12,18 +12,19 @@
  * 前置：
  *   - mock-openai：`node tools/mock-openai/server.mjs 1235`（单轮队列 /debug/agent-plan 的 plans）
  *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD
- *   - 本机 mysql 客户端（校验 agent_runs.model_config_id；`E2E_DB_*` 可覆盖）
+ *   - 本机 mysql 客户端（校验 agent_runs.model_config_id；`E2E_DB_*` 必填）
  *
  * 运行：BASE_URL=http://127.0.0.1:8082/api/v1 MOCK_URL=http://127.0.0.1:1235 \
  *         node tools/e2e/agent-model-interval-regression.mjs
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = process.env.MOCK_URL || 'http://127.0.0.1:1235'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const CONFIG_KEYS = [
   'agent.enabled',
@@ -130,24 +131,11 @@ async function api(method, path, { token, body, expect = [200], base = BASE_URL 
 // 数据库
 // ---------------------------------------------------------------------------
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 function dbExec(sql) {
   try {
-    return execFileSync(
-      'mysql',
-      [
-        '-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`,
-        '--default-character-set=utf8mb4', DB.name, '-N', '-B', '-e', sql,
-      ],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    return runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,

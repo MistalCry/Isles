@@ -3,6 +3,7 @@ package com.isles.agent.service;
 import com.isles.agent.dto.AgentDtos;
 import com.isles.agent.entity.AgentProfile;
 import com.isles.agent.entity.AgentRun;
+import com.isles.agent.follow.AgentFollowUpService;
 import com.isles.agent.mapper.AgentProfileMapper;
 import com.isles.agent.mapper.AgentRunMapper;
 import com.isles.agent.tool.AgentToolbox;
@@ -48,6 +49,7 @@ class AgentRuntimeTest {
     private ChannelMapper channelMapper;
     private ChannelAccessService accessService;
     private PlatformSettingService settingService;
+    private AgentFollowUpService followUpService;
     private AgentRuntime runtime;
 
     @BeforeEach
@@ -63,6 +65,7 @@ class AgentRuntimeTest {
         channelMapper = mock(ChannelMapper.class);
         accessService = mock(ChannelAccessService.class);
         settingService = mock(PlatformSettingService.class);
+        followUpService = mock(AgentFollowUpService.class);
         // 默认走单轮（旧行为），两阶段用例单独打桩
         when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(false);
         when(settingService.getBoolean("agent.researchFirst")).thenReturn(true);
@@ -70,7 +73,8 @@ class AgentRuntimeTest {
         agentModelService = new AgentModelService(modelConfigService);
         runtime = new AgentRuntime(profileMapper, runMapper, toolbox, planner, guard, memoryService,
                 profileService, agentModelService, channelMapper, mock(ChannelService.class),
-                accessService, new JsonSupport(), mock(PlatformAuditService.class), settingService);
+                accessService, new JsonSupport(), mock(PlatformAuditService.class), settingService,
+                followUpService);
         when(runMapper.insert(any(AgentRun.class))).thenReturn(1);
     }
 
@@ -84,6 +88,51 @@ class AgentRuntimeTest {
         assertThat(summary.selected()).isZero();
         verify(profileMapper, never()).selectActive();
         verify(runMapper, never()).insert(any(AgentRun.class));
+        // 到期清理不依赖总开关/AI 上线
+        verify(followUpService).expireDue(any());
+    }
+
+    @Test
+    void tick_checks_follow_up_due_events_for_active_agents_outside_random_wake() {
+        when(guard.enabled()).thenReturn(true);
+        AgentProfile profile = profile();
+        profile.setActiveHours("[[0,0]]");
+        when(profileMapper.selectActive()).thenReturn(List.of(profile));
+
+        runtime.tick();
+
+        verify(followUpService).expireDue(any());
+        verify(followUpService).submitDue(eq(profile), any());
+    }
+
+    @Test
+    void create_post_registers_follow_up_with_trusted_research_sources() {
+        stubHappyPath();
+        when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
+        when(planner.research(any(), any(), any(), any())).thenReturn(List.of(
+                new AgentPlanner.AgentPlan("web_search", Map.of("query", "版本更新"), "{}", 3, 1)));
+        when(toolbox.execute(eq("web_search"), any(), any())).thenReturn(new AgentToolbox.ToolOutcome(
+                "NONE", null, "联网搜索", Map.of("count", 1, "results", List.of(Map.of(
+                "title", "官方公告", "url", "https://official.example.com/news/1",
+                "engine", "searxng", "snippet", "正式发布新版本")))));
+        when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AgentPlanner.AgentPlan("create_post", Map.of(
+                "channelId", "ch-1", "title", "版本更新",
+                "content", "看到官方公布的新版本消息后，我整理了几条实际体验要点，包含安装步骤、常见问题以及适合新手的使用建议，欢迎大家补充自己的测试结果和看法。",
+                "followUp", Map.of("needed", true, "horizon", "LONG", "topic", "版本更新")), "{}", 5, 3));
+        when(toolbox.execute(eq("create_post"), any(), any()))
+                .thenReturn(new AgentToolbox.ToolOutcome("POST", "post-9", "已发帖"));
+
+        AgentRun run = runtime.runOne(profile(), true);
+
+        assertThat(run.getStatus()).isEqualTo("SUCCESS");
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<com.isles.agent.follow.AgentFollowUpService.EvidenceSource>> sources =
+                org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(followUpService).registerFromPost(any(), eq("post-9"), any(), sources.capture(), any());
+        assertThat(sources.getValue()).extracting(
+                        com.isles.agent.follow.AgentFollowUpService.EvidenceSource::url)
+                .containsExactly("https://official.example.com/news/1");
     }
 
     @Test
@@ -144,7 +193,7 @@ class AgentRuntimeTest {
         assertThat(run.getOutputType()).isEqualTo("LIKE");
         assertThat(run.getOutputId()).isEqualTo("post-1");
         assertThat(run.getTokensIn()).isEqualTo(12);
-        assertThat(run.getPlanJson()).isEqualTo("{}");
+        assertThat(run.getPlanJson()).contains("like", "post-1");
         verify(profileService).touchLastRun("agent-1");
     }
 
@@ -221,6 +270,35 @@ class AgentRuntimeTest {
     // ------------------------------------------------------------------
 
     @Test
+    void should_retry_truncated_draft_without_repeating_research() {
+        stubHappyPath();
+        when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
+        when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new AgentPlanner.InvalidDraft(42, 20))
+                .thenReturn(new AgentPlanner.AgentPlan("none", Map.of(), "{}", 17, 4));
+        AgentRun run = runtime.runOne(profile(), true);
+        assertThat(run.getStatus()).isEqualTo("SUCCESS");
+        assertThat(run.getError()).contains("已要求重写");
+        assertThat(run.getTokensIn()).isEqualTo(59);
+        assertThat(run.getTokensOut()).isEqualTo(24);
+        verify(planner).research(any(), any(), any(), any());
+        verify(toolbox).execute(eq("none"), any(), any());
+    }
+
+    @Test
+    void should_stop_after_two_broken_drafts_without_publishing() {
+        stubHappyPath();
+        when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
+        when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new AgentPlanner.InvalidDraft(42, 20));
+        AgentRun run = runtime.runOne(profile(), true);
+        assertThat(run.getStatus()).isEqualTo("FAILED");
+        assertThat(run.getTokensIn()).isEqualTo(84);
+        assertThat(run.getTokensOut()).isEqualTo(40);
+        verify(toolbox, never()).execute(any(), any(), any());
+    }
+
+    @Test
     void should_research_first_then_compose_and_sum_tokens() {
         stubHappyPath();
         when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
@@ -234,7 +312,7 @@ class AgentRuntimeTest {
                                 "engine", "google cse", "snippet", "从地基开始规划")))));
         when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new AgentPlanner.AgentPlan("create_post",
-                        Map.of("channelId", "ch-1", "title", "建筑心得", "content", "从地基开始规划"), "{}", 20, 8));
+                        Map.of("channelId", "ch-1", "title", "建筑心得", "content", "把地基先用不同颜色的方块圈出来，可以在盖墙前看清门口的转弯空间。想要大厅显得宽敞，就得取舍一部分储藏空间。你们通常会先拿什么材料试铺？"), "{}", 20, 8));
         when(toolbox.execute(eq("create_post"), any(), any()))
                 .thenReturn(new AgentToolbox.ToolOutcome("POST", "post-9", "已发帖《建筑心得》"));
 
@@ -319,8 +397,8 @@ class AgentRuntimeTest {
         AgentProfile profile = profile();
         profile.setInterests("[\"minecraft\",\"建筑\"]");
         when(planner.research(any(), any(), any(), any())).thenReturn(List.of());
-        when(toolbox.execute(eq("web_search"), any(), any())).thenReturn(new AgentToolbox.ToolOutcome(
-                "NONE", null, "联网搜索", Map.of("count", 0, "results", List.of())));
+        when(toolbox.execute(eq("search_site_posts"), any(), any())).thenReturn(new AgentToolbox.ToolOutcome(
+                "NONE", null, "站内检索", Map.of("count", 0, "results", List.of())));
         when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new AgentPlanner.AgentPlan("none", Map.of(), "{}", 1, 1));
 
@@ -329,9 +407,10 @@ class AgentRuntimeTest {
         @SuppressWarnings("unchecked")
         org.mockito.ArgumentCaptor<Map<String, Object>> args =
                 org.mockito.ArgumentCaptor.forClass(Map.class);
-        verify(toolbox).execute(eq("web_search"), args.capture(), any());
+        verify(toolbox).execute(eq("search_site_posts"), args.capture(), any());
         // 人设兴趣词兜底：不交给模型决定「要不要研究」
-        assertThat(String.valueOf(args.getValue().get("query"))).contains("minecraft").contains("建筑");
+        assertThat(String.valueOf(args.getValue().get("keyword"))).contains("minecraft");
+        verify(toolbox, never()).execute(eq("web_search"), any(), any());
     }
 
     @Test
@@ -519,7 +598,55 @@ class AgentRuntimeTest {
         return config;
     }
 
-    private void stubHappyPath() {        when(guard.enabled()).thenReturn(true);
+    @Test
+    void skips_missing_configured_channels_before_inference() {
+        stubHappyPath();
+        var p = profile();
+        p.setChannels("[\"gone\"]");
+        var run = runtime.runOne(p, true);
+        assertThat(run.getStatus()).isEqualTo("SKIPPED");
+        assertThat(run.getError()).contains("指定频道");
+        org.mockito.Mockito.verifyNoInteractions(planner);
+    }
+
+    @Test
+    void honors_profile_permissions_and_reads_detail_before_composing() {
+        stubHappyPath();
+        var p = profile();
+        p.setToolsEnabled("[\"search_site_posts\",\"get_post_detail\"]");
+        when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
+        when(planner.research(any(), any(), any(), any())).thenReturn(List.of(
+                new AgentPlanner.AgentPlan("web_search", Map.of("query","test"), "{}", 3, 1),
+                new AgentPlanner.AgentPlan("search_site_posts", Map.of("keyword","建筑"), "{}", 0, 0)));
+        when(toolbox.execute(eq("search_site_posts"), any(), any())).thenReturn(new AgentToolbox.ToolOutcome(
+                "NONE", null, "结果", Map.of("postIds", List.of("post-1"))));
+        when(toolbox.execute(eq("get_post_detail"), any(), any())).thenReturn(new AgentToolbox.ToolOutcome(
+                "NONE", null, "一段详细的正文"));
+        when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AgentPlanner.AgentPlan("like", Map.of("targetId","post-1"), "{}", 4, 1));
+        var run = runtime.runOne(p, true);
+        assertThat(run.getStatus()).isEqualTo("GUARDED");
+        assertThat(run.getToolCallsJson()).contains("一段详细的正文", "未授权");
+        verify(toolbox, never()).execute(eq("web_search"), any(), any());
+        verify(toolbox, never()).execute(eq("like"), any(), any());
+    }
+
+    @Test
+    void retries_bad_draft_once_and_never_publishes_it() {
+        stubHappyPath();
+        when(settingService.getBoolean("agent.twoPhaseEnabled")).thenReturn(true);
+        when(settingService.getBoolean("agent.researchFirst")).thenReturn(false);
+        when(planner.compose(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new AgentPlanner.AgentPlan("create_post", Map.of("title","今日分享","content","太棒了"), "{}", 4, 2));
+        var run = runtime.runOne(profile(), true);
+        assertThat(run.getStatus()).isEqualTo("GUARDED");
+        assertThat(run.getError()).contains("重写仍不合格");
+        assertThat(run.getTokensIn()).isEqualTo(8);
+        verify(toolbox, never()).execute(eq("create_post"), any(), any());
+    }
+
+    private void stubHappyPath() {
+        when(guard.enabled()).thenReturn(true);
         when(guard.checkRun()).thenReturn(AgentGuard.GuardResult.ok());
         when(guard.checkPost(any(), any(), any())).thenReturn(AgentGuard.GuardResult.ok());
         when(guard.checkComment(any())).thenReturn(AgentGuard.GuardResult.ok());

@@ -131,7 +131,7 @@ public class CommentService {
                 throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION, "回复必须指向顶级评论（仅支持两级）");
             }
         }
-        String replyToUserId = normalizeReplyToUserId(request.replyToUserId());
+        User replyTo = resolveReplyTarget(parent, request.replyToUserId());
         // 敏感词：按配置模式处理（REVIEW 只记录 / MASK 打码后入库 / BLOCK 直接 422）
         com.isles.platform.wordfilter.SensitiveWordService.Inspection inspection = sensitiveWordService.inspect(content, false);
         content = inspection.text();
@@ -142,17 +142,22 @@ public class CommentService {
         comment.setPostId(postId);
         comment.setAuthorId(userId);
         comment.setParentId(parent == null ? null : parent.getId());
-        comment.setReplyToUserId(replyToUserId);
+        comment.setReplyToUserId(replyTo == null ? null : replyTo.getId());
         comment.setContent(content);
         comment.setMedia(media.isEmpty() ? null : jsonSupport.toJson(media));
         comment.setEmoji(emoji.isEmpty() ? null : jsonSupport.toJson(emoji));
         comment.setLikeCount(0L);
         comment.setStatus(Comment.Status.PUBLISHED.name());
         // AI 标识（V13）
-        comment.setIsAiGenerated(isAgentAccount(userId));
+        boolean agentAccount = isAgentAccount(userId);
+        comment.setIsAiGenerated(agentAccount);
         comment.setCreatedAt(now);
         commentMapper.insert(comment);
         postMapper.addCommentCount(postId, 1);
+        // AI 用户的评论来自自动浏览/互动，补计一次浏览，避免「有评论但浏览量低」。
+        if (agentAccount) {
+            postMapper.addViewCount(postId);
+        }
         auditLogService.record(post.getChannelId(), userId, ChannelAuditLog.Action.COMMENT_CREATE, "COMMENT",
                 comment.getId(), Map.of("postId", postId));
 
@@ -167,7 +172,7 @@ public class CommentService {
                     post.getChannelId(), postId, comment.getId(), parent.getId(), parent.getAuthorId(), userId));
         }
         User author = userMapper.selectById(userId);
-        return buildResponse(comment, author, null, false, null, List.of());
+        return buildResponse(comment, author, replyTo, false, null, List.of());
     }
 
     private void notifyComment(Post post, Comment parent, Comment comment, String actorId) {
@@ -191,6 +196,7 @@ public class CommentService {
         List<String> topIds = topComments.stream().map(Comment::getId).toList();
         List<Comment> replies = commentMapper.selectList(Wrappers.<Comment>lambdaQuery()
                 .in(Comment::getParentId, topIds)
+                .isNull(Comment::getDeletedAt)
                 .eq(Comment::getStatus, Comment.Status.PUBLISHED.name())
                 .orderByAsc(Comment::getCreatedAt));
         Map<String, List<Comment>> repliesByParent = replies.stream()
@@ -269,15 +275,20 @@ public class CommentService {
         return post;
     }
 
-    private String normalizeReplyToUserId(String replyToUserId) {
+    private User resolveReplyTarget(Comment parent, String replyToUserId) {
         if (replyToUserId == null || replyToUserId.isBlank()) {
             return null;
         }
         String value = replyToUserId.trim();
-        if (userMapper.selectById(value) == null) {
+        if (parent == null || (!value.equals(parent.getAuthorId())
+                && !commentMapper.hasPublishedReply(parent.getId(), parent.getPostId(), value))) {
+            throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION, "回复对象必须是当前评论楼层的参与者");
+        }
+        User user = userMapper.selectById(value);
+        if (user == null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
         }
-        return value;
+        return user;
     }
 
     private List<String> normalizeEmoji(List<String> emoji) {

@@ -23,6 +23,7 @@ import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
 import com.isles.common.security.TokenHasher;
 import com.isles.common.time.ClockTimes;
+import com.isles.media.service.MediaAccessService;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -67,6 +69,7 @@ public class ChannelAiSettingsService {
     private final ChannelAccessService accessService;
     private final AiModelConfigService modelConfigService;
     private final PasswordEncoder passwordEncoder;
+    private final MediaAccessService mediaAccessService;
 
     // ---------------------------------------------------------------------
     // 查询
@@ -111,6 +114,8 @@ public class ChannelAiSettingsService {
         accessService.requirePermission(channelId, userId, ChannelPermissions.AI_MANAGE);
         LocalDateTime now = ClockTimes.nowUtc();
         ChannelAiSetting setting = findSetting(channelId);
+        String previousAvatar = setting == null ? null : setting.getAvatarUrl();
+        String previousCover = setting == null ? null : setting.getCoverUrl();
         boolean created = false;
         if (setting == null) {
             setting = new ChannelAiSetting();
@@ -129,10 +134,18 @@ public class ChannelAiSettingsService {
         // avatarUrl 为 null 表示「本次未修改头像」，空串才是「清除」；
         // 否则每次保存其他设置都会把助手头像写成 null（表现为头像莫名其妙消失）。
         if (request.avatarUrl() != null) {
-            setting.setAvatarUrl(blankToNull(request.avatarUrl()));
+            String avatarUrl = blankToNull(request.avatarUrl());
+            if (!Objects.equals(avatarUrl, previousAvatar)) {
+                mediaAccessService.assertOwnedUpload(avatarUrl, userId);
+            }
+            setting.setAvatarUrl(avatarUrl);
         }
         if (request.coverUrl() != null) {
-            setting.setCoverUrl(blankToNull(request.coverUrl()));
+            String coverUrl = blankToNull(request.coverUrl());
+            if (!Objects.equals(coverUrl, previousCover)) {
+                mediaAccessService.assertOwnedUpload(coverUrl, userId);
+            }
+            setting.setCoverUrl(coverUrl);
         }
         setting.setBio(blankToNull(request.bio()));
         setting.setPersona(blankToNull(request.persona()));

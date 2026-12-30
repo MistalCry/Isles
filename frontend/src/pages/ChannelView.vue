@@ -20,9 +20,11 @@ import { useCursorList } from '@/composables/useCursorList'
 import { useRequestSeq } from '@/composables/useRequestSeq'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 import { useRequireLogin } from '@/composables/useRequireLogin'
-import { excerpt, formatCount, formatDateTime, formatRelativeTime } from '@/utils/format'
+import { CHANNEL_PERMISSIONS, resolveChannelPermissions } from '@/utils/channelPermissions'
+import { excerpt, formatCount, formatDateTime, formatRelativeTime, formatReportedCount } from '@/utils/format'
 import type { Board, Channel, Post, PostTab } from '@/types/models'
 import ChannelHeader from '@/components/ChannelHeader.vue'
+import ChannelJoinButton from '@/components/ChannelJoinButton.vue'
 import ChannelSettingsDialog from '@/components/channel/ChannelSettingsDialog.vue'
 import PostCard from '@/components/PostCard.vue'
 import PostComposer from '@/components/PostComposer.vue'
@@ -77,14 +79,24 @@ const tabs: Array<{ key: ChannelTab; label: string }> = [
 const joined = computed(
   () => Boolean(channel.value?.isJoined || channelStore.isJoined(channelId.value)),
 )
-const muteAllActive = computed(
-  () => Boolean(channel.value?.muteAllUntil && new Date(channel.value.muteAllUntil).getTime() > Date.now()),
-)
-const canPostDuringMuteAll = computed(
-  () => channel.value?.myRoleName === t('channel.role.owner') || channel.value?.myRoleName === t('channel.page.superAdmin'),
-)
+const muteAllActive = ref(false)
+watch(() => channel.value?.muteAllUntil, (until, _old, cleanup) => {
+  const remaining = until ? Date.parse(until) - Date.now() : 0
+  muteAllActive.value = remaining > 0
+  if (!muteAllActive.value) return
+  // 支持最长 30 天，单个定时器不能越过浏览器的 32 位毫秒上限。
+  const timer = window.setInterval(() => {
+    if (Date.parse(until!) > Date.now()) return
+    muteAllActive.value = false
+    window.clearInterval(timer)
+  }, 1000)
+  cleanup(() => window.clearInterval(timer))
+}, { immediate: true })
+const permissions = computed(() => resolveChannelPermissions(channel.value, auth.currentUser?.id))
+const canPostDuringMuteAll = computed(() => permissions.value.has(CHANNEL_PERMISSIONS.MUTE_ALL))
+const canPost = computed(() => !Array.isArray(channel.value?.myPermissions) || permissions.value.has(CHANNEL_PERMISSIONS.POST_CREATE))
 const canUseComposer = computed(
-  () => isAuthenticated.value && joined.value && (!muteAllActive.value || canPostDuringMuteAll.value),
+  () => isAuthenticated.value && joined.value && canPost.value && (!muteAllActive.value || canPostDuringMuteAll.value),
 )
 /**
  * 置顶帖单独取（GET /channels/{id}/posts/pinned）：
@@ -96,6 +108,7 @@ const pinnedPosts = ref<Post[]>([])
  * 切频道时旧请求回来必须整包丢弃，否则 URL 是 B、内容是 A。
  */
 const channelSeq = useRequestSeq()
+const postCountSeq = useRequestSeq()
 const pinnedSeq = useRequestSeq()
 const boardsSeq = useRequestSeq()
 const appsSeq = useRequestSeq()
@@ -180,23 +193,19 @@ function openActivity(activity: ChannelActivity): void {
 
 async function toggleSignup(): Promise<void> {
   const activity = activeActivity.value
-  if (!activity) return
+  if (!activity || signupBusy.value) return
   if (!requireLogin(t('activities.signupLoginRequired'))) return
+  const sourceChannel = channelId.value
+  const cancelling = activity.signedUp
   signupBusy.value = true
   try {
-    if (activity.signedUp) {
-      await cancelActivitySignup(activity.id)
-      activity.signedUp = false
-      activity.signupCount = Math.max(0, activity.signupCount - 1)
-      ElMessage.success(t('activities.signupCancelled'))
-    } else {
-      await signupActivity(activity.id)
-      activity.signedUp = true
-      activity.signupCount += 1
-      ElMessage.success(t('activities.signedUp'))
-    }
+    const updated = await (cancelling ? cancelActivitySignup : signupActivity)(activity.id)
+    if (sourceChannel !== channelId.value) return
+    if (!updated) throw new Error(t('activities.signupFailed'))
+    Object.assign(activity, updated)
+    ElMessage.success(cancelling ? t('activities.signupCancelled') : t('activities.signedUp'))
   } catch (err) {
-    ElMessage.error(resolveErrorMessage(err, t('activities.signupFailed')))
+    if (sourceChannel === channelId.value) ElMessage.error(resolveErrorMessage(err, t('activities.signupFailed')))
   } finally {
     signupBusy.value = false
   }
@@ -287,6 +296,16 @@ function syncCurrentChannel(): void {
 
 watch([channel, joined], syncCurrentChannel)
 watch(channelId, () => {
+  postCountSeq.invalidate()
+  boardsSeq.invalidate()
+  pinnedSeq.invalidate()
+  appsSeq.invalidate()
+  activitiesSeq.invalidate()
+  pinnedPosts.value = []
+  apps.value = []
+  activities.value = []
+  activityOpen.value = false
+  activeActivity.value = null
   activeTab.value = 'latest'
   selectedBoardId.value = ''
   boards.value = []
@@ -304,6 +323,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  postCountSeq.invalidate()
   channelStore.clearCurrentChannel(channelId.value)
 })
 
@@ -342,10 +362,18 @@ function selectBoard(boardId: string): void {
   selectedBoardId.value = boardId
 }
 
-function handlePublished(): void {
+async function handlePublished(post: Post): Promise<void> {
+  if (post.channelId !== channelId.value) return
   fullComposerOpen.value = false
   void postList.refresh()
   void loadPinned()
+  // 当前列表可能按板块过滤、分页并剔除置顶帖，只采用服务端的频道总数。
+  const seq = postCountSeq.next()
+  const detail = await channelsApi.getChannel(post.channelId).catch(() => null)
+  if (!postCountSeq.isLatest(seq) || !channel.value || detail?.postCount == null) return
+  channel.value.postCount = detail.postCount
+  const mine = channelStore.myChannels.find((item) => item.id === post.channelId)
+  if (mine) mine.postCount = detail.postCount
 }
 
 function handleChannelSearch(keyword: string): void {
@@ -526,6 +554,7 @@ function pinnedTitle(post: Post): string {
             <PostCard
               v-for="post in visiblePosts"
               :key="post.id"
+              compact
               :post="post"
               :show-channel="false"
               :show-board="true"
@@ -560,6 +589,7 @@ function pinnedTitle(post: Post): string {
                 <p class="muted">{{ t('channel.page.mutedAllHint') }}</p>
               </div>
             </div>
+            <div v-else-if="isAuthenticated && joined" class="join-prompt">{{ t('error.forbidden') }}</div>
             <div v-else class="join-prompt">
               <div>
                 <strong>{{ isAuthenticated ? t('channel.page.joinToPost') : t('channel.page.joinToDiscuss') }}</strong>
@@ -567,8 +597,15 @@ function pinnedTitle(post: Post): string {
                   {{ isAuthenticated ? t('channel.page.joinHint') : t('channel.page.guestHint') }}
                 </p>
               </div>
-              <el-button type="primary" :loading="joining" @click="handleMemberAction">
-                {{ isAuthenticated ? t('userCard.joinChannel') : t('channel.page.loginRegister') }}
+              <ChannelJoinButton
+                v-if="isAuthenticated"
+                :joined="joined"
+                :joining="joining"
+                :private-channel="channel.type === 'PRIVATE'"
+                @join="handleMemberAction"
+              />
+              <el-button v-else type="primary" @click="handleMemberAction">
+                {{ t('channel.page.loginRegister') }}
               </el-button>
             </div>
           </div>
@@ -581,25 +618,26 @@ function pinnedTitle(post: Post): string {
             <dl class="channel-about__stats">
               <div>
                 <dt>{{ t('channel.page.posts') }}</dt>
-                <dd>{{ formatCount(channel.postCount) }}</dd>
+                <dd>{{ formatReportedCount(channel.postCount) }}</dd>
               </div>
               <div>
                 <dt>{{ t('common.member') }}</dt>
-                <dd>{{ formatCount(channel.memberCount) }}</dd>
+                <dd>{{ formatReportedCount(channel.memberCount) }}</dd>
               </div>
               <div>
                 <dt>{{ t('channel.page.boards') }}</dt>
                 <dd>{{ formatCount(boards.length) }}</dd>
               </div>
             </dl>
-            <el-button
-              v-if="!joined"
-              type="primary"
+            <ChannelJoinButton
               class="channel-about__join"
-              :loading="joining"
-              @click="handleMemberAction"
-            >{{ t('userCard.joinChannel') }}</el-button>
-            <el-tag v-else type="success" effect="plain" class="channel-about__joined">{{ t('channel.joined') }}</el-tag>
+              :joined="joined"
+              :joining="joining"
+              :private-channel="channel.type === 'PRIVATE'"
+              tone="secondary"
+              block
+              @join="handleMemberAction"
+            />
             <p class="muted channel-about__meta">
               {{
                 channel.channelNo
@@ -679,7 +717,7 @@ function pinnedTitle(post: Post): string {
         <template #footer>
           <el-button @click="activityOpen = false">{{ t('common.close') }}</el-button>
           <el-button
-            v-if="activeActivity && activeActivity.status !== 'ENDED'"
+            v-if="activeActivity && (activeActivity.status === 'UPCOMING' || (activeActivity.signedUp && activeActivity.status === 'ONGOING'))"
             type="primary"
             :loading="signupBusy"
             @click="toggleSignup"
@@ -751,7 +789,7 @@ function pinnedTitle(post: Post): string {
   gap: 6px;
   align-items: center;
   padding: 10px 16px;
-  color: #fff;
+  color: var(--isles-text-inverse);
   font-size: var(--isles-font-sm);
   background: var(--isles-primary);
   border: none;
@@ -876,7 +914,7 @@ function pinnedTitle(post: Post): string {
   margin-bottom: var(--isles-space-3);
   padding: var(--isles-space-3) var(--isles-space-4);
   background: var(--isles-accent-soft);
-  border: 1px solid #f4d9c8;
+  border: 1px solid var(--isles-accent-border);
   border-radius: var(--isles-radius-md);
 }
 
@@ -895,7 +933,7 @@ function pinnedTitle(post: Post): string {
   color: var(--isles-accent);
   font-size: var(--isles-font-xs);
   font-weight: 600;
-  background: #fff;
+  background: var(--isles-surface);
   border-radius: var(--isles-radius-pill);
 }
 
@@ -937,7 +975,7 @@ function pinnedTitle(post: Post): string {
   gap: var(--isles-space-1);
   margin-top: var(--isles-space-2);
   padding-top: var(--isles-space-2);
-  border-top: 1px dashed #f0cfba;
+  border-top: 1px dashed var(--isles-accent-border);
 
   li {
     display: flex;
@@ -970,7 +1008,7 @@ function pinnedTitle(post: Post): string {
 .channel-posts {
   display: flex;
   flex-direction: column;
-  gap: var(--isles-space-4);
+  gap: var(--isles-space-2);
 }
 
 .channel-posts__load-more {
@@ -1080,7 +1118,7 @@ function pinnedTitle(post: Post): string {
 }
 
 .channel-apps__icon-text {
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
   font-weight: 600;
 }
 
@@ -1117,7 +1155,7 @@ function pinnedTitle(post: Post): string {
 
   &.is-ongoing {
     color: var(--isles-success, #2f9e44);
-    background: rgb(47 158 68 / 12%);
+    background: var(--isles-success-soft);
   }
 
   &.is-upcoming {
@@ -1224,11 +1262,6 @@ function pinnedTitle(post: Post): string {
 }
 
 .channel-about__join {
-  width: 100%;
-  margin-top: var(--isles-space-4);
-}
-
-.channel-about__joined {
   margin-top: var(--isles-space-4);
 }
 

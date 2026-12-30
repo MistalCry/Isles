@@ -64,10 +64,11 @@ class JoinManageServiceTest {
     void should_approve_pending_request_and_consume_invite_usage() {
         when(accessService.requirePermission("ch-1", "admin-1", ChannelPermissions.INVITE_APPROVE))
                 .thenReturn(context());
-        when(joinRequestMapper.selectById("req-1")).thenReturn(pendingRequest());
+        when(joinRequestMapper.selectForReview("req-1")).thenReturn(pendingRequest());
         when(accessService.requireActiveChannel("ch-1")).thenReturn(channel());
         when(accessService.findMember("ch-1", "user-2")).thenReturn(null);
-        when(channelInviteMapper.incrementUsedCount("invite-1")).thenReturn(1);
+        when(channelInviteMapper.selectForReview("invite-1")).thenReturn(invite());
+        when(channelInviteMapper.incrementUsedCount("invite-1", "ch-1")).thenReturn(1);
         when(joinRequestMapper.updateById(any(JoinRequest.class))).thenReturn(1);
         when(userMapper.selectBatchIds(any())).thenReturn(List.of(applicant()));
 
@@ -75,7 +76,7 @@ class JoinManageServiceTest {
 
         assertThat(response.status()).isEqualTo(JoinRequest.Status.APPROVED.name());
         assertThat(response.reviewedBy()).isEqualTo("admin-1");
-        verify(channelInviteMapper).incrementUsedCount("invite-1");
+        verify(channelInviteMapper).incrementUsedCount("invite-1", "ch-1");
         verify(channelService).addMemberDirectly("ch-1", "user-2");
         verify(notificationService).notifySystem(eq("user-2"), any(), eq("ch-1"), any(), any(),
                 anyString(), anyString(), anyMap());
@@ -87,7 +88,7 @@ class JoinManageServiceTest {
         JoinRequest handled = pendingRequest();
         handled.setStatus(JoinRequest.Status.APPROVED.name());
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(joinRequestMapper.selectById("req-1")).thenReturn(handled);
+        when(joinRequestMapper.selectForReview("req-1")).thenReturn(handled);
 
         assertThatThrownBy(() -> service.approve("ch-1", "req-1", "admin-1"))
                 .isInstanceOf(AppException.class)
@@ -99,10 +100,11 @@ class JoinManageServiceTest {
     @Test
     void should_reject_approving_when_invite_usage_exhausted() {
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(joinRequestMapper.selectById("req-1")).thenReturn(pendingRequest());
+        when(joinRequestMapper.selectForReview("req-1")).thenReturn(pendingRequest());
         when(accessService.requireActiveChannel("ch-1")).thenReturn(channel());
         when(accessService.findMember("ch-1", "user-2")).thenReturn(null);
-        when(channelInviteMapper.incrementUsedCount("invite-1")).thenReturn(0);
+        when(channelInviteMapper.selectForReview("invite-1")).thenReturn(invite());
+        when(channelInviteMapper.incrementUsedCount("invite-1", "ch-1")).thenReturn(0);
 
         assertThatThrownBy(() -> service.approve("ch-1", "req-1", "admin-1"))
                 .isInstanceOf(AppException.class)
@@ -114,7 +116,7 @@ class JoinManageServiceTest {
     @Test
     void should_reject_pending_request_with_note_and_notify_applicant() {
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(joinRequestMapper.selectById("req-1")).thenReturn(pendingRequest());
+        when(joinRequestMapper.selectForReview("req-1")).thenReturn(pendingRequest());
         when(accessService.requireActiveChannel("ch-1")).thenReturn(channel());
         when(joinRequestMapper.updateById(any(JoinRequest.class))).thenReturn(1);
         when(userMapper.selectBatchIds(any())).thenReturn(List.of(applicant()));
@@ -126,6 +128,31 @@ class JoinManageServiceTest {
         verify(channelService, never()).addMemberDirectly(anyString(), anyString());
         verify(notificationService).notifySystem(eq("user-2"), any(), eq("ch-1"), any(), any(),
                 anyString(), anyString(), anyMap());
+    }
+
+    private ChannelInvite invite() {
+        ChannelInvite invite = new ChannelInvite();
+        invite.setId("invite-1");
+        invite.setChannelId("ch-1");
+        return invite;
+    }
+
+    @Test
+    void should_recheck_invite_at_approval_time() {
+        when(joinRequestMapper.selectForReview("req-1")).thenReturn(pendingRequest());
+        ChannelInvite revoked = invite();
+        revoked.setRevokedAt(LocalDateTime.MIN);
+        ChannelInvite expired = invite();
+        expired.setExpiresAt(LocalDateTime.MIN);
+        when(channelInviteMapper.selectForReview("invite-1")).thenReturn(revoked, expired);
+
+        for (ErrorCode code : List.of(ErrorCode.INVITE_INVALID, ErrorCode.INVITE_EXPIRED)) {
+            assertThatThrownBy(() -> service.approve("ch-1", "req-1", "admin-1"))
+                    .isInstanceOfSatisfying(AppException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo(code));
+        }
+        verify(channelInviteMapper, never()).incrementUsedCount(anyString(), anyString());
+        verify(channelService, never()).addMemberDirectly(anyString(), anyString());
+        verify(joinRequestMapper, never()).updateById(any(JoinRequest.class));
     }
 
     private ChannelAccessService.ChannelAccessContext context() {

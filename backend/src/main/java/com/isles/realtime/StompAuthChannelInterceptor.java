@@ -1,6 +1,7 @@
 package com.isles.realtime;
 
 import com.isles.apps.service.VoiceRoomService;
+import com.isles.auth.mapper.SessionAccountMapper;
 import com.isles.auth.service.JwtService;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
@@ -54,15 +55,17 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
     private static final Pattern VOICE_SEND = Pattern.compile("^/app/voice/([^/]+)/signal$");
 
     private final JwtService jwtService;
+    private final SessionAccountMapper accounts;
     /**
      * 用 {@link ObjectProvider} 延迟取：语音房服务依赖实时发布器，实时发布器又依赖消息模板，
      * 直接构造注入会让 WebSocket 配置与消息基础设施互相等待启动。
      */
     private final ObjectProvider<VoiceRoomService> voiceRoomServiceProvider;
 
-    public StompAuthChannelInterceptor(JwtService jwtService,
+    public StompAuthChannelInterceptor(JwtService jwtService, SessionAccountMapper accounts,
                                        ObjectProvider<VoiceRoomService> voiceRoomServiceProvider) {
         this.jwtService = jwtService;
+        this.accounts = accounts;
         this.voiceRoomServiceProvider = voiceRoomServiceProvider;
     }
 
@@ -74,7 +77,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
             return message;
         }
         StompCommand command = accessor.getCommand();
-        if (StompCommand.CONNECT.equals(command)) {
+        if (StompCommand.CONNECT.equals(command) || StompCommand.STOMP.equals(command)) {
             authenticate(accessor);
         } else if (StompCommand.SUBSCRIBE.equals(command)) {
             requireAuthenticated(accessor);
@@ -173,12 +176,15 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         if (userId == null || userId.isBlank()) {
             throw new MessagingException("访问令牌缺少用户标识");
         }
+        if (!accounts.isActive(userId)) {
+            throw new MessagingException("账号不可用");
+        }
         accessor.setUser(new StompPrincipal(userId));
         log.debug("WebSocket 连接鉴权成功 userId={}", userId);
     }
 
     private void requireAuthenticated(StompHeaderAccessor accessor) {
-        if (accessor.getUser() == null) {
+        if (accessor.getUser() == null || !accounts.isActive(accessor.getUser().getName())) {
             throw new MessagingException("订阅前必须先完成 CONNECT 鉴权");
         }
     }

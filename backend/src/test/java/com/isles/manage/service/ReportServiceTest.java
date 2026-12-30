@@ -108,7 +108,8 @@ class ReportServiceTest {
         report.setStatus(Report.Status.ACCEPTED.name());
         when(accessService.requirePermission("ch-1", "admin-1", ChannelPermissions.CONTENT_MANAGE))
                 .thenReturn(context());
-        when(reportMapper.selectById("report-1")).thenReturn(report);
+        when(reportMapper.selectForReview("report-1")).thenReturn(report);
+        when(postMapper.selectById("post-1")).thenReturn(post());
 
         assertThatThrownBy(() -> service.handle("ch-1", "report-1",
                 new HandleReportRequest("ACCEPTED", "NONE", null, null), "admin-1"))
@@ -120,7 +121,7 @@ class ReportServiceTest {
     @Test
     void should_accept_report_and_delete_target_content() {
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(reportMapper.selectById("report-1")).thenReturn(pendingReport());
+        when(reportMapper.selectForReview("report-1")).thenReturn(pendingReport());
         when(postMapper.selectById("post-1")).thenReturn(post());
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
         when(postMapper.selectBatchIds(any())).thenReturn(List.of(post()));
@@ -141,7 +142,8 @@ class ReportServiceTest {
     @Test
     void should_reject_rejected_status_with_disposal_action() {
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(reportMapper.selectById("report-1")).thenReturn(pendingReport());
+        when(reportMapper.selectForReview("report-1")).thenReturn(pendingReport());
+        when(postMapper.selectById("post-1")).thenReturn(post());
 
         assertThatThrownBy(() -> service.handle("ch-1", "report-1",
                 new HandleReportRequest("REJECTED", "DELETE_CONTENT", null, null), "admin-1"))
@@ -154,7 +156,7 @@ class ReportServiceTest {
     @Test
     void should_mute_author_when_accept_action_is_mute() {
         when(accessService.requirePermission(anyString(), anyString(), anyString())).thenReturn(context());
-        when(reportMapper.selectById("report-1")).thenReturn(pendingReport());
+        when(reportMapper.selectForReview("report-1")).thenReturn(pendingReport());
         when(postMapper.selectById("post-1")).thenReturn(post());
         when(reportMapper.updateById(any(Report.class))).thenReturn(1);
         when(postMapper.selectBatchIds(any())).thenReturn(List.of(post()));
@@ -168,6 +170,27 @@ class ReportServiceTest {
         assertThat(response.handleAction()).isEqualTo(Report.HandleAction.MUTE_AUTHOR.name());
         verify(memberManageService).mute(eq("ch-1"), eq("author-1"), any(), eq("admin-1"));
         verify(contentManageService, never()).deletePost(anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void should_scope_report_review_and_both_pages_to_assigned_board() {
+        var role = new com.isles.channel.entity.Role();
+        role.setScopeBoardId("board-2");
+        when(accessService.requirePermission("ch-1", "admin-1", ChannelPermissions.CONTENT_MANAGE))
+                .thenReturn(new ChannelAccessService.ChannelAccessContext(channel(), null, role));
+        when(reportMapper.selectForReview("report-1")).thenReturn(pendingReport());
+        when(postMapper.selectById("post-1")).thenReturn(post());
+
+        service.listChannel("ch-1", null, null, null, 10, "admin-1");
+        service.listChannelOffset("ch-1", null, null, 1, 10, "admin-1");
+        verify(reportMapper).selectPage(null, "board-2", "ch-1", null, null, null, 11);
+        verify(reportMapper).selectPageOffset(null, "board-2", "ch-1", null, null, 0, 10);
+        verify(reportMapper).countPage(null, "board-2", "ch-1", null, null);
+        assertThatThrownBy(() -> service.handle("ch-1", "report-1",
+                new HandleReportRequest("REJECTED", "NONE", null, null), "admin-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.REPORT_NOT_FOUND));
+        verify(reportMapper, never()).updateById(any(Report.class));
     }
 
     private ChannelAccessService.ChannelAccessContext context() {

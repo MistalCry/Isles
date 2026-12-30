@@ -19,23 +19,18 @@
  * 需要平台超管、mock-openai（`node tools/mock-openai/server.mjs 1235`）与本机 mysql 客户端。
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = process.env.MOCK_URL || 'http://127.0.0.1:1235'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 /** 等几个扫描周期（cron 0/10 → 25 秒覆盖 2 个周期） */
 const TICK_WAIT_MS = Number(process.env.TICK_WAIT_MS || 25_000)
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 const results = []
 const cleanup = {
@@ -112,12 +107,7 @@ function sleep(ms) {
 function dbRows(sql) {
   let output
   try {
-    output = execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`,
-        '--default-character-set=utf8mb4', DB.name, '-N', '-B', '-e', sql],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    output = runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,

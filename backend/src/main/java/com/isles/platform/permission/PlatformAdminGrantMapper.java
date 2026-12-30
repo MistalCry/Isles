@@ -18,7 +18,7 @@ public interface PlatformAdminGrantMapper extends BaseMapper<PlatformAdminGrant>
     @Select("""
             SELECT * FROM platform_admin_grants
             WHERE user_id = #{userId}
-              AND (expires_at IS NULL OR expires_at > CURRENT_TIMESTAMP(3))
+              AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP(3))
             """)
     PlatformAdminGrant selectActiveByUserId(@Param("userId") String userId);
 

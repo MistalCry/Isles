@@ -21,7 +21,7 @@ vi.mock('@/api/ai', () => ({
   listMessages: mocks.listMessages,
   createConversation: mocks.createConversation,
   streamChat: mocks.streamChat,
-  stopMessage: vi.fn(),
+  stopMessage: vi.fn().mockResolvedValue(undefined),
   deleteConversation: vi.fn(),
   renameConversation: vi.fn(),
   regenerateChat: vi.fn(),
@@ -40,7 +40,7 @@ const TOOL_SOURCES = [{ postId: '01POSTTOOL0000000000000000', title: '工具真�
 /** 把消息对象上的 sources 标题渲染出来，便于断言「界面最终用了哪批来源」 */
 const AiMessageItemStub = defineComponent({
   name: 'AiMessageItem',
-  props: ['message', 'streaming'],
+  props: { message: Object, streaming: Boolean },
   template: `<div class="msg-stub" :data-role="message.role">
     <span class="msg-stub__content">{{ message.content }}</span>
     <span class="msg-stub__sources">{{ (message.sources || []).map((s) => s.title).join('|') }}</span>
@@ -65,12 +65,12 @@ function baseMocks() {
   mocks.listMessages.mockResolvedValue({ items: [], nextCursor: null })
 }
 
-async function mountPanel() {
+async function mountPanel(realMessage = false) {
   const wrapper = mount(AiChatPanel, {
     props: { scope: 'GLOBAL' },
     global: {
       stubs: {
-        AiMessageItem: AiMessageItemStub,
+        AiMessageItem: realMessage ? false : AiMessageItemStub,
         AiSessionSidebar: true,
         'el-scrollbar': { template: '<div><slot /></div>' },
         'el-drawer': { template: '<div><slot /></div>' },
@@ -112,6 +112,58 @@ describe('AiChatPanel 来源引用', () => {
 
   afterEach(() => {
     localStorage.clear()
+  })
+
+  it('全站使用通用对话，频道助手展示频道范围并保留真实来源和可读模型名', async () => {
+    const wrapper = await mountPanel(true)
+    expect(wrapper.text()).toContain('可以聊日常问题')
+    expect(wrapper.get('.el-input-stub').attributes('placeholder')).toContain('问个问题')
+    await wrapper.setProps({ scope: 'CHANNEL_ASSISTANT', channelId: 'channel' })
+    await flushPromises()
+    expect(wrapper.text()).toContain('优先参考本频道')
+    expect(wrapper.text()).not.toContain('可以聊日常问题')
+    mocks.streamChat.mockImplementation(async (_id, _payload, handlers) => {
+      const meta = { messageId: 'reply', conversationId: 'c', sources: [], deepThinking: false }
+      handlers.onMeta({ ...meta, model: 'first-unavailable' })
+      handlers.onMeta({ ...meta, model: 'mock-chat' })
+      handlers.onDelta('**频道')
+      await flushPromises()
+      handlers.onDelta('回答**')
+      handlers.onSources({ sources: [{ id: 's', title: '频道帖子', url: '/posts/s' }] })
+      handlers.onDone({ messageId: 'reply', aborted: false, status: 'COMPLETED' })
+    })
+    await ask(wrapper, '测试提问')
+    expect(mocks.createConversation).toHaveBeenCalledWith(expect.objectContaining({
+      scope: 'CHANNEL_ASSISTANT', channelId: 'channel',
+    }))
+    expect(wrapper.findAll('.ai-message--assistant')).toHaveLength(1)
+    expect(wrapper.get('.ai-message__markdown strong').text()).toBe('频道回答')
+    expect(wrapper.get('.ai-message--assistant .ai-message__head').text()).toContain('mock')
+    expect(wrapper.text()).not.toContain('mock-chat')
+    expect(wrapper.text()).not.toContain('first-unavailable')
+    expect(wrapper.get('.ai-sources').text()).toContain('频道帖子')
+    wrapper.unmount()
+  })
+
+  it('切换到其他频道后中止旧流并忽略迟到的片段', async () => {
+    let late!: () => void
+    const wrapper = await mountPanel()
+    mocks.streamChat.mockImplementation((_id, _payload, handlers, signal) => new Promise<void>(resolve => {
+      handlers.onMeta({ messageId: 'old', conversationId: 'old', sources: [] })
+      late = () => {
+        expect(signal.aborted).toBe(true)
+        handlers.onMeta({ messageId: 'old', conversationId: 'old', sources: [] })
+        handlers.onDelta('旧频道回答')
+        resolve()
+      }
+    }))
+    await ask(wrapper, '旧频道问题')
+    await wrapper.setProps({ scope: 'CHANNEL', channelId: 'another' })
+    await flushPromises()
+    late()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('旧频道回答')
+    wrapper.unmount()
   })
 
   it('工具模式：sources 事件整体替换 meta 兜底来源', async () => {

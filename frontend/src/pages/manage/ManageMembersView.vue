@@ -9,6 +9,8 @@ import { useAuthStore } from '@/stores/auth'
 import {
   CHANNEL_PERMISSIONS,
   hasChannelPermission,
+  isBoardAdminRole,
+  isChannelOwner,
   permissionLabel,
   resolveChannelPermissions,
 } from '@/utils/channelPermissions'
@@ -41,6 +43,7 @@ const canAssignRole = computed(() => hasChannelPermission(permissions.value, CHA
 const canMute = computed(() => hasChannelPermission(permissions.value, CHANNEL_PERMISSIONS.MEMBER_MUTE))
 const canRemove = computed(() => hasChannelPermission(permissions.value, CHANNEL_PERMISSIONS.MEMBER_REMOVE))
 const canManageRoles = computed(() => hasChannelPermission(permissions.value, CHANNEL_PERMISSIONS.ROLE_MANAGE))
+const owner = computed(() => isChannelOwner(props.channel, auth.currentUser?.id))
 
 async function loadRoles(): Promise<void> {
   rolesLoading.value = true
@@ -68,7 +71,7 @@ function openCreateRole(): void {
 }
 
 function openEditRole(role: ChannelRoleItem): void {
-  if (role.isSystem) return
+  if (role.isSystem && !(owner.value && isBoardAdminRole(role))) return
   editingRole.value = role
   roleEditorOpen.value = true
 }
@@ -141,9 +144,9 @@ onMounted(() => {
                 <strong>{{ role.name }}</strong>
                 <el-tag v-if="role.isSystem" size="small" type="info" effect="plain">{{ t('common.system') }}</el-tag>
               </div>
-              <div v-if="canManageRoles && !role.isSystem" class="role-card__actions">
+              <div v-if="canManageRoles && (!role.isSystem || (owner && isBoardAdminRole(role)))" class="role-card__actions">
                 <el-button text size="small" @click="openEditRole(role)">{{ t('common.edit') }}</el-button>
-                <el-button text size="small" type="danger" @click="deleteRole(role)">{{ t('common.delete') }}</el-button>
+                <el-button v-if="!role.isSystem" text size="small" type="danger" @click="deleteRole(role)">{{ t('common.delete') }}</el-button>
               </div>
             </header>
             <p class="muted role-card__desc">{{ role.description || t('common.noDescription') }}</p>
@@ -164,6 +167,9 @@ onMounted(() => {
                   })
                 }}
               </span>
+              <el-tag v-else-if="isBoardAdminRole(role)" type="warning" size="small">
+                {{ t('manage.members.boardRequired') }}
+              </el-tag>
             </footer>
           </article>
         </div>

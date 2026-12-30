@@ -71,7 +71,7 @@ public class SearxngSearchProvider implements SearchProvider {
 
     @Override
     public boolean available() {
-        return TYPE_SEARXNG.equals(providerType()) && !baseUrl().isBlank();
+        return (TYPE_SEARXNG.equals(providerType()) || "AUTO".equals(providerType())) && !baseUrl().isBlank();
     }
 
     @Override
@@ -138,7 +138,7 @@ public class SearxngSearchProvider implements SearchProvider {
                 HttpResponse<String> response = httpClient.send(request,
                         HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
                 if (response.statusCode() >= 500) {
-                    log.warn("SearXNG 返回 {}（第 {} 次）q={}", response.statusCode(), attempt, uri.getQuery());
+                    log.warn("SearXNG 返回 {}（第 {} 次）", response.statusCode(), attempt);
                     continue;
                 }
                 if (response.statusCode() != 200) {
@@ -153,12 +153,12 @@ public class SearxngSearchProvider implements SearchProvider {
                 }
                 return root;
             } catch (IOException ex) {
-                log.warn("SearXNG 请求失败（第 {} 次）q={} reason={}", attempt, queryOf(uri), ex.toString());
+                log.warn("SearXNG 请求失败（第 {} 次）reason={}", attempt, ex.getClass().getSimpleName());
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
                 return null;
             } catch (RuntimeException ex) {
-                log.warn("SearXNG 响应解析失败（第 {} 次）reason={}", attempt, ex.toString());
+                log.warn("SearXNG 响应解析失败（第 {} 次）reason={}", attempt, ex.getClass().getSimpleName());
             }
         }
         return null;
@@ -283,10 +283,5 @@ public class SearxngSearchProvider implements SearchProvider {
             return null;
         }
         return value.length() <= max ? value : value.substring(0, max) + "…";
-    }
-
-    private static String queryOf(URI uri) {
-        String query = uri.getQuery();
-        return query == null ? "" : query.length() > 80 ? query.substring(0, 80) : query;
     }
 }

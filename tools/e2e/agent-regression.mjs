@@ -9,7 +9,7 @@
  *
  * 前置：
  *   - mock-openai：`node tools/mock-openai/server.mjs 1235`（脚本用 /debug/agent-plan 注入计划）
- *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD（默认 admin_demo / Passw0rd123）
+ *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD（必须显式设置）
  *   - 本机 mysql 客户端（校验 is_agent / is_ai_generated / 级联清理；缺失时相关用例跳过）
  *
  * 说明：代理固定用平台**默认模型**（AgentRuntime#resolveDefault），所以脚本会临时建一个指向 mock 的
@@ -18,12 +18,13 @@
  * 运行：BASE_URL=http://127.0.0.1:8082/api/v1 MOCK_URL=http://127.0.0.1:1235 node tools/e2e/agent-regression.mjs
  */
 
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = process.env.MOCK_URL || 'http://127.0.0.1:1235'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 /** 1 = 调度模式（验证 tick），默认主链路模式 */
 const TICK_MODE = process.env.AGENT_TICK_MODE === '1'
 /** 等 tick 挑中活跃代理的上限（概率 0.3/tick，10 秒一 tick） */
@@ -140,21 +141,11 @@ async function clearMockRequests() {
 // ---------------------------------------------------------------------------
 
 // 用 E2E_ 前缀：外层 shell 里常有项目无关的 DB_* 变量，直接读会被带偏
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 function dbExec(sql) {
   try {
-    return execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`, DB.name, '-N', '-B', '-e', sql],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    return runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,

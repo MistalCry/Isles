@@ -85,6 +85,16 @@ class HtmlSanitizerTest {
     }
 
     @Test
+    void should_keep_hr_separator_used_by_ai_backfill_without_allowing_unsafe_markup() {
+        String cleaned = HtmlSanitizer.sanitize(
+                "<p>原文</p><hr><p>进展</p><script>alert(1)</script>"
+                        + "<img src=\"/uploads/a.jpg\" onerror=\"alert(2)\">");
+
+        assertThat(cleaned).contains("<p>原文</p>").contains("<hr>").contains("进展");
+        assertThat(cleaned).doesNotContain("<script").doesNotContain("onerror");
+    }
+
+    @Test
     void should_return_null_or_blank_unchanged() {
         assertThat(HtmlSanitizer.sanitize(null)).isNull();
         assertThat(HtmlSanitizer.sanitize("   ")).isEqualTo("   ");

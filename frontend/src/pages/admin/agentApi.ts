@@ -16,6 +16,8 @@ export interface AgentProfile {
   tone: AgentTone
   /** 活跃时段，每段 [startHour, endHour)，0-24 */
   activeHours: Array<[number, number]>
+  /** AI 时区（IANA，如 Asia/Shanghai），活跃时段与跟进检查按此解释 */
+  timezone: string
   postsPerDay: number
   commentsPerDay: number
   /** 允许活动的频道 ID；空数组=全站公开频道 */
@@ -51,6 +53,10 @@ export interface AgentSwitches {
   enabled: boolean
   dailyPostLimit: number
   dailyTokenBudget: number
+  minPostIntervalMinutes?: number
+  minCommentIntervalMinutes?: number
+  /** 事件跟进全局开关；null = 后端未返回该字段（旧版本） */
+  followUpEnabled?: boolean | null
 }
 
 /**
@@ -102,6 +108,62 @@ export interface AgentRunPage {
   total: number
   page: number
   size: number
+}
+
+export interface AgentFollowSource {
+  url: string
+  title?: string | null
+  publisher?: string | null
+  firstSeenAt?: string | null
+  lastSeenAt?: string | null
+  lastUsedAt?: string | null
+  usedCount: number
+}
+
+export interface AgentFollowPostLink {
+  postId: string
+  kind: 'ROOT' | 'FOLLOW_UP' | string
+  createdAt?: string | null
+}
+
+export interface AgentFollowCheck {
+  id: string
+  checkedAt?: string | null
+  localDate?: string | null
+  outcome: string
+  followPostId?: string | null
+  summary?: string | null
+  error?: string | null
+  tokensIn: number
+  tokensOut: number
+}
+
+export interface AgentFollowTask {
+  id: string
+  agentId: string
+  channelId?: string | null
+  boardId?: string | null
+  rootPostId?: string | null
+  title?: string | null
+  searchTopic?: string | null
+  horizon: string
+  status: string
+  expiresAt?: string | null
+  nextCheckAt?: string | null
+  lastCheckedAt?: string | null
+  lastCheckOutcome?: string | null
+  lastCheckError?: string | null
+  progressCount: number
+  lastProgressAt?: string | null
+  lastFollowPostId?: string | null
+  sources: AgentFollowSource[]
+  posts: AgentFollowPostLink[]
+  recentChecks: AgentFollowCheck[]
+}
+
+export interface AgentFollowPage {
+  items: AgentFollowTask[]
+  nextCursor?: string | null
 }
 
 export interface AgentProfilePayload {
@@ -210,6 +272,13 @@ export function toAgentUser(value: unknown): AgentUser | null {
       interests: strList(profileRaw.interests),
       tone: toneOf(profileRaw.tone),
       activeHours: hourRanges(profileRaw.activeHours ?? profileRaw.active_hours),
+      timezone:
+        str(raw.timezone) ??
+        str(raw.timeZone) ??
+        str(raw.time_zone) ??
+        str(profileRaw.timezone) ??
+        str(profileRaw.time_zone) ??
+        'UTC',
       postsPerDay: num(profileRaw.postsPerDay ?? profileRaw.posts_per_day, 2),
       commentsPerDay: num(profileRaw.commentsPerDay ?? profileRaw.comments_per_day, 8),
       channels: strList(profileRaw.channels),
@@ -254,6 +323,95 @@ export function toAgentRun(value: unknown): AgentRun | null {
     tokensOut: raw.tokensOut === undefined ? null : num(raw.tokensOut),
     planJson: raw.planJson ?? raw.plan_json,
     toolCallsJson: raw.toolCallsJson ?? raw.tool_calls_json,
+  }
+}
+
+export function toAgentFollowSource(value: unknown): AgentFollowSource | null {
+  const raw = record(value)
+  if (!raw) return null
+  const url = str(raw.url)
+  if (!url) return null
+  return {
+    url,
+    title: str(raw.title),
+    publisher: str(raw.publisher),
+    firstSeenAt: str(raw.firstSeenAt) ?? str(raw.first_seen_at),
+    lastSeenAt: str(raw.lastSeenAt) ?? str(raw.last_seen_at),
+    lastUsedAt: str(raw.lastUsedAt) ?? str(raw.last_used_at),
+    usedCount: num(raw.usedCount ?? raw.used_count),
+  }
+}
+
+export function toAgentFollowPostLink(value: unknown): AgentFollowPostLink | null {
+  const raw = record(value)
+  if (!raw) return null
+  const postId = str(raw.postId) ?? str(raw.post_id)
+  if (!postId) return null
+  const kindRaw = String(raw.kind ?? 'ROOT').toUpperCase()
+  return {
+    postId,
+    kind: kindRaw === 'FOLLOW_UP' ? 'FOLLOW_UP' : 'ROOT',
+    createdAt: str(raw.createdAt) ?? str(raw.created_at),
+  }
+}
+
+export function toAgentFollowCheck(value: unknown): AgentFollowCheck | null {
+  const raw = record(value)
+  if (!raw) return null
+  const id = str(raw.id)
+  if (!id) return null
+  return {
+    id,
+    checkedAt: str(raw.checkedAt) ?? str(raw.checked_at),
+    localDate: str(raw.localDate) ?? str(raw.local_date),
+    outcome: String(raw.outcome ?? 'UNKNOWN').toUpperCase(),
+    followPostId: str(raw.followPostId) ?? str(raw.follow_post_id),
+    summary: str(raw.summary),
+    error: str(raw.error),
+    tokensIn: num(raw.tokensIn ?? raw.tokens_in),
+    tokensOut: num(raw.tokensOut ?? raw.tokens_out),
+  }
+}
+
+export function toAgentFollowTask(value: unknown): AgentFollowTask | null {
+  const raw = record(value)
+  if (!raw) return null
+  const id = str(raw.id)
+  if (!id) return null
+  const sourcesRaw = Array.isArray(raw.sources) ? raw.sources : []
+  const postsRaw = Array.isArray(raw.posts) ? raw.posts : []
+  const checksRaw = Array.isArray(raw.recentChecks)
+    ? raw.recentChecks
+    : Array.isArray(raw.recent_checks)
+      ? raw.recent_checks
+      : []
+  return {
+    id,
+    agentId: str(raw.agentId) ?? str(raw.agent_id) ?? '',
+    channelId: str(raw.channelId) ?? str(raw.channel_id),
+    boardId: str(raw.boardId) ?? str(raw.board_id),
+    rootPostId: str(raw.rootPostId) ?? str(raw.root_post_id),
+    title: str(raw.title),
+    searchTopic: str(raw.searchTopic) ?? str(raw.search_topic),
+    horizon: String(raw.horizon ?? 'NORMAL').toUpperCase(),
+    status: String(raw.status ?? 'TRACKING').toUpperCase(),
+    expiresAt: str(raw.expiresAt) ?? str(raw.expires_at),
+    nextCheckAt: str(raw.nextCheckAt) ?? str(raw.next_check_at),
+    lastCheckedAt: str(raw.lastCheckedAt) ?? str(raw.last_checked_at),
+    lastCheckOutcome: str(raw.lastCheckOutcome) ?? str(raw.last_check_outcome),
+    lastCheckError: str(raw.lastCheckError) ?? str(raw.last_check_error),
+    progressCount: num(raw.progressCount ?? raw.progress_count),
+    lastProgressAt: str(raw.lastProgressAt) ?? str(raw.last_progress_at),
+    lastFollowPostId: str(raw.lastFollowPostId) ?? str(raw.last_follow_post_id),
+    sources: sourcesRaw
+      .map(toAgentFollowSource)
+      .filter((item): item is AgentFollowSource => Boolean(item)),
+    posts: postsRaw
+      .map(toAgentFollowPostLink)
+      .filter((item): item is AgentFollowPostLink => Boolean(item)),
+    recentChecks: checksRaw
+      .map(toAgentFollowCheck)
+      .filter((item): item is AgentFollowCheck => Boolean(item)),
   }
 }
 
@@ -306,6 +464,7 @@ export async function updateAdminAgent(agentId: string, payload: AgentProfilePay
   if (profile.interests !== undefined) body.interests = profile.interests
   if (profile.tone !== undefined) body.tone = profile.tone
   if (profile.activeHours !== undefined) body.activeHours = profile.activeHours
+  if (profile.timezone !== undefined) body.timezone = profile.timezone.trim() || 'UTC'
   if (profile.postsPerDay !== undefined) body.postsPerDay = profile.postsPerDay
   if (profile.commentsPerDay !== undefined) body.commentsPerDay = profile.commentsPerDay
   if (profile.channels !== undefined) body.channels = profile.channels
@@ -334,6 +493,12 @@ export async function getAgentSwitches(): Promise<AgentSwitches | null> {
       enabled: Boolean(raw.enabled),
       dailyPostLimit: num(raw.dailyPostLimit, 0),
       dailyTokenBudget: num(raw.dailyTokenBudget, 0),
+      minPostIntervalMinutes: num(raw.minPostIntervalMinutes, 0),
+      minCommentIntervalMinutes: num(raw.minCommentIntervalMinutes, 0),
+      followUpEnabled:
+        raw.followUpEnabled === undefined || raw.followUpEnabled === null
+          ? null
+          : Boolean(raw.followUpEnabled),
     }
   } catch {
     return null
@@ -381,4 +546,15 @@ export async function listAdminAgentRuns(
     params: { page: params.page ?? 1, size: params.size ?? 20 },
   })
   return pageOf(data, toAgentRun)
+}
+
+/** 代理的事件跟进任务、来源与最近检查状态（只读） */
+export async function listAdminAgentFollowUps(agentId: string): Promise<AgentFollowPage> {
+  const { data } = await http.get(`/admin/agents/${encodeURIComponent(agentId)}/follow-ups`)
+  const raw = record(data) ?? {}
+  const items = Array.isArray(raw.items) ? raw.items : Array.isArray(data) ? data : []
+  return {
+    items: items.map(toAgentFollowTask).filter((item): item is AgentFollowTask => Boolean(item)),
+    nextCursor: str(raw.nextCursor),
+  }
 }

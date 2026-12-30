@@ -82,7 +82,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
             ServletRequestBindingException.class})
     public ResponseEntity<ErrorResponse> handleBadRequest(Exception ex, HttpServletRequest request) {
-        log.debug("请求参数不合法 requestId={} message={}", requestId(request), ex.getMessage());
+        log.debug("请求参数不合法 requestId={} type={}", requestId(request), ex.getClass().getSimpleName());
         // 枚举/类型解析失败时把「哪个字段、什么值」透出来，否则前端只能看到一句笼统的 400
         String detail = rootCauseMessage(ex);
         List<FieldErrorDetail> details = detail == null

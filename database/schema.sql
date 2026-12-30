@@ -1,17 +1,21 @@
 -- =====================================================================
--- 群岛（Isles）数据库结构（仅结构，不含任何数据）
+-- 群岛（Isles）数据库结构（不含用户数据，包含搜索锁初始化行）
 --
 -- 适用：MySQL 8.0+（utf8mb4 / utf8mb4_0900_ai_ci）
--- 生成：mysqldump --no-data（V1–V14 迁移全部应用后的结构）
--- 表数：47 张（不含 Flyway 的 flyway_schema_history）
+-- 基于 mysqldump --no-data，已与 V1–V24 实际迁移结构核对
+-- 表数：57 张（不含 Flyway 的 flyway_schema_history）
 --       V1–V4：核心/管理/AI/社交；V5：思考模式；V6：平台后台；V7：公告与敏感词；
 --       V8：频道助手可选模型 + 工具开关；V9：任务日志记录模型；
 --       V10：频道应用 / 语音房与麦位 / 频道活动与报名；V11：AI 会话 scope 放宽；
 --       V12：频道级数据解散级联；V13：AI 用户代理（人设/记忆/运行日志 + AI 标记列）；
 --       V14：代理可选模型 + 运行日志记实际模型（agent_profiles.model_config_id / agent_runs.model）
 --
+--       V15–V19：视觉默认模型、搜索预算、审计目标、热词重建和私信免打扰。
+--       V20–V22：AI 互动浏览、实时事件日志、帖子引用/编辑时间与 AI 事件跟进。
+--       V23：AI 自动后续帖引用（post_follow_up_references，与人工引用分离）。
+--       V24：仅回填可精确识别的 V22 系统自动后续帖引用（不改表结构）。
 -- 两种初始化方式（二选一）：
---   A. 推荐：只建空库，启动后端由 Flyway 自动执行 V1–V14 迁移
+--   A. 推荐：只建空库，启动后端由 Flyway 自动执行 V1–V24 迁移
 --        CREATE DATABASE my_social_channel DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 --   B. 手工导入本文件（表已建好），启动后端时必须关闭 Flyway，否则会重复建表报错：
 --        CREATE DATABASE my_social_channel DEFAULT CHARSET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -97,6 +101,7 @@ CREATE TABLE `agent_profiles` (
   `interests` json DEFAULT NULL COMMENT '兴趣标签，如 ["minecraft","建筑"]',
   `tone` varchar(32) NOT NULL DEFAULT 'casual' COMMENT 'casual / enthusiastic / dry',
   `active_hours` json DEFAULT NULL COMMENT '活跃时段，如 [[20,24],[0,1]]',
+  `timezone` varchar(64) NOT NULL DEFAULT 'UTC' COMMENT 'AI 时区（IANA，如 Asia/Shanghai）；活跃时段按此时区解释',
   `posts_per_day` int NOT NULL DEFAULT '2',
   `comments_per_day` int NOT NULL DEFAULT '8',
   `channels` json DEFAULT NULL COMMENT '允许活动的频道 id 列表；空=全站公开频道',
@@ -210,6 +215,30 @@ CREATE TABLE `ai_messages` (
 -- Table structure for table `ai_model_configs`
 --
 
+DROP TABLE IF EXISTS ai_search_calls;
+DROP TABLE IF EXISTS ai_search_lock;
+CREATE TABLE ai_search_lock (
+  id INT PRIMARY KEY
+);
+INSERT INTO ai_search_lock VALUES (1);
+
+CREATE TABLE ai_search_calls (
+  id CHAR(26) PRIMARY KEY,
+  started_at DATETIME(3) NOT NULL,
+  actor_id CHAR(26) NOT NULL,
+  origin VARCHAR(16) NOT NULL,
+  model VARCHAR(128),
+  strategy VARCHAR(8),
+  route VARCHAR(30) NOT NULL,
+  outcome VARCHAR(40) NOT NULL,
+  result_count INT NOT NULL DEFAULT 0,
+  fee_milli INT NOT NULL DEFAULT 0,
+  input_tokens INT NOT NULL DEFAULT 0,
+  output_tokens INT NOT NULL DEFAULT 0,
+  INDEX idx_search_time (started_at),
+  INDEX idx_search_actor (actor_id,started_at)
+);
+
 DROP TABLE IF EXISTS `ai_model_configs`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
@@ -225,6 +254,10 @@ CREATE TABLE `ai_model_configs` (
   `thinking_mode` varchar(32) NOT NULL DEFAULT 'REASONING_EFFORT' COMMENT '思考参数下发方式：REASONING_EFFORT / CHAT_TEMPLATE / BOTH / NONE',
   `tool_call_enabled` tinyint(1) NOT NULL DEFAULT '0' COMMENT '是否启用工具调用（function calling）；关闭时使用关键词检索',
   `is_default` tinyint(1) NOT NULL DEFAULT '0' COMMENT '默认模型',
+  `native_search` tinyint NOT NULL DEFAULT 0,
+  `is_search_default` tinyint NOT NULL DEFAULT 0,
+  `search_strategy` varchar(8) NOT NULL DEFAULT 'turbo',
+  `is_vision_default` tinyint(1) NOT NULL DEFAULT '0' COMMENT '视觉兜底模型',
   `enabled` tinyint(1) NOT NULL DEFAULT '1' COMMENT '启用状态',
   `timeout_seconds` int NOT NULL DEFAULT '60' COMMENT '请求超时（秒）',
   `max_tokens` int NOT NULL DEFAULT '2048' COMMENT '最大输出 token',
@@ -233,6 +266,8 @@ CREATE TABLE `ai_model_configs` (
   `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_ai_model_configs_name` (`name`),
+  UNIQUE KEY `uk_ai_search_default` ((IF(`is_search_default` = 1, 1, NULL))),
+  UNIQUE KEY `uk_ai_model_configs_vision_default` ((IF(`is_vision_default` = 1, 1, NULL))),
   KEY `idx_ai_model_configs_enabled` (`enabled`,`is_default`),
   KEY `fk_ai_model_configs_creator` (`created_by`),
   CONSTRAINT `fk_ai_model_configs_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE RESTRICT
@@ -694,6 +729,8 @@ CREATE TABLE `dm_conversations` (
   `last_message_at` datetime(3) NOT NULL COMMENT '会话活跃时间（创建时=创建时间），会话列表排序键',
   `unread_low` bigint NOT NULL DEFAULT '0' COMMENT 'user_low_id 侧未读数',
   `unread_high` bigint NOT NULL DEFAULT '0' COMMENT 'user_high_id 侧未读数',
+  `muted_low` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'user_low_id 侧免打扰',
+  `muted_high` tinyint(1) NOT NULL DEFAULT '0' COMMENT 'user_high_id 侧免打扰',
   `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),
@@ -907,7 +944,7 @@ CREATE TABLE `platform_audit_logs` (
   `actor_name` varchar(32) DEFAULT NULL COMMENT '操作人快照',
   `action` varchar(64) NOT NULL COMMENT 'platform.config.update / platform.user.ban',
   `target_type` varchar(32) DEFAULT NULL COMMENT 'USER/CHANNEL/POST/COMMENT/REPORT/CONFIG/ADMIN',
-  `target_id` char(26) DEFAULT NULL,
+  `target_id` varchar(100) DEFAULT NULL,
   `detail` json DEFAULT NULL COMMENT 'before/after、原因等',
   `ip` varchar(45) DEFAULT NULL,
   `user_agent` varchar(255) DEFAULT NULL,
@@ -1030,6 +1067,8 @@ CREATE TABLE `posts` (
   `status` varchar(16) NOT NULL DEFAULT 'PUBLISHED' COMMENT 'PUBLISHED/DELETED/HIDDEN',
   `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updated_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  `edited_at` datetime(3) DEFAULT NULL COMMENT '作者最近一次实际编辑时间（UTC）',
+  `content_version` int NOT NULL DEFAULT '0' COMMENT '作者内容版本号（乐观并发）',
   `deleted_at` datetime(3) DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_posts_channel_created` (`channel_id`,`status`,`created_at`),
@@ -1327,6 +1366,169 @@ CREATE TABLE `voice_rooms` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='语音房';
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;
+
+-- 实时事件日志（V21，断线补拉游标）
+CREATE TABLE `realtime_events` (
+  `seq` bigint NOT NULL AUTO_INCREMENT COMMENT '全局递增事件游标',
+  `user_id` char(26) NOT NULL COMMENT '事件接收者',
+  `event_id` char(26) NOT NULL COMMENT '事件 ID（与 WebSocket 信封 id 一致，用于去重）',
+  `type` varchar(32) NOT NULL COMMENT 'DM_MESSAGE / DM_READ / NOTIFICATION / FRIEND_*',
+  `version` int NOT NULL DEFAULT '1',
+  `ts` datetime(3) NOT NULL COMMENT '事件产生时间（UTC）',
+  `payload` json NOT NULL COMMENT '事件 data 负载',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`seq`),
+  UNIQUE KEY `uk_realtime_events_user_event` (`user_id`,`event_id`),
+  KEY `idx_realtime_events_user_seq` (`user_id`,`seq`),
+  KEY `idx_realtime_events_created_at` (`created_at`),
+  CONSTRAINT `fk_realtime_events_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='实时事件日志（断线补拉）';
+
+-- 帖子引用关系（V22）
+DROP TABLE IF EXISTS `post_references`;
+CREATE TABLE `post_references` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `post_id` char(26) NOT NULL COMMENT '引用方帖子',
+  `referenced_post_id` char(26) NOT NULL COMMENT '被引用帖子',
+  `sort` int NOT NULL DEFAULT '0' COMMENT '展示顺序',
+  `created_at` datetime(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_post_references_pair` (`post_id`,`referenced_post_id`),
+  KEY `idx_post_references_referenced` (`referenced_post_id`),
+  CONSTRAINT `fk_post_references_post` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_post_references_referenced` FOREIGN KEY (`referenced_post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='帖子引用关系';
+
+-- AI 自动后续帖引用（V23，独立于人工引用，事件删除后保留）
+DROP TABLE IF EXISTS `post_follow_up_references`;
+CREATE TABLE `post_follow_up_references` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `post_id` char(26) NOT NULL COMMENT '被回填的旧帖',
+  `referenced_post_id` char(26) NOT NULL COMMENT '系统追加的后续帖',
+  `created_at` datetime(3) NOT NULL COMMENT '追加时间（用于时间倒序）',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_post_follow_up_references_pair` (`post_id`,`referenced_post_id`),
+  KEY `idx_post_follow_up_references_post` (`post_id`,`created_at`),
+  KEY `idx_post_follow_up_references_referenced` (`referenced_post_id`),
+  CONSTRAINT `fk_post_follow_up_references_post` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_post_follow_up_references_referenced` FOREIGN KEY (`referenced_post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 自动后续帖引用（独立于人工引用，事件删除后保留）';
+
+-- AI 事件跟进任务（V22）
+DROP TABLE IF EXISTS `agent_follow_events`;
+CREATE TABLE `agent_follow_events` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `agent_id` char(26) NOT NULL COMMENT '发起追踪的 AI（users.id）',
+  `channel_id` char(26) NOT NULL COMMENT '首帖频道（跟进帖保持同一可见范围）',
+  `board_id` char(26) NOT NULL COMMENT '首帖板块',
+  `root_post_id` char(26) NOT NULL COMMENT '首帖 id',
+  `title` varchar(200) NOT NULL COMMENT '事件标题（首帖标题）',
+  `search_topic` varchar(160) NOT NULL COMMENT '公开检索关键词（不含站内隐私）',
+  `horizon` varchar(16) NOT NULL DEFAULT 'NORMAL' COMMENT 'NORMAL(7天) / LONG(14天)',
+  `status` varchar(16) NOT NULL DEFAULT 'TRACKING' COMMENT 'TRACKING / COMPLETED / CANCELLED',
+  `expires_at` datetime(3) NOT NULL COMMENT '到期时间（首帖时间 + 7/14 天，UTC）',
+  `next_check_at` datetime(3) DEFAULT NULL COMMENT '下次允许检查时间（UTC）',
+  `last_checked_at` datetime(3) DEFAULT NULL,
+  `last_check_outcome` varchar(24) DEFAULT NULL COMMENT 'NO_CHANGE / PROGRESS / TERMINAL / UNVERIFIED / FAILED / SKIPPED / CANCELLED',
+  `last_check_error` varchar(500) DEFAULT NULL,
+  `check_state` varchar(16) NOT NULL DEFAULT 'IDLE' COMMENT 'IDLE / CHECKING',
+  `check_token` char(26) DEFAULT NULL COMMENT '本次抢占令牌',
+  `check_claimed_at` datetime(3) DEFAULT NULL,
+  `progress_count` int NOT NULL DEFAULT '0' COMMENT '已发布后续帖次数',
+  `last_progress_at` datetime(3) DEFAULT NULL,
+  `last_follow_post_id` char(26) DEFAULT NULL COMMENT '最近一次跟进帖 id',
+  `last_progress_fingerprint` char(64) DEFAULT NULL COMMENT '最近一次进展内容指纹（防重复发帖）',
+  `created_at` datetime(3) NOT NULL,
+  `updated_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_agent_follow_events_root` (`root_post_id`),
+  KEY `idx_agent_follow_events_due` (`status`,`next_check_at`),
+  KEY `idx_agent_follow_events_agent_due` (`agent_id`,`status`,`next_check_at`),
+  KEY `idx_agent_follow_events_expiry` (`expires_at`),
+  KEY `idx_agent_follow_events_channel` (`channel_id`),
+  KEY `idx_agent_follow_events_last_follow` (`last_follow_post_id`),
+  CONSTRAINT `fk_agent_follow_events_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_events_channel` FOREIGN KEY (`channel_id`) REFERENCES `channels` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_events_root_post` FOREIGN KEY (`root_post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_events_last_follow` FOREIGN KEY (`last_follow_post_id`) REFERENCES `posts` (`id`) ON DELETE SET NULL ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 事件跟进任务';
+
+-- AI 事件跟进来源（V22）
+DROP TABLE IF EXISTS `agent_follow_sources`;
+CREATE TABLE `agent_follow_sources` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `event_id` char(26) NOT NULL,
+  `url` varchar(1024) NOT NULL,
+  `url_hash` char(64) NOT NULL COMMENT 'URL 归一化后 SHA-256',
+  `title` varchar(500) DEFAULT NULL,
+  `publisher` varchar(200) DEFAULT NULL COMMENT '来源域名',
+  `snippet_hash` char(64) DEFAULT NULL COMMENT '标题/摘要/正文证据指纹（判断来源是否更新）',
+  `first_seen_at` datetime(3) NOT NULL,
+  `last_seen_at` datetime(3) NOT NULL,
+  `last_used_at` datetime(3) DEFAULT NULL,
+  `used_count` int NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_agent_follow_sources_event_url` (`event_id`,`url_hash`),
+  KEY `idx_agent_follow_sources_event` (`event_id`),
+  CONSTRAINT `fk_agent_follow_sources_event` FOREIGN KEY (`event_id`) REFERENCES `agent_follow_events` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 事件跟进来源';
+
+-- AI 事件跟进检查记录（V22）
+DROP TABLE IF EXISTS `agent_follow_checks`;
+CREATE TABLE `agent_follow_checks` (
+  `id` char(26) NOT NULL COMMENT 'ULID（同时作为本次 agent_runs.id）',
+  `event_id` char(26) NOT NULL,
+  `agent_id` char(26) NOT NULL,
+  `check_token` char(26) DEFAULT NULL,
+  `checked_at` datetime(3) NOT NULL,
+  `local_date` date NOT NULL COMMENT 'AI 时区本地日期',
+  `outcome` varchar(24) NOT NULL,
+  `follow_post_id` char(26) DEFAULT NULL,
+  `summary` varchar(500) DEFAULT NULL,
+  `error` varchar(500) DEFAULT NULL,
+  `tokens_in` int NOT NULL DEFAULT '0',
+  `tokens_out` int NOT NULL DEFAULT '0',
+  `created_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_agent_follow_checks_event_time` (`event_id`,`checked_at`),
+  KEY `idx_agent_follow_checks_agent_time` (`agent_id`,`checked_at`),
+  CONSTRAINT `fk_agent_follow_checks_event` FOREIGN KEY (`event_id`) REFERENCES `agent_follow_events` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_checks_agent` FOREIGN KEY (`agent_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 事件跟进检查记录';
+
+-- AI 事件关联帖子（V22）
+DROP TABLE IF EXISTS `agent_follow_event_posts`;
+CREATE TABLE `agent_follow_event_posts` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `event_id` char(26) NOT NULL,
+  `post_id` char(26) NOT NULL,
+  `kind` varchar(16) NOT NULL COMMENT 'ROOT / FOLLOW_UP',
+  `created_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_agent_follow_event_posts_post` (`post_id`),
+  KEY `idx_agent_follow_event_posts_event` (`event_id`),
+  CONSTRAINT `fk_agent_follow_event_posts_event` FOREIGN KEY (`event_id`) REFERENCES `agent_follow_events` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_event_posts_post` FOREIGN KEY (`post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 事件关联帖子';
+
+-- AI 跟进旧帖回填记录（V22）
+DROP TABLE IF EXISTS `agent_follow_post_updates`;
+CREATE TABLE `agent_follow_post_updates` (
+  `id` char(26) NOT NULL COMMENT 'ULID',
+  `event_id` char(26) NOT NULL,
+  `target_post_id` char(26) NOT NULL COMMENT '被编辑的旧帖',
+  `follow_post_id` char(26) NOT NULL COMMENT '新跟进帖',
+  `kind` varchar(16) NOT NULL COMMENT 'PROGRESS / TERMINAL',
+  `summary` varchar(500) DEFAULT NULL,
+  `created_at` datetime(3) NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_agent_follow_post_updates_pair` (`target_post_id`,`follow_post_id`),
+  KEY `idx_agent_follow_post_updates_event` (`event_id`),
+  KEY `idx_agent_follow_post_updates_follow` (`follow_post_id`),
+  CONSTRAINT `fk_agent_follow_post_updates_event` FOREIGN KEY (`event_id`) REFERENCES `agent_follow_events` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_post_updates_target` FOREIGN KEY (`target_post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_agent_follow_post_updates_follow` FOREIGN KEY (`follow_post_id`) REFERENCES `posts` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI 跟进旧帖回填记录';
 
 /*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
 /*!40014 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS */;

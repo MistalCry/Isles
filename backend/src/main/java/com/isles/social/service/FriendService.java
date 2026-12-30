@@ -425,7 +425,7 @@ public class FriendService {
     private void notifyQuietly(String recipientId, FriendRelation relation, User actor, String eventType,
                                String title, String content) {
         notificationService.notifyUser(recipientId, Notification.Type.SYSTEM, null, null, null,
-                actor == null ? null : actor.getId(), title, content);
+                actor == null ? null : actor.getId(), title, content, Map.of("eventType", eventType));
         pushFriendEvent(recipientId, relation, actor, eventType, title, content);
     }
 

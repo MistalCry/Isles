@@ -45,6 +45,23 @@ import static org.mockito.Mockito.when;
  */
 class CommentServiceTest {
 
+    @Test
+    void should_reject_notifying_unrelated_user_as_reply_target() {
+        when(postMapper.selectById("post-1")).thenReturn(post());
+        Comment parent = new Comment();
+        parent.setId("comment-1");
+        parent.setPostId("post-1");
+        parent.setAuthorId("user-1");
+        parent.setStatus(Comment.Status.PUBLISHED.name());
+        when(commentMapper.selectById("comment-1")).thenReturn(parent);
+        assertThatThrownBy(() -> commentService.createComment("post-1",
+                new CreateCommentRequest("回复", "comment-1", "other", null, null), "user-2"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.BUSINESS_RULE_VIOLATION));
+        verify(commentMapper).hasPublishedReply("comment-1", "post-1", "other");
+        verify(commentMapper, never()).insert(any(Comment.class));
+    }
+
     private CommentMapper commentMapper;
     private PostMapper postMapper;
     private UserMapper userMapper;
@@ -92,8 +109,31 @@ class CommentServiceTest {
         assertThat(response.liked()).isFalse();
         verify(commentMapper).insert(any(Comment.class));
         verify(postMapper).addCommentCount("post-1", 1);
+        verify(postMapper, never()).addViewCount("post-1");
         verify(notificationService).notifyUser(anyString(), eq(Notification.Type.POST_COMMENTED), eq("ch-1"),
                 eq("post-1"), anyString(), eq("user-2"), anyString(), anyString());
+    }
+
+    @Test
+    void ai_comment_adds_one_view() {
+        when(postMapper.selectById("post-1")).thenReturn(post());
+        when(accessService.requireVisibleChannel("ch-1", "agent-1")).thenReturn(channel());
+        when(accessService.requireInteractionPermission("ch-1", "agent-1", ChannelPermissions.COMMENT_CREATE))
+                .thenReturn(context());
+        when(commentMapper.insert(any(Comment.class))).thenReturn(1);
+        when(postMapper.addCommentCount("post-1", 1)).thenReturn(1);
+        User agent = commenter();
+        agent.setId("agent-1");
+        agent.setUsername("agent");
+        agent.setIsAgent(true);
+        when(userMapper.selectById("agent-1")).thenReturn(agent);
+
+        CommentResponse response = commentService.createComment("post-1",
+                new CreateCommentRequest("AI 评论", null, null, null, null), "agent-1");
+
+        assertThat(response.isAiGenerated()).isTrue();
+        verify(postMapper).addCommentCount("post-1", 1);
+        verify(postMapper).addViewCount("post-1");
     }
 
     @Test

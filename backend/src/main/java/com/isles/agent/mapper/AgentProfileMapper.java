@@ -21,6 +21,9 @@ public interface AgentProfileMapper extends BaseMapper<AgentProfile> {
     @Select("SELECT * FROM agent_profiles WHERE user_id = #{userId}")
     AgentProfile selectByUserId(@Param("userId") String userId);
 
+    @org.apache.ibatis.annotations.Update("UPDATE agent_profiles SET last_run_at = #{time} WHERE user_id = #{userId}")
+    void touch(@Param("userId") String userId, @Param("time") java.time.LocalDateTime time);
+
     @Select("SELECT COUNT(*) FROM agent_profiles")
     long countAll();
 }

@@ -1,5 +1,7 @@
 # 「群岛 Isles」社区演示数据 · 真实热点来源清单
 
+- **第二阶段扩展（2026-12-29）**：新增 Minecraft、VRChat、主机/独立游戏、ACG、摄影、健身、开源/AI 工作等 7 个频道的内容来源与口径，见 [`tools/demo/expansion/research-brief.md`](../tools/demo/expansion/research-brief.md)（51 个主题，逐条给出日期、URL、已核实事实与限制）。
+
 - **检索日期**：2026-12-29（Asia/Shanghai）
 - **覆盖窗口**：2026-12-15 至 2026-12-29（近两周）
 - **检索方式**：先以 `web_fetch` 直接抓取新闻 RSS/官方页面；对 `web_fetch` 超时或只返回标题的站点，改用 PowerShell `Invoke-WebRequest` 抓取同一 URL 的 RSS/HTML，并用 `Invoke-RestMethod` 调用 Steam 新闻接口。所有条目均来自本次实际抓取到的标题、日期、正文或 RSS 摘要，未使用记忆补写。

@@ -6,6 +6,8 @@ import com.isles.media.service.MediaService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -32,5 +34,11 @@ public class MediaController {
     public MediaUploadResponse upload(@RequestPart("file") MultipartFile file,
                                       @RequestParam("type") String type) {
         return mediaService.upload(file, type, currentUserProvider.requireUserId());
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable String id) {
+        mediaService.deleteUnused(id, currentUserProvider.requireUserId());
     }
 }

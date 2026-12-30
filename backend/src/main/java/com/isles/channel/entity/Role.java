@@ -1,6 +1,8 @@
 package com.isles.channel.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
@@ -23,6 +25,7 @@ public class Role {
     private String description;
     /** JSON 数组，如 {@code ["post.create","comment.create"]}。 */
     private String permissions;
+    @TableField(updateStrategy = FieldStrategy.ALWAYS)
     private String scopeBoardId;
     private Boolean isSystem;
     private Integer sort;

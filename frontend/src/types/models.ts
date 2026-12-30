@@ -115,16 +115,43 @@ export interface Post {
   coverUrl?: string | null
   likeCount: number
   commentCount: number
+  /** 展示浏览量，由后端结合去重评论人数确定。 */
   viewCount?: number
+  /** 未应用评论人数下限的原始浏览量。 */
+  recordedViewCount?: number
   shareCount?: number
   isLiked?: boolean
   isPinned?: boolean
   isEssence?: boolean
   createdAt: string
   updatedAt?: string
+  /** 乐观并发版本号（后端整数）；打开编辑时保存，PATCH 时回传，冲突返回 409。 */
+  contentVersion?: number
+  /** 最近一次编辑时间（作者或 AI 代理编辑后由后端写入；未编辑过为空）。 */
+  editedAt?: string | null
+  /**
+   * 作者手动选择引用的帖子摘要（最多 10 条，列表/详情内联返回，前端不逐条递归查询）。
+   * 不可见引用只保留 available=false 的占位信息，不泄露标题/摘要。
+   */
+  references?: PostReference[]
+  /**
+   * 系统追加的后续进展帖（与 references 同形数组，不参与手动选择，也不被普通编辑清除）。
+   * 后端按时间倒序返回；不可见项同样只给不可用提示。
+   */
+  followUpReferences?: PostReference[]
   topComment?: Comment | null
   /** AI 生成内容（docs/12 §3.5）：不可关闭的「AI」标识 */
   isAiGenerated?: boolean
+}
+
+/** 帖子引用摘要：后端内联返回，available=false 时前端只展示不可用提示。 */
+export interface PostReference {
+  id: Id
+  title?: string | null
+  excerpt?: string | null
+  available: boolean
+  /** 可选：仅后续帖可能附带，用于前端兜底按时间倒序 */
+  createdAt?: string | null
 }
 
 export interface Comment {
@@ -191,6 +218,21 @@ export interface CreatePostPayload {
   contentFormat: ContentFormat
   media?: MediaItem[]
   coverUrl?: string | null
+  /** 可选：被引用帖子的 ID 列表；创建时省略等价于不引用。 */
+  referencePostIds?: string[]
+}
+
+export interface UpdatePostPayload {
+  title?: string
+  content?: string
+  contentFormat?: ContentFormat
+  /** 空串=清除封面；不传=保持不变 */
+  coverUrl?: string | null
+  media?: MediaItem[]
+  /** 省略=保留原引用；空数组=清除；非空=按给定列表替换。 */
+  referencePostIds?: string[]
+  /** 打开编辑时的 contentVersion；省略时后端按旧客户端兼容处理。 */
+  contentVersion?: number
 }
 
 export interface CreateCommentPayload {
@@ -303,6 +345,7 @@ export interface JoinRequestItem {
 export interface NotificationItem {
   id: Id
   type: string
+  eventType?: string | null
   channelId?: string | null
   postId?: string | null
   commentId?: string | null
@@ -338,9 +381,17 @@ export interface ChannelOverview {
 export interface TrendPoint {
   date: string
   members?: number
+  newMembers?: number
+  lostMembers?: number
   visits?: number
+  postViews?: number
+  activeUsers?: number
   posts?: number
+  comments?: number
+  likes?: number
+  shares?: number
   interactions?: number
+  interactionRate?: number
   activeRate?: number
 }
 
@@ -351,6 +402,9 @@ export interface StatDistributionItem {
 
 export interface ManageStats {
   overview?: ChannelOverview | null
+  retention?: { day1Eligible: number; day1Returned: number; day7Eligible: number; day7Returned: number }
+  assistant?: { posts: number; interactions: number; successful: number; completed: number }
+  funnel?: { viewCount: number; likeCount: number; commentCount: number; shareCount: number }
   trend: TrendPoint[]
   boardDistribution: StatDistributionItem[]
   roleDistribution: StatDistributionItem[]
@@ -445,6 +499,7 @@ export interface DmMessage {
 export interface DmConversation {
   id: Id
   peer: UserSummary
+  muted?: boolean
   lastMessage?: DmMessage | null
   unreadCount: number
   updatedAt?: string | null

@@ -3,6 +3,7 @@ package com.isles.agent.service;
 import com.isles.agent.dto.AgentDtos;
 import com.isles.agent.entity.AgentProfile;
 import com.isles.agent.entity.AgentRun;
+import com.isles.agent.follow.AgentFollowUpService;
 import com.isles.agent.mapper.AgentProfileMapper;
 import com.isles.agent.mapper.AgentRunMapper;
 import com.isles.agent.tool.AgentToolbox;
@@ -29,6 +30,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -61,6 +64,7 @@ public class AgentRuntime {
     private static final String SETTING_TWO_PHASE = "agent.twoPhaseEnabled";
     private static final String SETTING_RESEARCH_FIRST = "agent.researchFirst";
 
+    private final Set<String> running = ConcurrentHashMap.newKeySet();
     private final AgentProfileMapper profileMapper;
     private final AgentRunMapper runMapper;
     private final AgentToolbox toolbox;
@@ -76,6 +80,8 @@ public class AgentRuntime {
     private final JsonSupport jsonSupport;
     private final PlatformAuditService auditService;
     private final PlatformSettingService settingService;
+    /** V22：AI 事件跟进（到期清理 + 每日活跃窗口检查）。 */
+    private final AgentFollowUpService followUpService;
 
     // ------------------------------------------------------------------
     // 调度
@@ -87,6 +93,13 @@ public class AgentRuntime {
      * <p>kill switch 关闭时直接返回（连查询都不做），保证 5 秒内生效。
      */
     public TickSummary tick() {
+        LocalDateTime now = ClockTimes.nowUtc();
+        // 到期清理不依赖 AI 当天是否上线/活跃/总开关：每次 tick 都清理
+        try {
+            followUpService.expireDue(now);
+        } catch (RuntimeException ex) {
+            log.error("AI 事件跟进到期清理失败", ex);
+        }
         if (!guard.enabled()) {
             return new TickSummary(0, 0, 0, true);
         }
@@ -95,7 +108,13 @@ public class AgentRuntime {
         int ran = 0;
         int skipped = 0;
         for (AgentProfile profile : profiles) {
-            if (!shouldWake(profile, ClockTimes.nowUtc())) {
+            // 跟进检查按 AI 时区活跃窗口每天执行，不参与 30% 随机唤醒
+            try {
+                followUpService.submitDue(profile, now);
+            } catch (RuntimeException ex) {
+                log.error("AI 事件跟进检查失败 agentId={}", profile.getUserId(), ex);
+            }
+            if (!shouldWake(profile, now)) {
                 continue;
             }
             selected++;
@@ -143,7 +162,7 @@ public class AgentRuntime {
         if (!AgentProfile.Status.ACTIVE.name().equals(profile.getStatus())) {
             return false;
         }
-        if (!inActiveHours(profile.getActiveHours(), now.getHour())) {
+        if (!inActiveHours(profile.getActiveHours(), AgentActiveHours.localHour(profile.getTimezone(), now))) {
             return false;
         }
         return ThreadLocalRandom.current().nextDouble() < ACTION_PROBABILITY;
@@ -153,24 +172,7 @@ public class AgentRuntime {
      * 活跃时段判定：JSON 形如 [[20,24],[0,1]]；为空表示全天可活跃。
      */
     boolean inActiveHours(String activeHoursJson, int hour) {
-        if (activeHoursJson == null || activeHoursJson.isBlank()) {
-            return true;
-        }
-        List<List<Integer>> ranges = parseRanges(activeHoursJson);
-        if (ranges.isEmpty()) {
-            return true;
-        }
-        for (List<Integer> range : ranges) {
-            if (range.size() < 2) {
-                continue;
-            }
-            int start = range.get(0);
-            int end = range.get(1);
-            if (start <= end ? (hour >= start && hour < end) : (hour >= start || hour < end)) {
-                return true;
-            }
-        }
-        return false;
+        return AgentActiveHours.inActiveHours(activeHoursJson, hour);
     }
 
     // ------------------------------------------------------------------
@@ -189,6 +191,15 @@ public class AgentRuntime {
             log.debug("AI 代理已暂停，跳过 agentId={} status={}", profile.getUserId(), profile.getStatus());
             return null;
         }
+        if (!running.add(profile.getUserId())) return null;
+        try {
+            return runExclusive(profile);
+        } finally {
+            running.remove(profile.getUserId());
+        }
+    }
+
+    private AgentRun runExclusive(AgentProfile profile) {
         LocalDateTime startedAt = ClockTimes.nowUtc();
         AgentRun run = new AgentRun();
         run.setId(UlidGenerator.generate());
@@ -219,14 +230,24 @@ public class AgentRuntime {
                 appendNote(run, choice.note());
             }
 
-            List<String> channelIds = resolveChannels(profile);
-            List<AgentPlanner.ChannelBrief> briefs = toBriefs(channelIds);
-            List<com.isles.agent.entity.AgentMemory> memories = memoryService.recentTopics(
-                    profile.getUserId(), MEMORY_PROMPT_LIMIT);
-
-            AgentToolbox.AgentContext context = new AgentToolbox.AgentContext(profile.getUserId(), profile,
-                    channelIds);
+            Set<String> tools = AgentToolbox.enabled(profile, jsonSupport);
+            if (tools.stream().allMatch(name -> "none".equals(name) || "generate_image".equals(name))) {
+                return finish(run, AgentRun.Status.SKIPPED, null, null, "未启用可执行工具", null, 0, 0);
+            }
             boolean twoPhase = settingService.getBoolean(SETTING_TWO_PHASE);
+            List<String> channelIds = resolveChannels(profile);
+            if (channelIds.isEmpty() && !parseStringList(profile.getChannels()).isEmpty()) {
+                return finish(run, AgentRun.Status.SKIPPED, null, null, "指定频道不可用或未加入，请重新选择频道", null, 0, 0);
+            }
+            // 每次只在一个频道内研究和产出，避免把私密频道的内容带到其他频道。
+            if (twoPhase && channelIds.size() > 1) {
+                channelIds = List.of(channelIds.get(ThreadLocalRandom.current().nextInt(channelIds.size())));
+            }
+            List<AgentPlanner.ChannelBrief> briefs = toBriefs(channelIds);
+            List<com.isles.agent.entity.AgentMemory> memories = tools.contains("recall")
+                    ? memoryService.recentTopics(profile.getUserId(), MEMORY_PROMPT_LIMIT) : List.of();
+            AgentToolbox.AgentContext context = new AgentToolbox.AgentContext(profile.getUserId(), profile,
+                    channelIds, tools, model, briefs.size() == 1 && briefs.get(0).publicScope());
 
             // ---------------- 单轮（旧行为）：关掉 twoPhaseEnabled 时使用 ----------------
             if (!twoPhase) {
@@ -240,8 +261,9 @@ public class AgentRuntime {
                     return finish(run, AgentRun.Status.FAILED, null, null, "模型调用失败：" + ex.getMessage(),
                             null, 0, 0);
                 }
-                run.setPlanJson(plan.raw());
-                if (!AgentToolbox.ALLOWED_ACTIONS.contains(plan.action())) {
+                run.setPlanJson(jsonSupport.toJson(Map.of("action", plan.action(), "args", plan.args())));
+                if (!tools.contains(plan.action()) || "generate_image".equals(plan.action())
+                        || "fetch_page".equals(plan.action())) {
                     return finish(run, AgentRun.Status.GUARDED, null, null,
                             "动作不在白名单：" + plan.action(), null, plan.tokensIn(), plan.tokensOut());
                 }
@@ -254,7 +276,8 @@ public class AgentRuntime {
             }
 
             // ---------------- 两阶段：研究 → 产出 ----------------
-            boolean researchFirst = settingService.getBoolean(SETTING_RESEARCH_FIRST);
+            boolean researchFirst = settingService.getBoolean(SETTING_RESEARCH_FIRST)
+                    && tools.stream().anyMatch(AgentPlanner.RESEARCH_ACTIONS::contains);
             List<AgentPlanner.AgentPlan> researchPlans = List.of();
             if (researchFirst) {
                 try {
@@ -270,95 +293,73 @@ public class AgentRuntime {
                     appendNote(run, "研究阶段异常，按无素材产出：" + brief(ex));
                     log.error("代理研究阶段异常，按无素材继续 agentId={}", profile.getUserId(), ex);
                 }
-                if (researchPlans.isEmpty()) {
-                    // 模型给不出可执行的研究动作 → 用人设兴趣词兜底（不交给模型决定要不要研究）
-                    researchPlans = List.of(fallbackResearchPlan(profile, channelIds));
-                }
             }
 
-            List<Map<String, Object>> researchSteps = new ArrayList<>();
-            List<String> visiblePostIds = new ArrayList<>();
-            List<String> materialBlocks = new ArrayList<>();
+            Research research = new Research(context);
             int tokensIn = 0;
             int tokensOut = 0;
-            boolean searched = false;
-            for (AgentPlanner.AgentPlan research : researchPlans) {
-                tokensIn += research.tokensIn();
-                tokensOut += research.tokensOut();
-                if (!AgentPlanner.RESEARCH_ACTIONS.contains(research.action())) {
-                    researchSteps.add(stepOf(research, null, "研究阶段忽略非只读动作"));
-                    continue;
-                }
-                if ("web_search".equals(research.action())) {
-                    searched = true;
-                }
-                try {
-                    AgentToolbox.ToolOutcome outcome = toolbox.execute(research.action(), research.args(), context);
-                    researchSteps.add(stepOf(research, outcome, null));
-                    collectPostIds(outcome, visiblePostIds);
-                    if (materialBlocks.size() < MAX_MATERIALS) {
-                        materialBlocks.add(materialOf(research.action(), outcome));
-                    }
-                } catch (AppException ex) {
-                    log.warn("代理研究动作失败 agentId={} action={} reason={}",
-                            profile.getUserId(), research.action(), ex.getMessage());
-                    researchSteps.add(stepOf(research, null, ex.getMessage()));
-                }
+            for (AgentPlanner.AgentPlan plan : researchPlans) {
+                tokensIn += plan.tokensIn();
+                tokensOut += plan.tokensOut();
+                research.read(plan);
             }
-            // 模型可能只逛了站内（list_channel_posts），而频道是空的 → 素材全空 → 只能输出 none。
-            // 所以没搜过就强制补一次联网搜索，保证每轮 tick 都有外部素材。
-            // 注意：仅在两阶段+研究前置都开启时生效——researchFirst=false 的语义是「本轮不研究」，
-            // 此时补搜会让这个开关失效。
-            if (researchFirst && !searched && researchSteps.size() < AgentPlanner.MAX_RESEARCH_ACTIONS) {
-                AgentPlanner.AgentPlan extra = fallbackResearchPlan(profile, channelIds);
-                if ("web_search".equals(extra.action())) {
-                    try {
-                        AgentToolbox.ToolOutcome outcome = toolbox.execute(extra.action(), extra.args(), context);
-                        researchSteps.add(stepOf(extra, outcome, null));
-                        if (materialBlocks.size() < MAX_MATERIALS) {
-                            materialBlocks.add(materialOf(extra.action(), outcome));
-                        }
-                    } catch (AppException ex) {
-                        log.warn("代理补搜失败 agentId={} reason={}", profile.getUserId(), ex.getMessage());
-                        researchSteps.add(stepOf(extra, null, ex.getMessage()));
-                    }
-                }
+            if (researchFirst) research.supplement(profile);
+            List<Map<String, Object>> researchSteps = research.steps;
+            for (var step : researchSteps) {
+                if (step.get("inputTokens") instanceof Number n) tokensIn += n.intValue();
+                if (step.get("outputTokens") instanceof Number n) tokensOut += n.intValue();
             }
-
-            String materials = String.join("\n", materialBlocks);
+            List<String> visiblePostIds = research.posts;
+            String materials = String.join("\n", research.materials);
+            String hint = busyHint(profile, channelIds.isEmpty());
             AgentPlanner.AgentPlan compose;
-            try {
-                compose = planner.compose(model, profile, memories, briefs, materials,
-                        busyHint(profile, channelIds.isEmpty()), visiblePostIds);
-            } catch (AppException ex) {
-                run.setPlanJson(planJsonOf(researchSteps, null));
-                return finish(run, AgentRun.Status.FAILED, null, null, ex.getMessage(), null, tokensIn, tokensOut);
-            } catch (RuntimeException ex) {
-                log.warn("AI 代理产出阶段失败 agentId={}", profile.getUserId(), ex);
-                run.setPlanJson(planJsonOf(researchSteps, null));
-                return finish(run, AgentRun.Status.FAILED, null, null, "模型调用失败：" + ex.getMessage(),
-                        null, tokensIn, tokensOut);
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    compose = planner.compose(model, profile, memories, briefs, materials, hint, visiblePostIds);
+                } catch (RuntimeException ex) {
+                    // 格式错误与质量问题共用一次重写机会，不重做搜索或写操作。
+                    if (ex instanceof AgentPlanner.InvalidDraft invalid) {
+                        tokensIn += invalid.tokensIn;
+                        tokensOut += invalid.tokensOut;
+                        if (attempt == 0) {
+                            appendNote(run, "已要求重写：" + invalid.getMessage());
+                            hint += " 上次 JSON 动作不完整。请缩短正文，转义引号和换行，完整输出 action 和 args。";
+                            continue;
+                        }
+                    }
+                    String trace = planJsonOf(researchSteps, null);
+                    run.setPlanJson(trace);
+                    return finish(run, AgentRun.Status.FAILED, null, null, "产出失败：" + brief(ex), trace,
+                            tokensIn, tokensOut);
+                }
+                tokensIn += compose.tokensIn();
+                tokensOut += compose.tokensOut();
+                run.setPlanJson(planJsonOf(researchSteps, compose));
+                if (!AgentPlanner.COMPOSE_ACTIONS.contains(compose.action()) || !tools.contains(compose.action())) {
+                    return finish(run, AgentRun.Status.GUARDED, null, null,
+                            "未授权的产出动作：" + compose.action(), run.getPlanJson(), tokensIn, tokensOut);
+                }
+                // 禁止编造 id：comment/like 的目标必须来自本 tick 的只读结果
+                AgentGuard.GuardResult idGuard = checkTargetId(compose, visiblePostIds);
+                if (!idGuard.allowed()) {
+                    return finish(run, AgentRun.Status.GUARDED, null, null, idGuard.reason(),
+                            planJsonOf(researchSteps, compose), tokensIn, tokensOut);
+                }
+                AgentGuard.GuardResult actionGuard = checkAction(profile, compose);
+                if (!actionGuard.allowed()) {
+                    return finish(run, AgentRun.Status.GUARDED, null, null, actionGuard.reason(),
+                            planJsonOf(researchSteps, compose), tokensIn, tokensOut);
+                }
+                String feedback = AgentDraft.review(compose, materials);
+                if (feedback == null) break;
+                if (attempt > 0) {
+                    return finish(run, AgentRun.Status.GUARDED, null, null, "重写仍不合格：" + feedback,
+                            run.getPlanJson(), tokensIn, tokensOut);
+                }
+                appendNote(run, "已要求重写：" + feedback);
+                hint += " 上一稿未通过：" + feedback + "。请围绕同一主题重新写，无法补充有效信息就选 none。";
             }
-            tokensIn += compose.tokensIn();
-            tokensOut += compose.tokensOut();
-            run.setPlanJson(planJsonOf(researchSteps, compose));
 
-            if (!AgentToolbox.ALLOWED_ACTIONS.contains(compose.action())) {
-                return finish(run, AgentRun.Status.GUARDED, null, null,
-                        "动作不在白名单：" + compose.action(), planJsonOf(researchSteps, compose),
-                        tokensIn, tokensOut);
-            }
-            // 禁止编造 id：comment/like 的目标必须来自本 tick 的只读结果
-            AgentGuard.GuardResult idGuard = checkTargetId(compose, visiblePostIds);
-            if (!idGuard.allowed()) {
-                return finish(run, AgentRun.Status.GUARDED, null, null, idGuard.reason(),
-                        planJsonOf(researchSteps, compose), tokensIn, tokensOut);
-            }
-            AgentGuard.GuardResult actionGuard = checkAction(profile, compose);
-            if (!actionGuard.allowed()) {
-                return finish(run, AgentRun.Status.GUARDED, null, null, actionGuard.reason(),
-                        planJsonOf(researchSteps, compose), tokensIn, tokensOut);
-            }
             return executePlan(run, compose, context, researchSteps, tokensIn, tokensOut);
         } catch (RuntimeException ex) {
             log.error("AI 代理运行异常 agentId={}", profile.getUserId(), ex);
@@ -427,6 +428,18 @@ public class AgentRuntime {
         try {
             AgentToolbox.ToolOutcome outcome = toolbox.execute(plan.action(), plan.args(), context);
             trace = traceOf(researchSteps, plan, outcome, null);
+            if ("create_post".equals(plan.action())
+                    && AgentRun.OutputType.POST.name().equals(outcome.outputType())
+                    && outcome.outputId() != null) {
+                try {
+                    followUpService.registerFromPost(context.profile(), outcome.outputId(), plan.args(),
+                            researchSources(researchSteps), ClockTimes.nowUtc());
+                } catch (RuntimeException ex) {
+                    // 事件登记失败不影响已发布帖子
+                    log.warn("AI 事件跟进：登记失败 postId={} reason={}", outcome.outputId(),
+                            brief(ex));
+                }
+            }
             return finish(run, AgentRun.Status.SUCCESS, outcome.outputType(), outcome.outputId(), null,
                     trace, tokensIn, tokensOut);
         } catch (AppException ex) {
@@ -522,24 +535,69 @@ public class AgentRuntime {
         }
     }
 
-    /**
-     * 研究阶段兜底：模型没给出可执行动作时，用人设兴趣词强制发起一次联网搜索
-     * （没有兴趣/频道就退化为逛频道，至少让产出阶段有站内素材）。
-     */
-    private AgentPlanner.AgentPlan fallbackResearchPlan(AgentProfile profile, List<String> channelIds) {
-        List<String> interests = parseStringList(profile.getInterests());
-        String query = interests.isEmpty() ? null : String.join(" ", interests);
-        if (query == null && profile.getBio() != null && !profile.getBio().isBlank()) {
-            query = profile.getBio().trim();
+    /** 两个模型指定的动作，加上有明确结果依赖的补读。所有路径共用权限、去重和步数上限。 */
+    private final class Research {
+        final AgentToolbox.AgentContext context;
+        final List<Map<String, Object>> steps = new ArrayList<>();
+        final List<String> posts = new ArrayList<>();
+        final List<String> urls = new ArrayList<>();
+        final List<String> materials = new ArrayList<>();
+
+        Research(AgentToolbox.AgentContext context) {
+            this.context = context;
         }
-        if (query != null) {
-            return new AgentPlanner.AgentPlan("web_search", Map.of("query", query), "{}", 0, 0);
+
+        void read(AgentPlanner.AgentPlan plan) {
+            String name = plan.action();
+            if (steps.size() >= MAX_MATERIALS) return;
+            if (!AgentPlanner.RESEARCH_ACTIONS.contains(name) || !context.tools().contains(name)) {
+                steps.add(stepOf(plan, null, "未授权的研究动作"));
+                return;
+            }
+            if (("get_post_detail".equals(name) && !posts.contains(argText(plan.args(), "postId")))
+                    || ("fetch_page".equals(name) && !urls.contains(argText(plan.args(), "url")))) {
+                steps.add(stepOf(plan, null, "目标不在本轮检索结果中"));
+                return;
+            }
+            if (steps.stream().anyMatch(step -> name.equals(step.get("action"))
+                    && (plan.args().equals(step.get("args")) || "web_search".equals(name)))) return;
+            try {
+                var result = toolbox.execute(name, plan.args(), context);
+                steps.add(stepOf(plan, result, null));
+                collectPostIds(result, posts);
+                if (result.data().get("results") instanceof List<?> results) {
+                    for (Object item : results) {
+                        if (item instanceof Map<?, ?> map && map.get("url") instanceof String url
+                                && !url.isBlank()) urls.add(url);
+                    }
+                }
+                if (!Integer.valueOf(0).equals(result.data().get("count")) && !result.summary().isBlank()) {
+                    materials.add(truncate(materialOf(name, result), 2400));
+                }
+            } catch (RuntimeException ex) {
+                steps.add(stepOf(plan, null, brief(ex)));
+            }
         }
-        Map<String, Object> args = new LinkedHashMap<>();
-        if (!channelIds.isEmpty()) {
-            args.put("channelId", channelIds.get(0));
+
+        void supplement(AgentProfile profile) {
+            List<String> interests = parseStringList(profile.getInterests());
+            if (posts.isEmpty() && !context.channelIds().isEmpty()) {
+                extra("list_channel_posts", Map.of("channelId", context.channelIds().get(0)));
+            }
+            if (posts.isEmpty() && urls.isEmpty() && !interests.isEmpty()) {
+                extra("search_site_posts", Map.of("keyword", interests.get(0)));
+            }
+            if (!posts.isEmpty()) extra("get_post_detail", Map.of("postId", posts.get(0)));
+            if (!urls.isEmpty()) extra("fetch_page", Map.of("url", urls.get(0)));
+            if (!interests.isEmpty()) extra("recall", Map.of("query", interests.get(0), "limit", 3));
         }
-        return new AgentPlanner.AgentPlan("list_channel_posts", args, "{}", 0, 0);
+
+        void extra(String name, Map<String, Object> args) {
+            if (context.tools().contains(name) && steps.stream().noneMatch(step ->
+                    name.equals(step.get("action")) && !step.containsKey("error"))) {
+                read(new AgentPlanner.AgentPlan(name, args, "{}", 0, 0));
+            }
+        }
     }
 
     /**
@@ -616,9 +674,13 @@ public class AgentRuntime {
     List<String> resolveChannels(AgentProfile profile) {
         List<String> configured = parseStringList(profile.getChannels());
         if (!configured.isEmpty()) {
-            // 人设指定的频道可能还没加入：代理不会「自动获得权限」，必须真的成为成员才能发帖
-            ensureMember(configured, profile.getUserId());
-            return configured;
+            List<String> active = channelMapper.selectByIds(configured).stream()
+                    .filter(c -> "ACTIVE".equals(c.getStatus()) && c.getDeletedAt() == null)
+                    .map(Channel::getId).toList();
+            if (active.isEmpty()) return List.of();
+            ensureMember(active, profile.getUserId());
+            return channelMapper.selectJoinedChannels(profile.getUserId()).stream()
+                    .map(Channel::getId).filter(active::contains).toList();
         }
         List<String> joined = channelMapper.selectJoinedChannels(profile.getUserId()).stream()
                 .map(Channel::getId).toList();
@@ -656,12 +718,10 @@ public class AgentRuntime {
     }
 
     private List<AgentPlanner.ChannelBrief> toBriefs(List<String> channelIds) {
-        List<AgentPlanner.ChannelBrief> briefs = new ArrayList<>(channelIds.size());
-        for (String channelId : channelIds) {
-            Channel channel = channelMapper.selectById(channelId);
-            briefs.add(new AgentPlanner.ChannelBrief(channelId, channel == null ? "未知频道" : channel.getName()));
-        }
-        return briefs;
+        if (channelIds.isEmpty()) return List.of();
+        return channelMapper.selectByIds(channelIds).stream()
+                .map(c -> new AgentPlanner.ChannelBrief(c.getId(), c.getName(), "PUBLIC".equals(c.getType())
+                        && "PUBLIC_VISIBLE".equals(c.getVisibility()) && "ACTIVE".equals(c.getStatus()))).toList();
     }
 
     // ------------------------------------------------------------------
@@ -718,6 +778,47 @@ public class AgentRuntime {
     private String argText(Map<String, Object> args, String key) {
         Object value = args == null ? null : args.get(key);
         return value == null ? null : String.valueOf(value);
+    }
+
+    /**
+     * 从本轮研究轨迹里提取真实检索到的外部来源（用于创建跟进任务时持久化来源）。
+     * 只认 web_search 结构化 results，不信任模型在 compose 里自报的 URL。
+     */
+    private List<AgentFollowUpService.EvidenceSource> researchSources(List<Map<String, Object>> researchSteps) {
+        List<AgentFollowUpService.EvidenceSource> sources = new ArrayList<>();
+        if (researchSteps == null) {
+            return sources;
+        }
+        Set<String> seen = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> step : researchSteps) {
+            if (!"web_search".equals(step.get("action"))) {
+                continue;
+            }
+            Object results = step.get("results");
+            if (!(results instanceof List<?> list)) {
+                continue;
+            }
+            for (Object item : list) {
+                if (!(item instanceof Map<?, ?> map)) {
+                    continue;
+                }
+                Object url = map.get("url");
+                if (url == null) {
+                    continue;
+                }
+                String urlText = String.valueOf(url).trim();
+                if (urlText.isEmpty() || !seen.add(urlText)) {
+                    continue;
+                }
+                sources.add(new AgentFollowUpService.EvidenceSource(urlText,
+                        map.get("title") == null ? null : String.valueOf(map.get("title")),
+                        map.get("snippet") == null ? null : String.valueOf(map.get("snippet"))));
+                if (sources.size() >= 6) {
+                    return sources;
+                }
+            }
+        }
+        return sources;
     }
 
     private String truncate(String value, int max) {

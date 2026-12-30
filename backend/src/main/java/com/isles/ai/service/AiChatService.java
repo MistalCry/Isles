@@ -8,8 +8,9 @@ import com.isles.ai.entity.AiMessage;
 import com.isles.ai.entity.AiModelConfig;
 import com.isles.ai.entity.ChannelAiSetting;
 import com.isles.ai.mapper.ChannelAiSettingMapper;
-import com.isles.ai.dto.AiContextPost;
 import com.isles.ai.provider.AiChatMessage;
+import com.isles.agent.search.WebSearch;
+import com.isles.agent.search.SearchResult;
 import com.isles.ai.provider.AiChatRequest;
 import com.isles.ai.provider.AiProvider;
 import com.isles.ai.provider.AiProviderException;
@@ -23,7 +24,6 @@ import com.isles.channel.mapper.ChannelMapper;
 import com.isles.channel.service.ChannelAccessService;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
-import com.isles.common.id.UlidGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,7 +35,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.function.Supplier;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,7 +64,6 @@ public class AiChatService {
     private static final String EVENT_SOURCES = "sources";
     private static final int FALLBACK_SOURCE_LIMIT = 4;
     private static final int ESTIMATED_CHARS_PER_TOKEN = 4;
-    private static final int MAX_IMAGES = 4;
 
     private final AiConversationService conversationService;
     private final AiModelConfigService modelConfigService;
@@ -79,10 +78,11 @@ public class AiChatService {
     private final AiProperties properties;
     private final ThreadPoolTaskExecutor streamExecutor;
 
-    /** 单用户进行中的回答：userId → 助手消息 id。 */
-    private final Map<String, String> activeStreams = new ConcurrentHashMap<>();
+    private final java.util.Set<String> activeStreams = ConcurrentHashMap.newKeySet();
 
-    public AiChatService(AiConversationService conversationService,
+    private final WebSearch web;
+
+    public AiChatService(WebSearch web, AiConversationService conversationService,
                          AiModelConfigService modelConfigService,
                          AiContextService contextService,
                          AiToolLoopService toolLoopService,
@@ -95,6 +95,7 @@ public class AiChatService {
                          AiProperties properties,
                          @Qualifier("aiStreamExecutor") ThreadPoolTaskExecutor streamExecutor) {
         this.conversationService = conversationService;
+        this.web = web;
         this.modelConfigService = modelConfigService;
         this.contextService = contextService;
         this.toolLoopService = toolLoopService;
@@ -116,6 +117,10 @@ public class AiChatService {
      * 发送提问（流式）。{@code request.regenerate=true} 等价于对最后一条提问重新生成。
      */
     public SseEmitter streamSend(String conversationId, AiRequests.SendMessageRequest request, String userId) {
+        return withStreamSlot(userId, () -> prepareSend(conversationId, request, userId));
+    }
+
+    private SseEmitter prepareSend(String conversationId, AiRequests.SendMessageRequest request, String userId) {
         AiConversation conversation = conversationService.requireOwnedConversation(conversationId, userId);
         validateChannelScope(conversation, userId);
         AiModelConfig model = modelConfigService.resolveForChat(
@@ -147,6 +152,10 @@ public class AiChatService {
      * 重新生成最后一条回答。
      */
     public SseEmitter streamRegenerate(String conversationId, AiRequests.RegenerateRequest request, String userId) {
+        return withStreamSlot(userId, () -> prepareRegenerate(conversationId, request, userId));
+    }
+
+    private SseEmitter prepareRegenerate(String conversationId, AiRequests.RegenerateRequest request, String userId) {
         AiConversation conversation = conversationService.requireOwnedConversation(conversationId, userId);
         validateChannelScope(conversation, userId);
         AiModelConfig model = modelConfigService.resolveForChat(
@@ -165,6 +174,10 @@ public class AiChatService {
      * 编辑历史提问并重发：截断该提问之后的所有消息，再基于新提问生成回答。
      */
     public SseEmitter streamEdit(String messageId, AiRequests.EditMessageRequest request, String userId) {
+        return withStreamSlot(userId, () -> prepareEdit(messageId, request, userId));
+    }
+
+    private SseEmitter prepareEdit(String messageId, AiRequests.EditMessageRequest request, String userId) {
         AiMessage message = conversationService.requireUserMessageOwned(messageId, userId);
         AiConversation conversation = conversationService.requireOwnedConversation(message.getConversationId(), userId);
         validateChannelScope(conversation, userId);
@@ -179,17 +192,24 @@ public class AiChatService {
     /**
      * 停止生成：置位取消标记，Provider 在下个 chunk 前结束；未在生成中返回 stopped=false。
      */
-    public AiResponses.StopResponse stop(String messageId) {
-        return new AiResponses.StopResponse(streamRegistry.cancel(messageId));
+    public AiResponses.StopResponse stop(String messageId, String userId) {
+        return new AiResponses.StopResponse(streamRegistry.cancel(messageId, userId));
     }
 
     // ---------------------------------------------------------------------
     // 流式执行
     // ---------------------------------------------------------------------
 
-    private SseEmitter startStream(AiConversation conversation, String userId, AiModelConfig model, String question,
+    private SseEmitter startStream(AiConversation conversation, String userId, AiModelConfig selected, String question,
                                    List<String> images, List<AiMessage> history, boolean deepThinking) {
         List<String> resolvedImages = imageResolver.resolveAll(images);
+        AiModelConfig model = modelConfigService.routeImages(selected, !resolvedImages.isEmpty());
+        deepThinking = deepThinking && Boolean.TRUE.equals(model.getReasoningEnabled());
+        String notice = model != selected ? "本次图片由视觉兜底模型 " + model.getName() + " 处理" : null;
+        if (!images.isEmpty() && resolvedImages.isEmpty()) notice = "图片读取失败，本次仅处理文字";
+        else if (images.stream().distinct().count() > resolvedImages.size()) {
+            notice = (notice == null ? "" : notice + "。") + "部分图片无法读取，已跳过";
+        }
         boolean visionEnabled = Boolean.TRUE.equals(model.getVisionEnabled());
         int ignoredImages = 0;
         if (!resolvedImages.isEmpty() && !visionEnabled) {
@@ -197,6 +217,7 @@ public class AiChatService {
             // 避免模型因为看不到图而反问或报 400
             log.info("模型未开启视觉能力，图片降级为纯文本 modelConfigId={} count={}",
                     model.getId(), resolvedImages.size());
+            notice = "当前模型不支持视觉且没有配置视觉兜底，图片已忽略";
             ignoredImages = resolvedImages.size();
             resolvedImages = List.of();
         }
@@ -230,31 +251,22 @@ public class AiChatService {
             initialSources = contextService.toSources(contextService.retrieve(question,
                     channelScoped(conversation) ? conversation.getChannelId() : null, FALLBACK_SOURCE_LIMIT));
         }
-        String sourcesJson = conversationService.toSourcesJson(initialSources);
+        String sourcesJson = conversationService.toSourcesJson(prompt.sources());
 
         // 先落库占位消息：meta 事件用同一 id，前端停止/刷新都能定位
         AiMessage placeholder = conversationService.createAssistantPlaceholder(
                 conversation.getId(), userId, sourcesJson, model.getModel(), model.getId());
-        try {
-            acquireStreamSlot(userId, placeholder.getId());
-        } catch (RuntimeException ex) {
-            failPlaceholder(new StreamTask(conversation.getId(), userId, model, prompt, sourcesJson,
-                    placeholder.getId(), deepThinking, promptRequest, toolMode, channelScoped(conversation),
-                    conversation.getChannelId(), initialSources), AiMessage.Status.FAILED, "");
-            throw ex;
-        }
-        streamRegistry.register(placeholder.getId());
+        streamRegistry.register(placeholder.getId(), userId);
 
         SseEmitter emitter = new SseEmitter(Math.max(10, properties.streamTimeoutSeconds()) * 1000L);
         StreamTask task = new StreamTask(conversation.getId(), userId, model, prompt, sourcesJson,
                 placeholder.getId(), deepThinking, promptRequest, toolMode, channelScoped(conversation),
-                conversation.getChannelId(), initialSources);
-        emitter.onTimeout(() -> streamRegistry.cancel(placeholder.getId()));
-        emitter.onError(ex -> streamRegistry.cancel(placeholder.getId()));
+                conversation.getChannelId(), initialSources, notice, !images.isEmpty());
+        emitter.onTimeout(() -> streamRegistry.cancel(placeholder.getId(), userId));
+        emitter.onError(ex -> streamRegistry.cancel(placeholder.getId(), userId));
         try {
             streamExecutor.execute(() -> runStream(emitter, task));
         } catch (RejectedExecutionException ex) {
-            releaseStreamSlot(userId, placeholder.getId());
             streamRegistry.remove(placeholder.getId());
             failPlaceholder(task, AiMessage.Status.FAILED, "");
             throw new AppException(ErrorCode.RATE_LIMITED, "AI 服务繁忙，请稍后再试");
@@ -262,54 +274,97 @@ public class AiChatService {
         return emitter;
     }
 
+    private record StreamResult(List<AiResponses.SourceResponse> sources, int rounds) {}
+
+    private List<SearchResult> research(StreamTask task) {
+        String query = task.promptRequest().question();
+        if (task.hadImages() || streamRegistry.isCancelled(task.messageId())
+                || !(task.channelScope() ? WebSearch.explicit(query) : WebSearch.needsSearch(query))) return List.of();
+        return web.lookup(task.userId(), task.channelScope() ? "CHANNEL" : "CHAT",
+                task.model(), query, null, 5, false).results();
+    }
+
+    private List<AiChatMessage> enriched(List<AiChatMessage> messages, List<SearchResult> items) {
+        if (items.isEmpty()) return messages;
+        var copy = new ArrayList<>(messages);
+        copy.add(copy.size() - 1, AiChatMessage.user(WebSearch.material(items)));
+        return copy;
+    }
+
+    private StreamResult generate(SseEmitter emitter, StreamTask task, StringBuilder content,
+                                  StringBuilder reasoning, long deadline, List<SearchResult> items) {
+        sendEvent(emitter, EVENT_META, new AiResponses.StreamMeta(task.conversationId(), task.messageId(),
+                task.model().getModel(), task.initialSources(), task.deepThinking(), task.notice()));
+        AiProvider provider = modelConfigService.providerFor(task.model());
+        AiChatRequest baseRequest = AiChatRequest.of(task.model().getModel(), enriched(task.prompt().messages(), items),
+                true, task.deepThinking(), task.model().getMaxTokens() == null ? 0 : task.model().getMaxTokens(),
+                Boolean.TRUE.equals(task.model().getReasoningEnabled()), task.model().getThinkingMode());
+        List<AiToolDefinition> tools = task.toolMode()
+                ? toolRegistry.definitions(task.channelScope())
+                : List.of();
+        // 降级时用关键词检索结果替换初始来源（meta 已下发，sources 事件会覆盖）
+        // 工具模式的 meta 占位引用没有发给模型，不能当作实际命中落库。
+        List<AiResponses.SourceResponse> effectiveSources = task.prompt().sources();
+        AiToolLoopService.ToolLoopResult loopResult;
+        try {
+            loopResult = toolLoopService.run(baseRequest, tools, task.channelId(),
+                    deadline, () -> streamRegistry.isCancelled(task.messageId()),
+                    request -> streamRound(provider, request, emitter, task, content, reasoning));
+        } catch (AiProviderException ex) {
+            // 模型不支持 tools 时上游常直接报 400：降级为关键词检索再答一次，功能不能坏
+            if (!task.toolMode() || !content.isEmpty() || !reasoning.isEmpty()
+                    || !AiProviderException.UPSTREAM_ERROR.equals(ex.getCode())
+                    || streamRegistry.isCancelled(task.messageId())) {
+                throw ex;
+            }
+            log.warn("模型工具调用失败，降级为关键词检索 modelConfigId={} code={} message={}",
+                    task.model().getId(), ex.getCode(), ex.getMessage());
+            AiContextService.AiPrompt fallback = contextService.buildPrompt(task.promptRequest());
+            loopResult = toolLoopService.run(baseRequest.withMessages(enriched(fallback.messages(), items)), List.of(),
+                    task.channelId(), deadline, () -> streamRegistry.isCancelled(task.messageId()),
+                    request -> streamRound(provider, request, emitter, task, content, reasoning));
+            effectiveSources = fallback.sources();
+        }
+        var sources = new ArrayList<>(loopResult.hits().isEmpty() ? effectiveSources
+                : contextService.toSources(loopResult.hits()));
+        for (var item : items) sources.add(new AiResponses.SourceResponse("web-" + sources.size(),
+                item.title(), null, item.engine(), item.content(), item.url()));
+        return new StreamResult(sources, loopResult.toolRounds());
+    }
+
     private void runStream(SseEmitter emitter, StreamTask task) {
         StringBuilder content = new StringBuilder();
         StringBuilder reasoning = new StringBuilder();
         AtomicBoolean finished = new AtomicBoolean(false);
         try {
-            sendEvent(emitter, EVENT_META, new AiResponses.StreamMeta(task.conversationId(), task.messageId(),
-                    task.model().getModel(), task.initialSources(), task.deepThinking()));
-            AiProvider provider = modelConfigService.providerFor(task.model());
-            AiChatRequest baseRequest = AiChatRequest.of(task.model().getModel(), task.prompt().messages(),
-                    true, task.deepThinking(), task.model().getMaxTokens() == null ? 0 : task.model().getMaxTokens(),
-                    Boolean.TRUE.equals(task.model().getReasoningEnabled()), task.model().getThinkingMode());
-            List<AiToolDefinition> tools = task.toolMode()
-                    ? toolRegistry.definitions(task.channelScope())
-                    : List.of();
-            // 工具轮次计入总超时：循环按剩余时间下发每轮 timeoutSeconds
-            long deadline = System.currentTimeMillis()
-                    + Math.max(10, properties.streamTimeoutSeconds()) * 1000L;
-            // 降级时用关键词检索结果替换初始来源（meta 已下发，sources 事件会覆盖）
-            List<AiResponses.SourceResponse> effectiveSources = task.initialSources();
-            AiToolLoopService.ToolLoopResult loopResult;
+            long deadline = System.currentTimeMillis() + Math.max(10, properties.streamTimeoutSeconds()) * 1000L;
+            var items = research(task);
+            StreamResult result;
             try {
-                loopResult = toolLoopService.run(baseRequest, tools, task.channelId(),
-                        deadline, () -> streamRegistry.isCancelled(task.messageId()),
-                        request -> streamRound(provider, request, emitter, task, content, reasoning));
+                result = generate(emitter, task, content, reasoning, deadline, items);
             } catch (AiProviderException ex) {
-                // 模型不支持 tools 时上游常直接报 400：降级为关键词检索再答一次，功能不能坏
-                if (!task.toolMode() || content.length() > 0) {
-                    throw ex;
-                }
-                log.warn("模型工具调用失败，降级为关键词检索 modelConfigId={} code={} message={}",
-                        task.model().getId(), ex.getCode(), ex.getMessage());
-                AiContextService.AiPrompt fallback = contextService.buildPrompt(task.promptRequest());
-                loopResult = toolLoopService.run(baseRequest.withMessages(fallback.messages()), List.of(),
-                        task.channelId(), deadline, () -> streamRegistry.isCancelled(task.messageId()),
-                        request -> streamRound(provider, request, emitter, task, content, reasoning));
-                effectiveSources = fallback.sources();
+                // 只有首个增量之前允许跨模型重试一次。共用同一消息、截止时间和停止标记。
+                if (!content.isEmpty() || !reasoning.isEmpty() || streamRegistry.isCancelled(task.messageId())
+                        || task.promptRequest().imageUrls().isEmpty() || System.currentTimeMillis() >= deadline
+                        || AiProviderException.UNAUTHORIZED.equals(ex.getCode())) throw ex;
+                AiModelConfig backup = modelConfigService.visionFallback(task.model());
+                if (backup == null) throw ex;
+                var prompt = contextService.buildPrompt(task.promptRequest());
+                task = new StreamTask(task.conversationId(), task.userId(), backup, prompt,
+                        conversationService.toSourcesJson(prompt.sources()), task.messageId(),
+                        task.deepThinking() && Boolean.TRUE.equals(backup.getReasoningEnabled()),
+                        task.promptRequest(), false, task.channelScope(), task.channelId(), prompt.sources(),
+                        "原视觉模型未返回内容，已切换到 " + backup.getName(), task.hadImages());
+                result = generate(emitter, task, content, reasoning, deadline, items);
             }
             boolean aborted = streamRegistry.isCancelled(task.messageId());
             AiMessage.Status status = aborted ? AiMessage.Status.ABORTED : AiMessage.Status.COMPLETED;
-            // 来源引用：工具实际命中的帖子优先；未命中或未开启工具时沿用关键词检索结果
-            List<AiResponses.SourceResponse> sources = loopResult.hits().isEmpty()
-                    ? effectiveSources
-                    : contextService.toSources(loopResult.hits());
+            List<AiResponses.SourceResponse> sources = result.sources();
             // 无条件下发：前端以本事件为「引用可展示」的唯一信号（0 命中也要发空数组），
             // 非工具模式同样发（sources 即关键词检索结果），避免前端一直等不到事件。
             sendEventQuietly(emitter, EVENT_SOURCES,
-                    new AiResponses.StreamSources(sources, loopResult.toolRounds()));
-            int tokenIn = estimateTokens(task.prompt().messages());
+                    new AiResponses.StreamSources(sources, result.rounds()));
+            int tokenIn = estimateTokens(enriched(task.prompt().messages(), items));
             int tokenOut = estimateTokens(content.toString());
             conversationService.finishAssistantMessage(task.messageId(), content.toString(), reasoning.toString(),
                     conversationService.toSourcesJson(sources), task.model().getModel(), task.model().getId(),
@@ -348,7 +403,7 @@ public class AiChatService {
                 persistFailure(task, content.toString(), reasoning.toString(), AiMessage.Status.ABORTED);
             }
             streamRegistry.remove(task.messageId());
-            releaseStreamSlot(task.userId(), task.messageId());
+            activeStreams.remove(task.userId());
         }
     }
 
@@ -455,19 +510,17 @@ public class AiChatService {
         }
     }
 
-    private void acquireStreamSlot(String userId, String messageId) {
-        String existing = activeStreams.putIfAbsent(userId, messageId);
-        if (existing != null) {
+    // 提前占位，第二个并发请求不能扣配额、截断历史或写入半条对话。
+    private SseEmitter withStreamSlot(String userId, Supplier<SseEmitter> start) {
+        if (!activeStreams.add(userId)) {
             throw new AppException(ErrorCode.RATE_LIMITED, "已有正在生成的回答，请等待完成或停止后再试");
         }
-        if (properties.maxConcurrent() > 1) {
-            // v1 固定单并发；配置大于 1 时仍以单用户串行为准，避免流式资源失控
-            log.debug("maxConcurrent 配置大于 1，v1 仍按单用户单并发执行");
+        try {
+            return start.get();
+        } catch (RuntimeException ex) {
+            activeStreams.remove(userId);
+            throw ex;
         }
-    }
-
-    private void releaseStreamSlot(String userId, String messageId) {
-        activeStreams.remove(userId, messageId);
     }
 
     private List<AiMessage> historyBefore(String conversationId, String messageId) {
@@ -575,7 +628,7 @@ public class AiChatService {
                               boolean toolMode,
                               boolean channelScope,
                               String channelId,
-                              List<AiResponses.SourceResponse> initialSources) {
+                              List<AiResponses.SourceResponse> initialSources, String notice, boolean hadImages) {
     }
 
     /** 客户端断开连接：内部异常，仅用于中止读取循环。 */

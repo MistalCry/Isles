@@ -17,6 +17,7 @@ import com.isles.common.time.ClockTimes;
 import com.isles.manage.dto.ChannelSettingsResponse;
 import com.isles.manage.dto.MuteRequest;
 import com.isles.manage.dto.UpdateChannelRequest;
+import com.isles.media.service.MediaAccessService;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -44,6 +45,7 @@ public class ChannelSettingsService {
     private final AuditLogService auditLogService;
     private final ChannelAppDataCleaner appDataCleaner;
     private final com.isles.ai.mapper.ChannelAiSettingMapper aiSettingMapper;
+    private final MediaAccessService mediaAccessService;
 
     /**
      * 修改频道资料；可见性变更需要额外的 channel.visibility 权限。
@@ -78,12 +80,19 @@ public class ChannelSettingsService {
             if (avatarUrl.isEmpty()) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, "头像地址不能为空");
             }
+            if (!avatarUrl.equals(channel.getAvatarUrl())) {
+                mediaAccessService.assertOwnedUpload(avatarUrl, userId);
+            }
             detail.put("avatarUrl", avatarUrl);
             channel.setAvatarUrl(avatarUrl);
         }
         if (request.coverUrl() != null) {
-            detail.put("coverUrl", request.coverUrl());
-            channel.setCoverUrl(request.coverUrl());
+            String coverUrl = request.coverUrl().trim();
+            if (!coverUrl.equals(channel.getCoverUrl())) {
+                mediaAccessService.assertOwnedUpload(coverUrl, userId);
+            }
+            detail.put("coverUrl", coverUrl);
+            channel.setCoverUrl(coverUrl);
         }
         if (request.description() != null) {
             detail.put("description", request.description());

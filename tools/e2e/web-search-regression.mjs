@@ -13,10 +13,10 @@
  * 前置：
  *   - SearXNG：默认 http://127.0.0.1:8888（`SEARX_URL` 可覆盖）
  *   - mock-openai：`node tools/mock-openai/server.mjs 1235`（脚本用 /debug/agent-plan 注入计划）
- *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD（默认 admin_demo / Passw0rd123）
+ *   - 平台超管：ADMIN_USERNAME / ADMIN_PASSWORD（必须显式设置）
  *   - **8082 必须是刚启动的实例**：`SearchQuota` 是进程内计数，脚本第一条用例就要求「今日用量 0」；
  *     已用过联网搜索的进程会直接判跳过并提示重启（不是产品缺陷）。
- *   - 本机 mysql 客户端：校验 agent 产出（`E2E_DB_*` 可覆盖）
+ *   - 本机 mysql 客户端：校验 agent 产出（`E2E_DB_*` 必填）
  *
  * 运行：
  *   BASE_URL=http://127.0.0.1:8082/api/v1 MOCK_URL=http://127.0.0.1:1235 \
@@ -24,13 +24,14 @@
  */
 
 import http from 'node:http'
-import { execFileSync } from 'node:child_process'
+
+import { fixtureDatabase, required } from './lib/fixture.mjs'
 
 const BASE_URL = process.env.BASE_URL || 'http://127.0.0.1:8080/api/v1'
 const MOCK_URL = process.env.MOCK_URL || 'http://127.0.0.1:1235'
 const SEARX_URL = process.env.SEARX_URL || 'http://127.0.0.1:8888'
-const ADMIN_USERNAME = process.env.ADMIN_USERNAME || 'admin_demo'
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Passw0rd123'
+const ADMIN_USERNAME = required('ADMIN_USERNAME')
+const ADMIN_PASSWORD = required('ADMIN_PASSWORD')
 
 const CONFIG_KEYS = [
   'agent.enabled',
@@ -123,21 +124,11 @@ async function api(method, path, { token, body, expect = [200], base = BASE_URL 
 // 数据库（校验代理产出）
 // ---------------------------------------------------------------------------
 
-const DB = {
-  host: process.env.E2E_DB_HOST || '127.0.0.1',
-  port: process.env.E2E_DB_PORT || '3306',
-  name: process.env.E2E_DB_NAME || 'my_social_channel',
-  user: process.env.E2E_DB_USERNAME || 'isles_app',
-  password: process.env.E2E_DB_PASSWORD || 'IslesDev2026a7',
-}
+const runSql = fixtureDatabase()
 
 function dbExec(sql) {
   try {
-    return execFileSync(
-      'mysql',
-      ['-h', DB.host, '-P', DB.port, '-u', DB.user, `-p${DB.password}`, DB.name, '-N', '-B', '-e', sql],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
-    )
+    return runSql(sql)
   } catch (error) {
     throw new SkipCase(
       `无法连接数据库校验（缺 mysql 客户端或凭据不对）：${String(error.message).split('\n')[0]}`,
@@ -774,7 +765,7 @@ async function main() {
   // ------------------------------------------------------------------
   // E. SSRF
   // ------------------------------------------------------------------
-  await step('fetch_page SSRF：127.0.0.1 与 192.168.1.1 必须被拒', async () => {
+  await step('单轮模式禁止直接抓取本机和内网地址（另见 PageFetcherTest 的独立地址校验）', async () => {
     const local = await runPlan(admin, agent.agentId, {
       action: 'fetch_page',
       args: { url: 'http://127.0.0.1:8080/actuator/health' },
@@ -784,8 +775,8 @@ async function main() {
       `抓本机地址应被闸门拦下，实际 ${local.res.status} ${local.res.reason ?? ''}`,
     )
     assert(
-      (local.res.reason ?? '').includes('不允许抓取内网'),
-      `理由应说明内网禁止，实际「${local.res.reason}」`,
+      local.res.reason === '动作不在白名单：fetch_page',
+      `单轮模式应在执行抓取前拒绝该动作，实际「${local.res.reason}」`,
     )
 
     const lan = await runPlan(admin, agent.agentId, {
@@ -797,8 +788,8 @@ async function main() {
       `抓内网段应被闸门拦下，实际 ${lan.res.status} ${lan.res.reason ?? ''}`,
     )
     assert(
-      (lan.res.reason ?? '').includes('不允许抓取内网'),
-      `理由应说明内网禁止，实际「${lan.res.reason}」`,
+      lan.res.reason === '动作不在白名单：fetch_page',
+      `单轮模式应在执行抓取前拒绝该动作，实际「${lan.res.reason}」`,
     )
   })
 

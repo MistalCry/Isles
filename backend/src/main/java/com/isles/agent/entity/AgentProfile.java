@@ -27,6 +27,8 @@ public class AgentProfile {
     private String interests;
     private String tone;
     private String activeHours;
+    /** AI 时区（V22，IANA，默认 UTC）：活跃时段与每日跟进检查按此时区解释。 */
+    private String timezone;
     private Integer postsPerDay;
     private Integer commentsPerDay;
     private String channels;

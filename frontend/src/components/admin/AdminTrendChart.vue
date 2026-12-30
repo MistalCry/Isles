@@ -195,7 +195,7 @@ const totals = computed(() =>
 
 .admin-trend__axis text {
   fill: var(--isles-text-muted);
-  font-size: 10px;
+  font-size: var(--isles-font-xs);
 }
 
 .admin-trend__line {

@@ -167,6 +167,38 @@ class AgentPlannerTest {
         return captor.getValue().maxTokens();
     }
 
+    @Test
+    void follow_up_parses_outcome_draft_and_sources() {
+        reply("""
+                {"outcome":"PROGRESS","title":"进展｜新版本开测","content":"官方宣布开启公测，新增联机模式。",
+                 "summary":"开启公测","sources":["https://official.example.com/news/1",{"url":"https://official.example.com/news/2"}]}
+                """);
+
+        AgentPlanner.FollowUpDecision decision = planner.followUp(model, profile(), "《测试事件》", "- 旧来源",
+                "素材 1：官方公告 https://official.example.com/news/1");
+
+        assertThat(decision.outcome()).isEqualTo("PROGRESS");
+        assertThat(decision.title()).isEqualTo("进展｜新版本开测");
+        assertThat(decision.content()).contains("公测");
+        assertThat(decision.summary()).isEqualTo("开启公测");
+        assertThat(decision.sourceUrls()).containsExactly("https://official.example.com/news/1",
+                "https://official.example.com/news/2");
+        assertThat(decision.tokensIn()).isPositive();
+    }
+
+    @Test
+    void compose_prompt_mentions_follow_up_decision_and_horizon() {
+        reply("{\"action\":\"none\"}");
+
+        planner.compose(model, profile(), List.of(), List.of(), "", null, List.of());
+
+        ArgumentCaptor<com.isles.ai.provider.AiChatRequest> captor =
+                ArgumentCaptor.forClass(com.isles.ai.provider.AiChatRequest.class);
+        verify(provider, atLeastOnce()).chat(captor.capture());
+        String system = captor.getValue().messages().get(0).content();
+        assertThat(system).contains("followUp").contains("NORMAL").contains("LONG").contains("14 天");
+    }
+
     private AgentProfile profile() {
         AgentProfile profile = new AgentProfile();
         profile.setUserId("agent-1");

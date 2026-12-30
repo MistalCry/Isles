@@ -21,6 +21,18 @@ export async function updateMe(payload: UpdateProfilePayload): Promise<UserSumma
   return toUserSummary(data)
 }
 
+export async function exportMyData(password: string): Promise<Blob> {
+  const { data } = await http.post<Blob>('/users/me/export', { password }, {
+    responseType: 'blob',
+    timeout: 120_000,
+  })
+  return data
+}
+
+export async function closeAccount(password: string): Promise<void> {
+  await http.post('/users/me/close', { password })
+}
+
 /** 我的帖子：按发布时间倒序，可按频道过滤。 */
 export async function getMyPosts(params: {
   page?: number

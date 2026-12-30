@@ -78,6 +78,23 @@ public interface AiContextMapper {
             """)
     AiContextPost selectContextPostById(@Param("postId") String postId, @Param("channelId") String channelId);
 
+    /** 代理即使读公开帖子，也必须在本轮授权范围内且仍是有效成员。 */
+    @Select("""
+            <script>
+            SELECT
+            """ + CONTEXT_COLUMNS + """
+            FROM posts p
+            JOIN channels c ON c.id = p.channel_id
+            JOIN channel_members m ON m.channel_id = c.id AND m.user_id = #{agentId}
+            WHERE p.id = #{postId} AND p.status = 'PUBLISHED' AND p.deleted_at IS NULL
+              AND c.status = 'ACTIVE' AND c.deleted_at IS NULL AND m.status = 'ACTIVE'
+              AND p.channel_id IN
+              <foreach collection="channels" item="id" open="(" separator="," close=")">#{id}</foreach>
+            </script>
+            """)
+    AiContextPost agentPost(@Param("postId") String postId, @Param("agentId") String agentId,
+                            @Param("channels") List<String> channels);
+
     /**
      * 最近帖子（无关键词命中时的兜底上下文 / 自动任务素材 / 热门内容检索）。
      */

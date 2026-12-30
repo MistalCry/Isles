@@ -10,11 +10,12 @@ import { http, resolveErrorMessage } from '@/api/client'
 import { useRequestSeq } from '@/composables/useRequestSeq'
 import { useAuthStore } from '@/stores/auth'
 import { useChannelStore } from '@/stores/channel'
-import { excerpt, formatCount, formatRelativeTime } from '@/utils/format'
+import { excerpt, formatCount, formatRelativeTime, viewCountHint } from '@/utils/format'
 import type { Post } from '@/types/models'
 import LoadingState from '@/components/LoadingState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import PostReferences from '@/components/PostReferences.vue'
 
 const { t } = useI18n()
 
@@ -155,14 +156,23 @@ onMounted(() => {
           <div class="my-posts__meta">
             <span v-if="post.channel" class="my-posts__channel">{{ post.channel.name }}</span>
             <time :datetime="post.createdAt">{{ formatRelativeTime(post.createdAt) }}</time>
+            <span v-if="post.editedAt && formatRelativeTime(post.editedAt)" class="my-posts__edited">
+              {{ t('post.editedAtShort', { time: formatRelativeTime(post.editedAt) }) }}
+            </span>
             <span class="my-posts__stat"><el-icon :size="12"><Star /></el-icon>{{ formatCount(post.likeCount) }}</span>
             <span class="my-posts__stat"
               ><el-icon :size="12"><ChatDotRound /></el-icon>{{ formatCount(post.commentCount) }}</span
             >
-            <span v-if="post.viewCount" class="my-posts__stat"
+            <span v-if="post.viewCount != null" class="my-posts__stat" :title="viewCountHint(post)"
               ><el-icon :size="12"><View /></el-icon>{{ formatCount(post.viewCount) }}</span
             >
           </div>
+          <PostReferences
+            v-if="(post.references?.length ?? 0) > 0 || (post.followUpReferences?.length ?? 0) > 0"
+            :references="post.references"
+            :follow-up-references="post.followUpReferences"
+            compact
+          />
         </div>
         <div class="my-posts__actions">
           <el-button text size="small" @click="openPost(post)">{{ t('myPosts.view') }}</el-button>
@@ -270,6 +280,10 @@ onMounted(() => {
   align-items: center;
 }
 
+.my-posts__edited {
+  color: var(--isles-text-secondary);
+}
+
 .my-posts__actions {
   display: flex;
   flex: none;
@@ -283,5 +297,18 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   margin-top: var(--isles-space-4);
+}
+
+@media (max-width: 767px) {
+  .my-posts__item {
+    flex-direction: column;
+    gap: var(--isles-space-2);
+  }
+
+  .my-posts__actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    width: 100%;
+  }
 }
 </style>

@@ -101,6 +101,9 @@ public class AuthService {
             log.info("登录失败：账号处于封禁状态 userId={}", user.getId());
             throw new AppException(ErrorCode.USER_BANNED);
         }
+        if (User.Status.BANNED.name().equals(user.getStatus()) && penaltyService.restoreExpiredBan(user.getId())) {
+            user.setStatus(User.Status.ACTIVE.name());
+        }
         if (!User.Status.ACTIVE.name().equals(user.getStatus())) {
             log.info("登录失败：账号状态不可用 userId={} status={}", user.getId(), user.getStatus());
             throw new AppException(ErrorCode.INVALID_CREDENTIALS);

@@ -1,14 +1,14 @@
 package com.isles.ai.service;
 
+import com.isles.common.media.UploadStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -36,8 +36,8 @@ public class AiImageResolver {
 
     private final Path uploadRoot;
 
-    public AiImageResolver(@Value("${app.upload-dir:./uploads}") String uploadDir) {
-        this.uploadRoot = Paths.get(uploadDir).toAbsolutePath().normalize();
+    public AiImageResolver(UploadStorage storage) {
+        this.uploadRoot = storage.root();
     }
 
     /**
@@ -79,13 +79,13 @@ public class AiImageResolver {
             return null;
         }
         String relative = value.substring(UPLOAD_PREFIX.length());
-        Path path = uploadRoot.resolve(relative).normalize();
-        if (!path.startsWith(uploadRoot)) {
-            // 防路径穿越
-            return null;
-        }
         try {
-            if (!Files.isRegularFile(path) || Files.size(path) > MAX_IMAGE_BYTES) {
+            Path candidate = uploadRoot.resolve(relative).normalize();
+            if (!candidate.startsWith(uploadRoot) || !Files.isRegularFile(candidate)) {
+                return null;
+            }
+            Path path = candidate.toRealPath();
+            if (!path.startsWith(uploadRoot.toRealPath()) || Files.size(path) > MAX_IMAGE_BYTES) {
                 return null;
             }
             String mime = mimeFor(path.getFileName().toString().toLowerCase(Locale.ROOT));
@@ -94,8 +94,8 @@ public class AiImageResolver {
             }
             byte[] bytes = Files.readAllBytes(path);
             return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
-        } catch (IOException ex) {
-            log.warn("读取 AI 图片失败 path={}", path.getFileName());
+        } catch (IOException | InvalidPathException ex) {
+            log.debug("读取 AI 图片失败 type={}", ex.getClass().getSimpleName());
             return null;
         }
     }

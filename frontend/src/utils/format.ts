@@ -1,5 +1,5 @@
 import { currentLocale, t } from '@/i18n'
-import type { Gender, MediaItem } from '@/types/models'
+import type { Gender, MediaItem, Post } from '@/types/models'
 import { formatMentions } from './mention'
 
 const MINUTE = 60 * 1000
@@ -46,6 +46,17 @@ export function formatCount(value?: number | null): string {
     notation: 'compact',
     maximumFractionDigits: 1,
   }).format(value)
+}
+
+/** 旧版本接口未提供的计数应与真实的 0 区分。 */
+export function formatReportedCount(value?: number | null): string {
+  return value == null ? '—' : formatCount(value)
+}
+
+export function viewCountHint(post: Post): string | undefined {
+  const { recordedViewCount, viewCount } = post
+  if (recordedViewCount == null || viewCount == null || recordedViewCount >= viewCount) return
+  return t('post.detail.viewsFloor', { n: recordedViewCount })
 }
 
 /** 去 HTML 标签得到纯文本摘要（帖子卡片不使用 v-html，避免用户内容注入）。 */

@@ -6,12 +6,15 @@
   --isles-primary-strong: #0f5062;
   --isles-primary-soft: #e6f2f5;
   --isles-accent: #d9682f;
+  --isles-accent-strong: #b64a1c;
+  --isles-accent-solid: #b64a1c;
   --isles-accent-soft: #fdf0e8;
+  --isles-accent-border: #f4d9c8;
 
   /* 文本 */
   --isles-text: #1b2a33;
   --isles-text-secondary: #53656f;
-  --isles-text-muted: #7c8d97;
+  --isles-text-muted: #596b75;
   --isles-text-inverse: #ffffff;
 
   /* 背景与边框 */
@@ -23,11 +26,23 @@
   --isles-border-strong: #ccd9e0;
   --isles-hover: #eef4f6;
   --isles-mask: rgba(16, 32, 41, 0.56);
+  --isles-topbar-bg: rgba(255, 255, 255, 0.94);
 
   /* 语义色 */
   --isles-success: #1c8a5b;
+  --isles-success-text: #15734b;
+  --isles-success-soft: #eaf7f0;
+  --isles-success-border: #b7e1ca;
   --isles-warning: #a8650f;
+  --isles-warning-text: #8a520b;
+  --isles-warning-soft: #fdf6ec;
+  --isles-warning-border: #f5dab1;
   --isles-danger: #bf3b3b;
+  --isles-danger-text: #bf3b3b;
+  --isles-danger-solid: #bf3b3b;
+  --isles-danger-soft: #fef0f0;
+  --isles-danger-border: #f3c0c0;
+  --isles-focus-ring: #14657a;
 
   /* 圆角 */
   --isles-radius-sm: 6px;
@@ -45,11 +60,13 @@
   --isles-space-8: 32px;
   --isles-space-10: 40px;
   --isles-space-12: 48px;
+  --isles-space-16: 64px;
 
   /* 字号 */
   --isles-font-family:
-    'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', -apple-system, BlinkMacSystemFont,
-    'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', 'Source Han Sans SC',
+    'HarmonyOS Sans SC', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --isles-font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace;
   --isles-font-xs: 12px;
   --isles-font-sm: 13px;
   --isles-font-base: 14px;
@@ -74,5 +91,62 @@
   --isles-sidebar-width: 240px;
   --isles-content-max-width: 1120px;
   --isles-page-padding: var(--isles-space-6);
+  --isles-mobile-page-padding: var(--isles-space-4);
+  --isles-section-gap: var(--isles-space-6);
+  --isles-card-padding: var(--isles-space-5);
+  --isles-card-padding-compact: var(--isles-space-4);
+  --isles-touch-target: 44px;
   --isles-mobile-topbar-height: 56px;
+}
+
+/*
+ * 深色主题：由 ThemeToggle 在 <html> 上写 data-theme="dark" 与 class="dark"。
+ * 默认始终浅色；只有用户主动切换并保存偏好后才进入深色。
+ * 文本/辅助文字在 surface、bg、surface-muted 上均保持 ≥4.5:1。
+ */
+html[data-theme='dark'] {
+  color-scheme: dark;
+
+  --isles-primary: #5fb9cb;
+  --isles-primary-strong: #8ad8e6;
+  --isles-primary-soft: #12323b;
+  --isles-accent: #f09a66;
+  --isles-accent-strong: #f0a06b;
+  --isles-accent-solid: #b64a1c;
+  --isles-accent-soft: #3a241a;
+  --isles-accent-border: #6b3b28;
+
+  --isles-text: #e6eef2;
+  --isles-text-secondary: #b6c7cf;
+  --isles-text-muted: #8fa5b0;
+  --isles-text-inverse: #06181f;
+
+  --isles-bg: #0b141a;
+  --isles-surface: #111f26;
+  --isles-surface-muted: #16272f;
+  --isles-sidebar-bg: #0e1a21;
+  --isles-border: #22363f;
+  --isles-border-strong: #34505c;
+  --isles-hover: #1a2e37;
+  --isles-mask: rgba(0, 0, 0, 0.68);
+  --isles-topbar-bg: rgba(14, 26, 33, 0.94);
+
+  --isles-success: #4ecb8c;
+  --isles-success-text: #7fe3b0;
+  --isles-success-soft: #163327;
+  --isles-success-border: #2a5c45;
+  --isles-warning: #e6b45c;
+  --isles-warning-text: #f0c47a;
+  --isles-warning-soft: #3a2c17;
+  --isles-warning-border: #6b4f22;
+  --isles-danger: #f08a8a;
+  --isles-danger-text: #f4a3a3;
+  --isles-danger-solid: #c94a4a;
+  --isles-danger-soft: #3a1d1f;
+  --isles-danger-border: #6b2f2f;
+  --isles-focus-ring: #8ad8e6;
+
+  --isles-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --isles-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.4);
+  --isles-shadow-lg: 0 18px 40px rgba(0, 0, 0, 0.55);
 }

@@ -2,6 +2,7 @@ package com.isles.analytics.service;
 
 import com.isles.analytics.dto.DailyStatsResponse;
 import com.isles.analytics.entity.DailyChannelStats;
+import com.isles.analytics.mapper.EngagementMapper;
 import com.isles.channel.mapper.ChannelMapper;
 import com.isles.channel.mapper.ChannelMemberMapper;
 import com.isles.channel.mapper.ChannelStatsMapper;
@@ -43,6 +44,7 @@ class StatsServiceTest {
     private RoleMapper roleMapper;
     private PostMapper postMapper;
     private ChannelAccessService accessService;
+    private final EngagementMapper engagementMapper = mock(EngagementMapper.class);
     private StatsService service;
 
     @BeforeEach
@@ -56,7 +58,19 @@ class StatsServiceTest {
         postMapper = mock(PostMapper.class);
         accessService = mock(ChannelAccessService.class);
         service = new StatsService(channelStatsMapper, channelViewLogMapper, dailyChannelStatsMapper,
-                channelMapper, channelMemberMapper, roleMapper, postMapper, accessService);
+                channelMapper, channelMemberMapper, roleMapper, postMapper, accessService, engagementMapper);
+    }
+
+    @Test
+    void comparesCompletedLocalDaysToEarlierCohorts() {
+        service.memberStats("ch-1", 7, "admin");
+        var time = ArgumentCaptor.forClass(LocalDateTime.class);
+        verify(engagementMapper).retention(eq("ch-1"), time.capture(), time.capture(), time.capture(), any(), any());
+        var window = time.getAllValues();
+        assertThat(window.get(0)).isEqualTo(window.get(1).minusDays(7));
+        assertThat(window.get(1)).isEqualTo(window.get(2).minusDays(7));
+        assertThat(window.get(2).getHour()).isEqualTo(16);
+        verify(engagementMapper).assistant("ch-1", window.get(1), window.get(2));
     }
 
     @Test

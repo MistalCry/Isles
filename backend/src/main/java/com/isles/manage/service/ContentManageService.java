@@ -31,9 +31,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 内容管理（FR-MGR-05、FR-POST-06/07、FR-CMT-07）：
@@ -135,13 +137,33 @@ public class ContentManageService {
     public PostResponse pin(String channelId, String postId, boolean pinned, String actorId) {
         Post post = requireChannelPost(channelId, postId);
         accessService.requirePostManagePermission(channelId, actorId, post.getBoardId(),
-                pinned ? ChannelPermissions.POST_PIN : ChannelPermissions.POST_PIN);
-        postMapper.updatePinned(postId, pinned, pinned ? ClockTimes.nowUtc() : null);
+                ChannelPermissions.POST_PIN);
+        if (pinned) {
+            requirePinCapacity(channelId, List.of(post));
+        }
+        LocalDateTime pinnedAt = pinned ? ClockTimes.nowUtc() : null;
+        if (postMapper.updatePinned(postId, pinned, pinnedAt) == 0) {
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
         post.setIsPinned(pinned);
-        post.setPinnedAt(pinned ? ClockTimes.nowUtc() : null);
+        post.setPinnedAt(pinnedAt);
         auditLogService.record(channelId, actorId,
                 pinned ? ChannelAuditLog.Action.POST_PIN : ChannelAuditLog.Action.POST_UNPIN, "POST", postId);
         return singleResponse(post, actorId);
+    }
+
+    private void requirePinCapacity(String channelId, List<Post> posts) {
+        channelMapper.lockPinScope(channelId);
+        Set<String> reserved = new HashSet<>(postMapper.selectReservedPinIds(channelId));
+        for (Post post : posts) {
+            if (!Post.Status.PUBLISHED.name().equals(post.getStatus())) {
+                throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION, "仅可置顶已发布的帖子");
+            }
+            if (reserved.add(post.getId()) && reserved.size() > PostService.MAX_PINNED) {
+                throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION,
+                        "每个频道最多置顶 " + PostService.MAX_PINNED + " 条帖子，请先取消其他置顶");
+            }
+        }
     }
 
     /**
@@ -180,7 +202,9 @@ public class ContentManageService {
                     ChannelPermissions.POST_DELETE);
         }
         boolean wasPublished = Post.Status.PUBLISHED.name().equals(post.getStatus());
-        postMapper.softDelete(postId);
+        if (postMapper.softDelete(postId) == 0) {
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
         if (wasPublished) {
             channelMapper.addPostCount(post.getChannelId(), -1);
             boardMapper.addPostCount(post.getBoardId(), -1);
@@ -206,13 +230,21 @@ public class ContentManageService {
         }
         String action = request.action();
         int affected = 0;
-        for (String postId : request.postIds()) {
-            Post post = requireChannelPost(channelId, postId);
+        List<Post> posts = request.postIds().stream().distinct().map(id -> requireChannelPost(channelId, id)).toList();
+        if ("PIN".equals(action)) {
+            for (Post post : posts) {
+                accessService.requirePostManagePermission(channelId, actorId, post.getBoardId(),
+                        ChannelPermissions.POST_PIN);
+            }
+            requirePinCapacity(channelId, posts);
+        }
+        for (Post post : posts) {
+            String postId = post.getId();
             switch (action) {
                 case "PIN" -> {
-                    accessService.requirePostManagePermission(channelId, actorId, post.getBoardId(),
-                            ChannelPermissions.POST_PIN);
-                    postMapper.updatePinned(postId, true, ClockTimes.nowUtc());
+                    if (postMapper.updatePinned(postId, true, ClockTimes.nowUtc()) == 0) {
+                        throw new AppException(ErrorCode.POST_NOT_FOUND);
+                    }
                     affected++;
                 }
                 case "UNPIN" -> {
@@ -284,7 +316,8 @@ public class ContentManageService {
 
     private Post requireChannelPost(String channelId, String postId) {
         Post post = postMapper.selectById(postId);
-        if (post == null || !channelId.equals(post.getChannelId())) {
+        if (post == null || !channelId.equals(post.getChannelId()) || post.getDeletedAt() != null
+                || Post.Status.DELETED.name().equals(post.getStatus())) {
             throw new AppException(ErrorCode.POST_NOT_FOUND);
         }
         return post;

@@ -7,6 +7,7 @@ import { ElMessage } from 'element-plus'
 import { Bell, ChatDotRound, Star, View } from '@element-plus/icons-vue'
 import { channelsApi } from '@/api'
 import { useNotificationStore } from '@/stores/notifications'
+import zhCN from '@/i18n/zh-CN'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import type { NotificationItem } from '@/types/models'
 import LoadingState from '@/components/LoadingState.vue'
@@ -26,13 +27,13 @@ const channelName = ref('')
 const typeFilter = ref('')
 const unreadOnly = ref(false)
 
-const typeOptions = [
+const typeOptions = computed(() => [
   { value: '', label: t('notifications.allTypes') },
   { value: 'POST_LIKED', label: t('notifications.like') },
   { value: 'POST_COMMENTED', label: t('notifications.postComment') },
   { value: 'COMMENT_REPLIED', label: t('notifications.reply') },
   { value: 'SYSTEM', label: t('notifications.system') },
-]
+])
 
 function currentQuery() {
   return {
@@ -48,15 +49,14 @@ async function load(): Promise<void> {
 }
 
 async function loadChannelName(): Promise<void> {
-  if (!channelId.value) {
-    channelName.value = ''
-    return
-  }
+  const id = channelId.value
+  channelName.value = ''
+  if (!id) return
   try {
-    const channel = await channelsApi.getChannel(channelId.value)
-    channelName.value = channel.name
+    const channel = await channelsApi.getChannel(id)
+    if (channelId.value === id) channelName.value = channel.name
   } catch {
-    channelName.value = ''
+    // 获取失败时展示频道 ID
   }
 }
 
@@ -64,17 +64,22 @@ function clearChannelFilter(): void {
   void router.replace({ name: 'notifications' })
 }
 
-/** 好友类通知（申请/通过/拒绝）没有 postId/channelId，按标题判断后跳好友页对应标签 */
+/** 旧版好友通知只有服务端中文标题。频道审批不能误跳好友页。 */
 function friendTabOf(item: NotificationItem): string | null {
+  if (item.channelId || item.type !== 'SYSTEM') return null
+  if (item.eventType === 'FRIEND_REQUEST') return 'incoming'
+  if (item.eventType === 'FRIEND_ACCEPTED') return 'friends'
+  if (item.eventType === 'FRIEND_REJECTED') return 'outgoing'
   const title = item.title ?? ''
-  if (title.includes(t('notifications.friendRequest')) && !title.includes(t('channel.invite.approve')) && !title.includes(t('channel.invite.reject'))) return 'incoming'
-  if (title.includes(t('channel.invite.approve'))) return 'friends'
-  if (title.includes(t('channel.invite.reject'))) return 'outgoing'
+  if (!title.startsWith(zhCN.notifications.friendRequest)) return null
+  if (title.includes(zhCN.channel.invite.approve)) return 'friends'
+  if (title.includes(zhCN.channel.invite.reject)) return 'outgoing'
+  if (title === zhCN.notifications.friendRequest) return 'incoming'
   return null
 }
 
 async function handleItemClick(item: NotificationItem): Promise<void> {
-  await store.markRead(item.id)
+  await store.markRead(item.id).catch(() => undefined)
   if (item.postId) {
     void router.push({
       name: 'post',
@@ -94,8 +99,12 @@ async function handleItemClick(item: NotificationItem): Promise<void> {
 }
 
 async function markAll(): Promise<void> {
-  await store.markAllRead()
-  ElMessage.success(t('notifications.allRead'))
+  try {
+    await store.markAllRead()
+    ElMessage.success(t('notifications.allRead'))
+  } catch {
+    // 拦截器已提示，请求失败不清空本地未读状态
+  }
 }
 
 function notificationIcon(type: string) {
@@ -145,7 +154,9 @@ onMounted(() => {
       </div>
       <div class="notifications-actions">
         <el-switch v-model="unreadOnly" :active-text="t('dm.page.unreadOnly')" />
-        <el-button :disabled="unreadCount === 0" @click="markAll">{{ t('notifications.markAll') }}</el-button>
+        <el-button v-if="!typeFilter" :disabled="loading || unreadCount === 0" @click="markAll">
+          {{ t('notifications.markAll') }}
+        </el-button>
       </div>
     </header>
 
@@ -328,7 +339,7 @@ onMounted(() => {
   padding: 0 6px;
   margin-left: var(--isles-space-1);
   color: #fff;
-  background: var(--isles-danger);
+  background: var(--isles-danger-solid);
   border-radius: var(--isles-radius-pill);
 }
 

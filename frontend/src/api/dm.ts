@@ -25,6 +25,16 @@ export async function getConversations(cursor?: string | null, limit = 20): Prom
   return { ...page, items: page.items.map(toDmConversation) }
 }
 
+export async function getConversation(id: string): Promise<DmConversation> {
+  const { data } = await http.get(`/dm/conversations/${encodeURIComponent(id)}`)
+  return toDmConversation(data)
+}
+
+export async function setConversationMuted(id: string, muted: boolean): Promise<DmConversation> {
+  const { data } = await http.put(`/dm/conversations/${encodeURIComponent(id)}/mute`, { muted })
+  return toDmConversation(data)
+}
+
 /** 与指定用户创建（或复用）私信会话，返回会话信息。 */
 export async function createConversation(userId: string): Promise<DmConversation> {
   const { data } = await http.post('/dm/conversations', { userId })

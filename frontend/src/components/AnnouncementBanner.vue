@@ -108,14 +108,14 @@ onBeforeUnmount(stopTimer)
 }
 
 .announcement-banner--warning {
-  background: #fdf6ec;
-  border-bottom-color: #f5dab1;
+  background: var(--isles-warning-soft);
+  border-bottom-color: var(--isles-warning-border);
 }
 
 .announcement-banner--critical {
-  color: #9a2b2b;
-  background: #fef0f0;
-  border-bottom-color: #f3c0c0;
+  color: var(--isles-danger-text);
+  background: var(--isles-danger-soft);
+  border-bottom-color: var(--isles-danger-border);
 }
 
 .announcement-banner__main {
@@ -172,7 +172,7 @@ onBeforeUnmount(stopTimer)
   border-radius: var(--isles-radius-sm);
 
   &:hover {
-    background: rgb(0 0 0 / 6%);
+    background: var(--isles-hover);
   }
 }
 

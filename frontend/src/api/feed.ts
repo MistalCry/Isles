@@ -33,7 +33,7 @@ export async function getHot(query: { cursor?: string | null; limit?: number; wi
   return toPage(extractPage<unknown>(data), toPost)
 }
 
-/** 频道推荐：附带推荐理由（好友加入过 / 相似频道 / 近期活跃 / 浏览过相似频道）。 */
+/** 频道推荐：根据共同成员、近期发帖、成员及帖子总数排序，附带推荐理由。 */
 export async function getRecommendations(limit = 6, seed?: number): Promise<ChannelRecommendation[]> {
   const { data } = await http.get('/hot/recommendations', {
     params: { limit, seed },

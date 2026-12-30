@@ -1,6 +1,5 @@
 package com.isles.feed.service;
 
-import com.isles.channel.entity.Channel;
 import com.isles.channel.mapper.ChannelMapper;
 import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
@@ -30,9 +29,7 @@ public class FeedService {
     private final PostService postService;
 
     public PageResult<PostResponse> feed(String sort, String cursor, Integer limit, String userId) {
-        List<String> channelIds = channelMapper.selectJoinedChannels(userId).stream()
-                .map(Channel::getId)
-                .toList();
+        List<String> channelIds = channelMapper.selectJoinedChannelIds(userId);
         if (channelIds.isEmpty()) {
             return PageResult.empty();
         }

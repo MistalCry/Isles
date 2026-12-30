@@ -7,6 +7,7 @@ import com.isles.common.error.AppException;
 import com.isles.common.error.ErrorCode;
 import com.isles.common.id.UlidGenerator;
 import com.isles.common.time.ClockTimes;
+import com.isles.media.service.MediaAccessService;
 import com.isles.user.dto.UpdateProfileRequest;
 import com.isles.user.dto.UserCardResponse;
 import com.isles.user.dto.UserResponse;
@@ -34,6 +35,7 @@ public class UserService {
 
     private final UserMapper userMapper;
     private final ChannelService channelService;
+    private final MediaAccessService mediaAccessService;
 
     public boolean existsByUsername(String username) {
         Long count = userMapper.selectCount(Wrappers.<User>lambdaQuery()
@@ -115,6 +117,9 @@ public class UserService {
     public UserResponse updateProfile(String userId, UpdateProfileRequest request) {
         User user = requireActiveById(userId);
         if (request.avatarUrl() != null) {
+            if (!request.avatarUrl().equals(user.getAvatarUrl())) {
+                mediaAccessService.assertOwnedUpload(request.avatarUrl(), userId);
+            }
             user.setAvatarUrl(request.avatarUrl());
         }
         if (request.nickname() != null) {

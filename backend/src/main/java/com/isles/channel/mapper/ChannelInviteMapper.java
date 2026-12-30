@@ -18,9 +18,14 @@ public interface ChannelInviteMapper extends BaseMapper<ChannelInvite> {
     @Update("""
             UPDATE channel_invites
             SET used_count = used_count + 1
-            WHERE id = #{id} AND (max_uses IS NULL OR used_count < max_uses)
+            WHERE id = #{id} AND channel_id = #{channelId} AND revoked_at IS NULL
+              AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP(3))
+              AND (max_uses IS NULL OR used_count < max_uses)
             """)
-    int incrementUsedCount(@Param("id") String id);
+    int incrementUsedCount(@Param("id") String id, @Param("channelId") String channelId);
+
+    @Select("SELECT * FROM channel_invites WHERE id = #{id} FOR UPDATE")
+    ChannelInvite selectForReview(@Param("id") String id);
 
     /**
      * 邀请链接管理列表（ULID 游标分页）。

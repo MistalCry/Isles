@@ -69,7 +69,7 @@ public class ReportService {
     /**
      * 举报目标摘要（频道、作者、预览）。
      */
-    private record TargetInfo(String channelId, String authorId, String preview) {
+    private record TargetInfo(String channelId, String authorId, String boardId, boolean published) {
     }
 
     /**
@@ -79,7 +79,17 @@ public class ReportService {
     public ReportResponse create(ReportCreateRequest request, String userId) {
         Report.TargetType targetType = parseTargetType(request.targetType());
         TargetInfo target = loadTarget(targetType, request.targetId());
-        accessService.requireVisibleChannel(target.channelId(), userId);
+        if (!target.published()) {
+            throw new AppException(ErrorCode.REPORT_TARGET_INVALID);
+        }
+        try {
+            accessService.requireVisibleChannel(target.channelId(), userId);
+        } catch (AppException ex) {
+            if (ex.getErrorCode() != ErrorCode.CHANNEL_NOT_FOUND) {
+                throw ex;
+            }
+            throw new AppException(ErrorCode.REPORT_TARGET_INVALID);
+        }
         Long pending = reportMapper.selectCount(Wrappers.<Report>lambdaQuery()
                 .eq(Report::getReporterId, userId)
                 .eq(Report::getTargetType, targetType.name())
@@ -111,7 +121,12 @@ public class ReportService {
      * 我的举报记录。
      */
     public PageResult<ReportResponse> listMine(String userId, String cursor, Integer limit) {
-        return list(null, userId, null, null, cursor, limit);
+        return list(null, userId, null, null, null, cursor, limit);
+    }
+
+    private String requireReportScope(String channelId, String actorId) {
+        var context = accessService.requirePermission(channelId, actorId, ChannelPermissions.CONTENT_MANAGE);
+        return context.role() == null ? null : context.role().getScopeBoardId();
     }
 
     /**
@@ -119,14 +134,14 @@ public class ReportService {
      */
     public PageResult<ReportResponse> listChannel(String channelId, String status, String targetType, String cursor,
                                                   Integer limit, String actorId) {
-        accessService.requirePermission(channelId, actorId, ChannelPermissions.CONTENT_MANAGE);
+        String scope = requireReportScope(channelId, actorId);
         String statusValue = validateStatus(status);
         String targetValue = targetType == null || targetType.isBlank() ? null : targetType;
         if (targetValue != null && !List.of(Report.TargetType.POST.name(), Report.TargetType.COMMENT.name())
                 .contains(targetValue)) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "targetType 取值非法");
         }
-        return list(channelId, null, statusValue, targetValue, cursor, limit);
+        return list(channelId, null, scope, statusValue, targetValue, cursor, limit);
     }
 
     /**
@@ -134,7 +149,7 @@ public class ReportService {
      */
     public OffsetPage<ReportResponse> listChannelOffset(String channelId, String status, String targetType,
                                                         int page, int size, String actorId) {
-        accessService.requirePermission(channelId, actorId, ChannelPermissions.CONTENT_MANAGE);
+        String scope = requireReportScope(channelId, actorId);
         String statusValue = validateStatus(status);
         String targetValue = targetType == null || targetType.isBlank() ? null : targetType;
         if (targetValue != null && !List.of(Report.TargetType.POST.name(), Report.TargetType.COMMENT.name())
@@ -143,8 +158,8 @@ public class ReportService {
         }
         int pageNumber = Math.max(1, page);
         int pageSize = Math.min(Math.max(1, size), 100);
-        long total = reportMapper.countPage(null, channelId, statusValue, targetValue);
-        List<Report> rows = reportMapper.selectPageOffset(null, channelId, statusValue, targetValue,
+        long total = reportMapper.countPage(null, scope, channelId, statusValue, targetValue);
+        List<Report> rows = reportMapper.selectPageOffset(null, scope, channelId, statusValue, targetValue,
                 (pageNumber - 1) * pageSize, pageSize);
         return new OffsetPage<>(toResponses(rows), total);
     }
@@ -154,9 +169,13 @@ public class ReportService {
      */
     @Transactional
     public ReportResponse handle(String channelId, String reportId, HandleReportRequest request, String actorId) {
-        accessService.requirePermission(channelId, actorId, ChannelPermissions.CONTENT_MANAGE);
-        Report report = reportMapper.selectById(reportId);
+        String scope = requireReportScope(channelId, actorId);
+        Report report = reportMapper.selectForReview(reportId);
         if (report == null || !channelId.equals(report.getChannelId())) {
+            throw new AppException(ErrorCode.REPORT_NOT_FOUND);
+        }
+        TargetInfo target = loadTarget(parseTargetType(report.getTargetType()), report.getTargetId());
+        if (!channelId.equals(target.channelId()) || (scope != null && !scope.equals(target.boardId()))) {
             throw new AppException(ErrorCode.REPORT_NOT_FOUND);
         }
         if (!Report.Status.PENDING.name().equals(report.getStatus())) {
@@ -169,7 +188,6 @@ public class ReportService {
         if (status == Report.Status.REJECTED && action != Report.HandleAction.NONE) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "驳回举报时不能同时执行处置动作");
         }
-        TargetInfo target = loadTarget(parseTargetType(report.getTargetType()), report.getTargetId());
         if (status == Report.Status.ACCEPTED) {
             applyAction(report, target, action, request, actorId);
         }
@@ -200,18 +218,14 @@ public class ReportService {
                              HandleReportRequest request, String actorId) {
         switch (action) {
             case DELETE_CONTENT -> {
-                try {
-                    if (Report.TargetType.POST.name().equals(report.getTargetType())) {
-                        contentManageService.deletePost(report.getChannelId(), report.getTargetId(), actorId);
-                    } else {
-                        contentManageService.deleteComment(report.getTargetId(), actorId);
-                    }
-                } catch (AppException ex) {
-                    // 内容已被删除时视为处置完成
-                    if (ex.getErrorCode() != ErrorCode.POST_NOT_FOUND
-                            && ex.getErrorCode() != ErrorCode.COMMENT_NOT_FOUND) {
-                        throw ex;
-                    }
+                if (!target.published()) {
+                    // 已下架或删除的内容不重复扣减计数。
+                    return;
+                }
+                if (Report.TargetType.POST.name().equals(report.getTargetType())) {
+                    contentManageService.deletePost(report.getChannelId(), report.getTargetId(), actorId);
+                } else {
+                    contentManageService.deleteComment(report.getTargetId(), actorId);
                 }
             }
             case MUTE_AUTHOR -> {
@@ -227,11 +241,13 @@ public class ReportService {
         }
     }
 
-    private PageResult<ReportResponse> list(String channelId, String reporterId, String status, String targetType,
+    private PageResult<ReportResponse> list(String channelId, String reporterId, String boardId,
+                                            String status, String targetType,
                                             String cursor, Integer limit) {
         int pageSize = CursorUtils.normalizeLimit(limit);
         String cursorId = CursorUtils.validateIdCursor(cursor);
-        List<Report> rows = reportMapper.selectPage(reporterId, channelId, status, targetType, cursorId, pageSize + 1);
+        List<Report> rows = reportMapper.selectPage(reporterId, boardId, channelId, status, targetType,
+                cursorId, pageSize + 1);
         boolean hasMore = rows.size() > pageSize;
         List<Report> page = hasMore ? rows.subList(0, pageSize) : rows;
         List<ReportResponse> items = toResponses(page);
@@ -336,24 +352,23 @@ public class ReportService {
     private TargetInfo loadTarget(Report.TargetType targetType, String targetId) {
         if (targetType == Report.TargetType.POST) {
             Post post = postMapper.selectById(targetId);
-            if (post == null || post.getDeletedAt() != null
-                    || !Post.Status.PUBLISHED.name().equals(post.getStatus())) {
+            if (post == null) {
                 throw new AppException(ErrorCode.REPORT_TARGET_INVALID);
             }
-            String text = post.getTitle() != null && !post.getTitle().isBlank()
-                    ? post.getTitle() : HtmlSanitizer.toPlainText(post.getContent());
-            return new TargetInfo(post.getChannelId(), post.getAuthorId(), truncate(text));
+            return new TargetInfo(post.getChannelId(), post.getAuthorId(), post.getBoardId(),
+                    post.getDeletedAt() == null && Post.Status.PUBLISHED.name().equals(post.getStatus()));
         }
         Comment comment = commentMapper.selectById(targetId);
-        if (comment == null || comment.getDeletedAt() != null
-                || !Comment.Status.PUBLISHED.name().equals(comment.getStatus())) {
+        if (comment == null) {
             throw new AppException(ErrorCode.REPORT_TARGET_INVALID);
         }
         Post post = postMapper.selectById(comment.getPostId());
         if (post == null) {
             throw new AppException(ErrorCode.REPORT_TARGET_INVALID);
         }
-        return new TargetInfo(post.getChannelId(), comment.getAuthorId(), truncate(comment.getContent()));
+        return new TargetInfo(post.getChannelId(), comment.getAuthorId(), post.getBoardId(),
+                post.getDeletedAt() == null && Post.Status.PUBLISHED.name().equals(post.getStatus())
+                        && comment.getDeletedAt() == null && Comment.Status.PUBLISHED.name().equals(comment.getStatus()));
     }
 
     private Report.TargetType parseTargetType(String value) {

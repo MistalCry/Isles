@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { APP_NAME, APP_NAME_EN, appSlogan } from '@/constants/app'
+import ThemeToggle from '@/components/ThemeToggle.vue'
 
 const { t } = useI18n()
 
@@ -13,6 +14,9 @@ const highlights = [
 
 <template>
   <div class="auth-layout">
+    <div class="auth-layout__theme">
+      <ThemeToggle compact />
+    </div>
     <section class="auth-layout__brand" :aria-label="t('auth.productIntro')">
       <RouterLink to="/feed" class="auth-layout__logo">
         <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -55,6 +59,18 @@ const highlights = [
   background: var(--isles-bg);
 }
 
+.auth-layout__theme {
+  position: fixed;
+  top: var(--isles-space-4);
+  right: var(--isles-space-4);
+  z-index: 10;
+  padding: 2px;
+  background: var(--isles-surface);
+  border: 1px solid var(--isles-border);
+  border-radius: var(--isles-radius-md);
+  box-shadow: var(--isles-shadow-sm);
+}
+
 .auth-layout__brand {
   position: relative;
   display: flex;
@@ -91,7 +107,7 @@ const highlights = [
   }
 
   small {
-    font-size: 10px;
+    font-size: var(--isles-font-xs);
     letter-spacing: 0.24em;
     opacity: 0.75;
   }

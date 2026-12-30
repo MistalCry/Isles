@@ -141,6 +141,17 @@ class VoiceRoomServiceTest {
     // ------------------------------------------------------------------
 
     @Test
+    void removed_member_cannot_use_saved_voice_presence() {
+        when(roomMapper.selectById("r1")).thenReturn(room("OPEN", 8));
+        presence.join("r1", "u1");
+        when(accessService.requireMemberContext("ch-1", "u1")).thenThrow(new AppException(ErrorCode.NOT_JOINED));
+        assertThatThrownBy(() -> service.requireSignalAccess("r1", "u1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VOICE_NOT_IN_ROOM));
+        assertThat(presence.isPresent("r1", "u1")).isFalse();
+    }
+
+    @Test
     void should_allow_signal_when_user_joined() {
         when(roomMapper.selectById("r1")).thenReturn(room("OPEN", 8));
         presence.join("r1", "u1");

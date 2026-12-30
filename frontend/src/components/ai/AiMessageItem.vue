@@ -6,6 +6,7 @@ import type { AiMessage } from '@/api/ai'
 import { formatRelativeTime } from '@/utils/format'
 import UserAvatar from '@/components/UserAvatar.vue'
 import AiSourceList from './AiSourceList.vue'
+import { renderAnswer } from './markdown'
 
 const { t } = useI18n()
 
@@ -17,6 +18,7 @@ const props = withDefaults(
     canRegenerate?: boolean
     assistantName?: string | null
     assistantAvatarUrl?: string | null
+    modelName?: string
   }>(),
   {
     streaming: false,
@@ -24,6 +26,7 @@ const props = withDefaults(
     canRegenerate: false,
     assistantName: '',
     assistantAvatarUrl: null,
+    modelName: '',
   },
 )
 
@@ -37,10 +40,11 @@ const isUser = computed(() => props.message.role === 'USER')
 const isFailed = computed(() => props.message.status === 'FAILED')
 const isAborted = computed(() => props.message.status === 'ABORTED')
 const showTyping = computed(
-  () => props.streaming && !props.message.content && !props.message.reasoningContent,
+  () => props.streaming && !props.message.content,
 )
 const reasoning = computed(() => props.message.reasoningContent?.trim() ?? '')
 const hasContent = computed(() => Boolean(props.message.content?.trim()))
+const answerHtml = computed(() => renderAnswer(props.message.content))
 /** 后端提示（如切换无视觉模型后忽略历史图片），仅助手消息展示 */
 const notice = computed(() => (isUser.value ? '' : (props.message.notice ?? '').trim()))
 
@@ -80,7 +84,7 @@ function submitEdit(): void {
         <span class="ai-message__time">{{ formatRelativeTime(message.createdAt) }}</span>
         <el-tag v-if="isAborted" size="small" type="warning" effect="plain">{{ t('ai.message.stopped') }}</el-tag>
         <el-tag v-if="isFailed" size="small" type="danger" effect="plain">{{ t('ai.message.failed') }}</el-tag>
-        <el-tag v-if="message.model" size="small" effect="plain">{{ message.model }}</el-tag>
+        <el-tag v-if="!isUser && modelName" size="small" effect="plain">{{ modelName }}</el-tag>
       </header>
 
       <p v-if="notice" class="ai-message__notice">{{ notice }}</p>
@@ -102,6 +106,11 @@ function submitEdit(): void {
         <p v-if="showTyping" class="ai-message__typing" :aria-label="t('ai.typing')">
           <span /><span /><span />
         </p>
+        <div
+          v-else-if="hasContent && message.role === 'ASSISTANT'"
+          class="ai-message__content ai-message__markdown"
+          v-html="answerHtml"
+        />
         <p v-else-if="hasContent" class="ai-message__content">{{ message.content }}</p>
         <p v-else-if="isFailed" class="ai-message__empty">{{ t('ai.message.failedHint') }}</p>
         <p v-else-if="isAborted" class="ai-message__empty">{{ t('ai.message.stoppedHint') }}</p>
@@ -194,13 +203,58 @@ function submitEdit(): void {
   line-height: 1.7;
 }
 
+.ai-message__markdown {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  overflow-x: auto;
+
+  :deep(p), :deep(ul), :deep(ol), :deep(pre), :deep(blockquote) {
+    margin: 0.5em 0;
+  }
+
+  :deep(ul), :deep(ol) {
+    padding-inline-start: 1.5em;
+    list-style: revert;
+  }
+
+  :deep(pre), :deep(code) {
+    background: var(--isles-surface-muted);
+    border-radius: var(--isles-radius-sm);
+  }
+
+  :deep(pre) {
+    padding: var(--isles-space-3);
+    white-space: pre;
+    overflow-x: auto;
+  }
+
+  :deep(blockquote) {
+    padding-inline-start: var(--isles-space-3);
+    border-inline-start: 3px solid var(--isles-border-strong);
+  }
+
+  :deep(a) {
+    text-decoration: underline;
+    color: var(--isles-primary);
+  }
+
+  :deep(td), :deep(th) {
+    border: 1px solid var(--isles-border);
+    padding: var(--isles-space-1) var(--isles-space-2);
+  }
+
+  > :deep(:first-child) { margin-top: 0; }
+  > :deep(:last-child) { margin-bottom: 0; }
+}
+
 .ai-message__empty {
   color: var(--isles-text-muted);
   font-size: var(--isles-font-sm);
 }
 
 .ai-message--user .ai-message__empty {
-  color: rgba(255, 255, 255, 0.8);
+  color: inherit;
+  opacity: 0.8;
 }
 
 .ai-message__typing {
@@ -320,6 +374,6 @@ function submitEdit(): void {
 
 .ai-message__tokens {
   color: var(--isles-text-muted);
-  font-size: 11px;
+  font-size: var(--isles-font-xs);
 }
 </style>

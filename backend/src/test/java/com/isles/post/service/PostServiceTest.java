@@ -65,6 +65,7 @@ class PostServiceTest {
     private ChannelViewService channelViewService;
     private AuditLogService auditLogService;
     private com.isles.platform.wordfilter.SensitiveWordService sensitiveWordService;
+    private PostReferenceService referenceService;
     private PostService postService;
 
     @BeforeEach
@@ -80,14 +81,44 @@ class PostServiceTest {
         channelViewService = mock(ChannelViewService.class);
         auditLogService = mock(AuditLogService.class);
         sensitiveWordService = mock(com.isles.platform.wordfilter.SensitiveWordService.class);
+        referenceService = mock(PostReferenceService.class);
+        when(referenceService.normalizeForCreate(any())).thenReturn(List.of());
+        when(referenceService.normalizeForUpdate(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(referenceService.loadForPosts(any(), any())).thenReturn(java.util.Map.of());
+        when(referenceService.loadAllForPosts(any(), any()))
+                .thenReturn(PostReferenceService.ReferenceBundle.empty());
         // 默认：不命中，原文入库（REVIEW 语义）；需要 MASK/BLOCK 的用例单独打桩
         when(sensitiveWordService.inspect(any(), anyBoolean())).thenAnswer(invocation ->
                 new com.isles.platform.wordfilter.SensitiveWordService.Inspection(
                         invocation.getArgument(0), List.of(), "REVIEW"));
-        postService = new PostService(postMapper, postMediaMapper, commentMapper,
+        postService = new PostService(mock(com.isles.common.ratelimit.RateLimitService.class), postMapper, postMediaMapper, commentMapper,
                 channelMapper, boardMapper, userMapper,
                 accessService, interactionService, channelViewService, auditLogService, mock(MentionService.class),
-                sensitiveWordService);
+                sensitiveWordService, referenceService);
+    }
+
+    @Test
+    void limits_inline_images_and_attachments_together() {
+        String images = "<img src='/uploads/test.png'>".repeat(9);
+        PostService.checkMediaCount("HTML", images, 0);
+        PostService.checkMediaCount("PLAIN", images, 1);
+        assertThatThrownBy(() -> PostService.checkMediaCount("HTML", images, 1)).isInstanceOf(AppException.class);
+        assertThatThrownBy(() -> PostService.checkMediaCount("HTML", images + "<video></video>", 0))
+                .isInstanceOf(AppException.class);
+    }
+
+    @Test
+    void edits_require_current_posting_rights_and_recheck_sensitive_words() {
+        when(postMapper.selectById("post-1")).thenReturn(post());
+        var request = new com.isles.post.dto.UpdatePostRequest("标题", "修改内容", "PLAIN", null, null, null,
+                null);
+        when(sensitiveWordService.inspect("标题", false)).thenThrow(new AppException(ErrorCode.VALIDATION_ERROR));
+        assertThatThrownBy(() -> postService.updatePost("post-1", request, "user-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+        verify(accessService).requireInteractionPermission("ch-1", "user-1", ChannelPermissions.POST_CREATE);
+        verify(sensitiveWordService).inspect("修改内容", false);
+        verify(postMapper, never()).updateAuthorContent(any(Post.class));
     }
 
     @Test
@@ -160,6 +191,49 @@ class PostServiceTest {
     }
 
     @Test
+    void feed_uses_participant_floor_once_per_page_without_changing_recorded_views_or_heat() {
+        Post first = post();
+        first.setViewCount(1L);
+        first.setCommentCount(49L);
+        Post second = post();
+        second.setId("post-2");
+        second.setViewCount(93L);
+        when(channelMapper.selectJoinedChannelIds("user-2")).thenReturn(List.of("ch-1"));
+        when(postMapper.selectFeedLatest(List.of("ch-1"), null, 11)).thenReturn(List.of(first, second));
+        when(postMapper.countCommentParticipants(List.of("post-1", "post-2"))).thenReturn(List.of(
+                new PostMapper.CommentParticipants("post-1", 3L),
+                new PostMapper.CommentParticipants("post-2", 1L)));
+
+        var feed = new com.isles.feed.service.FeedService(postMapper, channelMapper, postService);
+        var result = feed.feed("latest", null, 10, "user-2");
+
+        assertThat(result.items()).extracting(PostResponse::viewCount).containsExactly(3L, 93L);
+        assertThat(result.items()).extracting(PostResponse::recordedViewCount).containsExactly(1L, 93L);
+        assertThat(first.getViewCount()).isEqualTo(1L);
+        verify(postMapper).countCommentParticipants(any());
+        verify(interactionService, never()).incrementViewCount(anyString());
+    }
+
+    @Test
+    void liked_post_without_comments_never_displays_zero_views() {
+        Post liked = post();
+        liked.setViewCount(0L);
+        liked.setLikeCount(1L);
+        liked.setCommentCount(0L);
+        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(author()));
+        when(channelMapper.selectBatchIds(anyCollection())).thenReturn(List.of(context().channel()));
+        when(boardMapper.selectBatchIds(anyCollection())).thenReturn(List.of(board("board-1", "ch-1")));
+        when(postMediaMapper.selectList(any())).thenReturn(List.of());
+        when(interactionService.likedPostIds(any(), any())).thenReturn(Set.of());
+        when(postMapper.countCommentParticipants(List.of("post-1"))).thenReturn(List.of());
+
+        List<PostResponse> result = postService.toResponses(List.of(liked), null);
+
+        assertThat(result).extracting(PostResponse::viewCount).containsExactly(1L);
+        assertThat(result).extracting(PostResponse::recordedViewCount).containsExactly(0L);
+    }
+
+    @Test
     void should_increment_view_count_when_get_post_detail() {
         Post post = post();
         when(postMapper.selectById("post-1")).thenReturn(post);
@@ -173,13 +247,14 @@ class PostServiceTest {
         PostResponse response = postService.getPostDetail("post-1", null);
 
         assertThat(response.viewCount()).isEqualTo(6L);
+        assertThat(response.recordedViewCount()).isEqualTo(6L);
         verify(interactionService).incrementViewCount("post-1");
     }
 
     private CreatePostRequest request(String boardId) {
         return new CreatePostRequest(boardId, "本周 VRChat 活动合集", "本周 VRChat 活动合集", "PLAIN", null,
                 List.of(new MediaItem("IMAGE", "/uploads/2026/11/a.jpg", "/uploads/2026/11/a_thumb.jpg",
-                        800, 600, null)));
+                        800, 600, null)), null);
     }
 
     private ChannelAccessService.ChannelAccessContext context() {
@@ -314,7 +389,7 @@ class PostServiceTest {
         existing.setTitle("旧标题");
         existing.setCoverUrl("/uploads/old-cover.jpg");
         when(postMapper.selectById("post-1")).thenReturn(existing);
-        when(postMapper.updateById(any(Post.class))).thenReturn(1);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
         when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(author()));
         when(channelMapper.selectBatchIds(anyCollection())).thenReturn(List.of(channel()));
         when(boardMapper.selectBatchIds(anyCollection())).thenReturn(List.of(board("board-1", "ch-1")));
@@ -322,11 +397,11 @@ class PostServiceTest {
         when(interactionService.likedPostIds(any(), any())).thenReturn(Set.of());
         when(commentMapper.selectTopLikedByPostIds(any())).thenReturn(List.of());
 
-        postService.updatePost("post-1", new com.isles.post.dto.UpdatePostRequest("", "内容", "PLAIN", "", List.of()),
-                "user-1");
+        postService.updatePost("post-1", new com.isles.post.dto.UpdatePostRequest("", "内容", "PLAIN", "", List.of(),
+                null, null), "user-1");
 
         ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
-        verify(postMapper).updateById(captor.capture());
+        verify(postMapper).updateAuthorContent(captor.capture());
         assertThat(captor.getValue().getCoverUrl()).isNull();
         assertThat(captor.getValue().getTitle()).isNull();
 
@@ -438,6 +513,219 @@ class PostServiceTest {
 
         assertThat(response.isAiGenerated()).isFalse();
         assertThat(response.authorIsAgent()).isFalse();
+    }
+
+    @Test
+    void create_post_persists_and_returns_references() {
+        when(accessService.requireInteractionPermission("ch-1", "user-1", ChannelPermissions.POST_CREATE))
+                .thenReturn(context());
+        Board board = board("board-1", "ch-1");
+        when(boardMapper.selectById("board-1")).thenReturn(board);
+        when(referenceService.normalizeForCreate(List.of("p2"))).thenReturn(List.of("p2"));
+        when(postMapper.insert(any(Post.class))).thenReturn(1);
+        when(channelMapper.addPostCount("ch-1", 1)).thenReturn(1);
+        when(boardMapper.addPostCount("board-1", 1)).thenReturn(1);
+        when(userMapper.selectBatchIds(anyCollection())).thenReturn(List.of(author()));
+        when(channelMapper.selectBatchIds(anyCollection())).thenReturn(List.of(context().channel()));
+        when(boardMapper.selectBatchIds(anyCollection())).thenReturn(List.of(board));
+        when(postMediaMapper.selectList(any())).thenReturn(List.of());
+        when(interactionService.likedPostIds(any(), any())).thenReturn(Set.of());
+        when(referenceService.loadAllForPosts(any(), any())).thenAnswer(invocation -> {
+            List<String> ids = invocation.getArgument(0);
+            return new PostReferenceService.ReferenceBundle(java.util.Map.of(ids.get(0), List.of(
+                    new com.isles.post.dto.PostReferenceResponse("p2", "被引用标题", "被引用摘要", true))),
+                    java.util.Map.of());
+        });
+
+        PostResponse response = postService.createPost("ch-1",
+                new CreatePostRequest("board-1", "标题", "正文", "PLAIN", null, List.of(), List.of("p2")),
+                "user-1");
+
+        ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
+        verify(postMapper).insert(captor.capture());
+        verify(referenceService).validateVisible(List.of("p2"), "user-1", captor.getValue().getId());
+        verify(referenceService).replaceReferences(eq(captor.getValue().getId()), eq(List.of("p2")), any());
+        assertThat(response.references()).extracting(com.isles.post.dto.PostReferenceResponse::id)
+                .containsExactly("p2");
+        assertThat(response.editedAt()).isNull();
+    }
+
+    @Test
+    void edit_without_reference_field_keeps_references_and_updates_edited_at() {
+        Post existing = post();
+        existing.setContentVersion(3);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
+        mockResponseDependencies();
+
+        postService.updatePost("post-1", new com.isles.post.dto.UpdatePostRequest("新标题", "新内容", "PLAIN",
+                null, null, null, null), "user-1");
+
+        ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
+        verify(postMapper).updateAuthorContent(captor.capture());
+        assertThat(captor.getValue().getEditedAt()).isNotNull();
+        assertThat(captor.getValue().getContentVersion()).isEqualTo(3);
+        verify(referenceService).replaceIfPresent(eq("post-1"), eq(null), eq("user-1"), any());
+    }
+
+    @Test
+    void edit_with_empty_reference_array_clears_and_marks_edited() {
+        Post existing = post();
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
+        when(referenceService.replaceIfPresent(eq("post-1"), eq(List.of()), eq("user-1"), any()))
+                .thenReturn(true);
+        mockResponseDependencies();
+
+        postService.updatePost("post-1", new com.isles.post.dto.UpdatePostRequest(null, "内容", null, null, null,
+                List.of(), null), "user-1");
+
+        ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
+        verify(postMapper).updateAuthorContent(captor.capture());
+        assertThat(captor.getValue().getEditedAt()).isNotNull();
+    }
+
+    @Test
+    void noop_edit_does_not_update_edited_at_or_content_version() {
+        Post existing = post();
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        mockResponseDependencies();
+
+        postService.updatePost("post-1", new com.isles.post.dto.UpdatePostRequest(null, "内容", null, null, null,
+                null, null), "user-1");
+
+        verify(postMapper, never()).updateAuthorContent(any(Post.class));
+    }
+
+    @Test
+    void append_follow_up_preserves_original_and_human_edits_and_references_new_post() {
+        Post existing = post();
+        existing.setContent("原文第一段\n人工编辑补充");
+        existing.setContentVersion(5);
+        existing.setTitle("原标题");
+        when(postMapper.selectByIdForUpdate("post-1")).thenReturn(existing);
+        when(accessService.requireInteractionPermission("ch-1", "user-1", ChannelPermissions.POST_CREATE))
+                .thenReturn(context());
+        when(referenceService.addFollowUpReferenceIfAbsent(eq("post-1"), eq("post-2"), eq("user-1"), any()))
+                .thenReturn(true);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
+        LocalDateTime now = LocalDateTime.of(2026, 1, 2, 12, 0);
+
+        boolean edited = postService.appendFollowUpUpdate("post-1", "user-1",
+                "—— 进展（2026-01-02）——\n新进展\n后续帖：《进展｜事件》", "post-2", now);
+
+        assertThat(edited).isTrue();
+        ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
+        verify(postMapper).updateAuthorContent(captor.capture());
+        Post updated = captor.getValue();
+        assertThat(updated.getContent()).startsWith("原文第一段\n人工编辑补充")
+                .contains("—— 进展（2026-01-02）——")
+                .contains("后续帖：《进展｜事件》");
+        assertThat(updated.getTitle()).isEqualTo("原标题");
+        assertThat(updated.getEditedAt()).isEqualTo(now);
+        assertThat(updated.getContentVersion()).isEqualTo(5);
+        verify(referenceService).addFollowUpReferenceIfAbsent(eq("post-1"), eq("post-2"), eq("user-1"), eq(now));
+    }
+
+    @Test
+    void append_follow_up_skips_deleted_post() {
+        Post deleted = post();
+        deleted.setDeletedAt(LocalDateTime.now());
+        when(postMapper.selectByIdForUpdate("post-1")).thenReturn(deleted);
+
+        boolean edited = postService.appendFollowUpUpdate("post-1", "user-1", "进展块", "post-2",
+                LocalDateTime.now());
+
+        assertThat(edited).isFalse();
+        verify(postMapper, never()).updateAuthorContent(any(Post.class));
+    }
+
+    @Test
+    void edit_conflict_does_not_overwrite_concurrent_change() {
+        Post existing = post();
+        existing.setContentVersion(2);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest(null, "并发修改", null, null, null, null, null), "user-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void stale_content_version_is_rejected_before_any_write() {
+        // 人工打开编辑时版本为 0，期间 AI 追加进展把版本升到 1；旧页保存带 contentVersion=0 必须 409
+        Post existing = post();
+        existing.setContentVersion(1);
+        existing.setContent("原文\n\n—— 进展 ——\nAI 追加");
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+
+        assertThatThrownBy(() -> postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest(null, "旧页覆盖", null, null, null, List.of(), 0),
+                "user-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+        verify(postMapper, never()).updateAuthorContent(any(Post.class));
+        verify(referenceService, never()).replaceIfPresent(any(), any(), any(), any());
+        verify(postMediaMapper, never()).delete(any());
+    }
+
+    @Test
+    void matching_content_version_updates_with_expected_version_and_returns_follow_up_references() {
+        Post existing = post();
+        existing.setContentVersion(2);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
+        when(referenceService.loadAllForPosts(any(), any())).thenReturn(new PostReferenceService.ReferenceBundle(
+                java.util.Map.of("post-1", List.of(
+                        new com.isles.post.dto.PostReferenceResponse("m1", "人工", "摘要", true))),
+                java.util.Map.of("post-1", List.of(
+                        new com.isles.post.dto.PostReferenceResponse("f1", "后续", "摘要", true)))));
+        mockResponseDependencies();
+
+        PostResponse response = postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest("标题", "新内容", "PLAIN", null, null, null, 2), "user-1");
+
+        ArgumentCaptor<Post> captor = ArgumentCaptor.forClass(Post.class);
+        verify(postMapper).updateAuthorContent(captor.capture());
+        assertThat(captor.getValue().getContentVersion()).isEqualTo(2);
+        assertThat(response.references()).extracting(com.isles.post.dto.PostReferenceResponse::id)
+                .containsExactly("m1");
+        assertThat(response.followUpReferences()).extracting(com.isles.post.dto.PostReferenceResponse::id)
+                .containsExactly("f1");
+    }
+
+    @Test
+    void legacy_client_without_version_is_still_guarded_by_atomic_version_condition() {
+        Post existing = post();
+        existing.setContentVersion(4);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        // 旧客户端省略 contentVersion：读取后、写入前被并发修改，条件更新必须失败
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest(null, "旧客户端并发修改", null, null, null, null, null),
+                "user-1"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void append_follow_up_conflict_throws_instead_of_silently_overwriting() {
+        Post existing = post();
+        existing.setContentVersion(7);
+        when(postMapper.selectByIdForUpdate("post-1")).thenReturn(existing);
+        when(accessService.requireInteractionPermission("ch-1", "user-1", ChannelPermissions.POST_CREATE))
+                .thenReturn(context());
+        when(referenceService.addFollowUpReferenceIfAbsent(eq("post-1"), eq("post-2"), eq("user-1"), any()))
+                .thenReturn(true);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(0);
+
+        assertThatThrownBy(() -> postService.appendFollowUpUpdate("post-1", "user-1", "进展块", "post-2",
+                LocalDateTime.now()))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
     }
 
     private void mockResponseDependencies() {

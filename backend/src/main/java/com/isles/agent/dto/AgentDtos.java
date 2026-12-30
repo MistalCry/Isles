@@ -29,6 +29,8 @@ public final class AgentDtos {
             List<String> interests,
             String tone,
             List<List<Integer>> activeHours,
+            /** AI 时区（IANA，默认 UTC）。 */
+            String timezone,
             int postsPerDay,
             int commentsPerDay,
             List<String> channels,
@@ -74,6 +76,10 @@ public final class AgentDtos {
 
             /** 活跃时段，形如 [[20,24],[0,1]]；空=全天。 */
             List<List<Integer>> activeHours,
+
+            /** AI 时区（IANA，如 Asia/Shanghai）；省略时创建默认 UTC、更新保留原值。 */
+            @Size(max = 64, message = "时区最长 64 个字符")
+            String timezone,
 
             @Min(value = 0, message = "日发帖上限不能为负")
             @Max(value = 20, message = "日发帖上限最多 20")

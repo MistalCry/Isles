@@ -49,6 +49,9 @@ public class ApiKeyCipher {
             log.warn("app.ai.api-key-secret 未配置，AI API Key 将以明文存储（仅限本地开发，生产必须配置）");
             return;
         }
+        if (requireSecrets && secret.getBytes(StandardCharsets.UTF_8).length < AES_KEY_BITS / Byte.SIZE) {
+            throw new IllegalStateException("AI_API_KEY_SECRET 长度不足，生产环境至少需要 32 字节");
+        }
         this.key = new SecretKeySpec(sha256(secret), "AES");
     }
 

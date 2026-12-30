@@ -30,6 +30,7 @@ const props = withDefaults(
     label?: string
     hint?: string
     shape?: 'square' | 'circle' | 'rect'
+    allowOriginal?: boolean
     disabled?: boolean
     /** 裁剪框展示宽度（px） */
     boxWidth?: number
@@ -43,6 +44,7 @@ const props = withDefaults(
     label: '',
     hint: '',
     shape: 'square',
+    allowOriginal: true,
     disabled: false,
     boxWidth: 320,
     previewWidth: 0,
@@ -52,6 +54,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   'update:modelValue': [value: string | null]
   uploaded: [url: string]
+  busy: [value: boolean]
 }>()
 
 const fileInput = ref<HTMLInputElement>()
@@ -175,7 +178,9 @@ async function handleFileChange(event: Event): Promise<void> {
     centerImage()
   } catch {
     // HEIC/HEIF 等无法解码的格式：不弹「读取失败」死路，改为按原图上传并说明原因
-    if (mediaApi.isPreviewUnsupported(file)) {
+    if (!props.allowOriginal) {
+      ElMessage.warning(t('media.crop.required'))
+    } else if (mediaApi.isPreviewUnsupported(file)) {
       sourceFile.value = file
       ElMessage.info(t('media.heicNoPreview'))
       await useOriginal()
@@ -304,6 +309,7 @@ async function confirmCrop(): Promise<void> {
 
 /** 直接上传原始文件：保留原始分辨率、透明与动图 */
 async function useOriginal(): Promise<void> {
+  if (!props.allowOriginal) return
   const file = sourceFile.value
   if (!file) return
   const invalid = mediaApi.validateMediaFile(file)
@@ -334,6 +340,8 @@ function clearImage(): void {
 function closeDialog(): void {
   dialogVisible.value = false
 }
+
+watch(() => loadingImage.value || dialogVisible.value || uploading.value, value => emit('busy', value), { flush: 'sync' })
 
 watch(dialogVisible, (open) => {
   if (!open && sourceUrl.value) {
@@ -406,7 +414,7 @@ onBeforeUnmount(() => {
       </p>
       <template #footer>
         <el-button @click="closeDialog">{{ t('common.cancel') }}</el-button>
-        <el-button :loading="usingOriginal" :disabled="uploading" @click="useOriginal">{{ t('media.crop.useOriginal') }}</el-button>
+        <el-button v-if="allowOriginal" :loading="usingOriginal" :disabled="uploading" @click="useOriginal">{{ t('media.crop.useOriginal') }}</el-button>
         <el-button
           type="primary"
           :loading="uploading && !usingOriginal"

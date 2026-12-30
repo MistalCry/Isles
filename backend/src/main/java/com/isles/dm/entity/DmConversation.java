@@ -30,6 +30,8 @@ public class DmConversation {
     private LocalDateTime lastMessageAt;
     private Long unreadLow;
     private Long unreadHigh;
+    private Boolean mutedLow;
+    private Boolean mutedHigh;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -23,6 +23,8 @@ const emit = defineEmits<{
 
 const auth = useAuthStore()
 const saving = ref(false)
+const avatarBusy = ref(false)
+const coverBusy = ref(false)
 const errorMessage = ref<string | null>(null)
 
 const permissions = computed(() => resolveChannelPermissions(props.channel, auth.currentUser?.id))
@@ -67,7 +69,7 @@ watch(
 )
 
 async function save(): Promise<void> {
-  if (!canEdit.value) return
+  if (!canEdit.value || avatarBusy.value || coverBusy.value || saving.value) return
   if (!form.name.trim()) {
     ElMessage.warning(t('channel.profile.nameRequired'))
     return
@@ -122,10 +124,12 @@ async function save(): Promise<void> {
           :max-output-width="1024"
           :box-width="220"
           :preview-width="88"
-          shape="circle"
+          shape="square"
+          :allow-original="false"
           :label="t('media.crop.avatarLabel')"
           :hint="t('media.crop.squareHint')"
           :disabled="!canEdit"
+          @busy="avatarBusy = $event"
         />
       </div>
       <div class="channel-profile-form__cover">
@@ -133,12 +137,14 @@ async function save(): Promise<void> {
         <ImageCropUpload
           v-model="form.coverUrl"
           :aspect-ratio="4"
+          :allow-original="false"
           :max-output-width="2560"
           :box-width="320"
           :preview-width="300"
           :label="t('media.crop.backgroundLabel')"
           :hint="t('media.crop.backgroundHint')"
           :disabled="!canEdit"
+          @busy="coverBusy = $event"
         />
       </div>
     </div>
@@ -171,7 +177,7 @@ async function save(): Promise<void> {
       </el-form-item>
     </el-form>
 
-    <el-button v-if="canEdit" type="primary" :loading="saving" @click="save">{{ t('channel.profile.save') }}</el-button>
+    <el-button v-if="canEdit" type="primary" :loading="saving" :disabled="avatarBusy || coverBusy" @click="save">{{ t('channel.profile.save') }}</el-button>
   </div>
 </template>
 

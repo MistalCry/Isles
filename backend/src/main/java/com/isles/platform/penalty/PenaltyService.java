@@ -11,6 +11,7 @@ import com.isles.platform.audit.PlatformAuditService;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,6 +50,9 @@ public class PenaltyService {
     @Transactional
     public PenaltyDtos.PenaltyView create(String userId, PenaltyDtos.CreatePenaltyRequest request, String operatorId) {
         UserPenalty.Type type = parseType(request.type());
+        if (type == UserPenalty.Type.BAN && userId.equals(operatorId)) {
+            throw new AppException(ErrorCode.BUSINESS_RULE_VIOLATION, "不能封禁当前登录的管理员账号");
+        }
         User target = userMapper.selectById(userId);
         if (target == null || target.getDeletedAt() != null) {
             throw new AppException(ErrorCode.USER_NOT_FOUND);
@@ -154,6 +158,18 @@ public class PenaltyService {
      */
     public boolean isBanned(String userId) {
         return penaltyMapper.countActive(userId, UserPenalty.Type.BAN.name()) > 0;
+    }
+
+    public boolean restoreExpiredBan(String userId) {
+        return userId != null && penaltyMapper.restoreExpiredBans(userId, ClockTimes.nowUtc()) > 0;
+    }
+
+    @Scheduled(fixedDelay = 60000)
+    @Transactional
+    public void expirePenalties() {
+        LocalDateTime cutoff = ClockTimes.nowUtc();
+        penaltyMapper.restoreExpiredBans(null, cutoff);
+        penaltyMapper.expireDue(cutoff);
     }
 
     private void applyBanStatus(User user, User.Status status) {

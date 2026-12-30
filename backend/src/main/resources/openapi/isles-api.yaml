@@ -44,6 +44,10 @@ tags:
     description: 平台管理后台
   - name: media
     description: 媒体上传
+  - name: apps
+    description: 频道应用与语音房
+  - name: platform
+    description: 公开配置和公告
 security:
   - bearerAuth: []
 paths:
@@ -87,7 +91,7 @@ paths:
                 password: { type: string }
       responses:
         '200':
-          description: 登录成功，refresh token 通过 Set-Cookie 下发
+          description: 登录成功；refresh_token（Path=/api/v1/auth）与 media_token（Path=/uploads，仅用于媒体读取）通过 Set-Cookie 下发
           content:
             application/json:
               schema:
@@ -102,7 +106,7 @@ paths:
   /auth/refresh:
     post:
       tags: [auth]
-      summary: 刷新 access token（读取 refresh_token Cookie，轮换旧令牌）
+      summary: 刷新 access token（读取 refresh_token Cookie，轮换旧令牌，并续期 media_token）
       security: []
       responses:
         '200':
@@ -112,9 +116,10 @@ paths:
               schema:
                 type: object
                 properties:
-                  accessToken: { type: string }
-                  expiresIn: { type: integer }
-        '401': { $ref: '#/components/responses/Unauthorized' }
+                  accessToken: {type: string}
+                  expiresIn: {type: integer}
+                  tokenType: {type: string}
+        '401': {$ref: '#/components/responses/Unauthorized'}
   /auth/logout:
     post:
       tags: [auth]
@@ -184,6 +189,57 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/User' }
+  /users/me/posts:
+    get:
+      tags: [post]
+      summary: 分页查询本人发布的帖子
+      description: 仅本人
+      parameters:
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页查询本人发布的帖子
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/UserPostPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /users/me/export:
+    post:
+      tags: [user]
+      summary: 下载本人资料、帖子、评论和已发送私信
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmPassword'}
+      responses:
+        '200':
+          description: 下载个人数据，每行一个 JSON 对象
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /users/me/close:
+    post:
+      tags: [user]
+      summary: 停用并匿名化本人账号，保留历史内容
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ConfirmPassword'}
+      responses:
+        '204': {description: 已停用并匿名化}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+      description: 需要先退出全部频道、处理名下频道并撤销平台管理权限。代理账号由平台管理。
   /channels:
     post:
       tags: [channel]
@@ -218,22 +274,46 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Channel' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Channel'}}
+                  nextCursor: {type: [string, 'null']}
   /channels/{id}:
     get:
       tags: [channel]
       summary: 频道详情（按可见性校验）
       security: []
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 频道详情
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Channel' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: {$ref: '#/components/schemas/Channel'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    patch:
+      tags: [manage]
+      summary: 更新频道资料或可见性
+      description: 频道资料需要 channel.settings，类型与可见性需要 channel.visibility
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateChannelRequest'}
+      responses:
+        '200':
+          description: 更新频道资料或可见性
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
   /channels/{id}/join:
     post:
       tags: [channel]
@@ -253,7 +333,7 @@ paths:
       summary: 频道板块列表
       security: []
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 板块列表
@@ -262,70 +342,295 @@ paths:
               schema:
                 type: object
                 properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Board'}}
+                  nextCursor: {type: [string, 'null']}
+    post:
+      tags: [manage]
+      summary: 创建频道板块
+      description: 需要 channel.board.manage 权限
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateBoardRequest'}
+      responses:
+        '201':
+          description: 创建频道板块
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Board'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /channels/{id}/boards/{boardId}:
+    patch:
+      tags: [manage]
+      summary: 编辑频道板块
+      description: 需要 channel.board.manage 权限
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: boardId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateBoardRequest'}
+      responses:
+        '200':
+          description: 编辑频道板块
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Board'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+    delete:
+      tags: [manage]
+      summary: 删除频道板块
+      description: 需要 channel.board.manage 权限
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: boardId, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /channels/{channelId}/mention-candidates:
+    get:
+      tags: [channel]
+      summary: 查找可提及的频道成员
+      description: 登录且频道可见
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: 查找可提及的频道成员
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/MentionCandidate'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /channels/{channelId}/activities:
+    parameters:
+      - {$ref: '#/components/parameters/ChannelId'}
+    get:
+      tags: [channel]
+      summary: 频道活动列表，非管理员仅可见已发布活动
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - {name: status, in: query, schema: {type: string, enum: [DRAFT, PUBLISHED, CANCELLED]}}
+        - {name: page, in: query, schema: {type: integer, default: 1}}
+        - {name: size, in: query, schema: {type: integer, default: 20, maximum: 50}}
+      responses:
+        '200':
+          description: 按开始时间、ID 升序
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Activity'}}
+                  total: {type: integer}
+                  page: {type: integer}
+                  size: {type: integer}
+    post:
+      tags: [channel]
+      summary: 创建活动草稿
+      requestBody: {$ref: '#/components/requestBodies/ActivityInput'}
+      responses:
+        '201': {$ref: '#/components/responses/ActivityDetail'}
+  /activities/{activityId}:
+    parameters:
+      - $ref: '#/components/parameters/ActivityId'
+    get:
+      tags: [channel]
+      summary: 活动详情，草稿和已取消活动仅管理员可见
+      security: [{}, { bearerAuth: [] }]
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+        '404': { description: ACTIVITY_NOT_FOUND 或 CHANNEL_NOT_FOUND }
+    put:
+      tags: [channel]
+      summary: 编辑活动，容量不得低于当前已报名人数
+      requestBody: { $ref: '#/components/requestBodies/ActivityInput' }
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    delete:
+      tags: [channel]
+      summary: 删除草稿或已取消活动
+      responses:
+        '204': { description: 已删除 }
+  /activities/{activityId}/publish:
+    post:
+      tags: [channel]
+      summary: 发布活动
+      parameters: [{ $ref: '#/components/parameters/ActivityId' }]
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+  /activities/{activityId}/cancel:
+    post:
+      tags: [channel]
+      summary: 取消活动
+      parameters: [{ $ref: '#/components/parameters/ActivityId' }]
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+  /activities/{activityId}/signup:
+    parameters:
+      - $ref: '#/components/parameters/ActivityId'
+    post:
+      tags: [channel]
+      summary: 频道成员报名，重复报名返回当前状态
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+        '422': { description: ACTIVITY_FULL、ACTIVITY_NOT_PUBLISHED 或 ACTIVITY_ENDED }
+    delete:
+      tags: [channel]
+      summary: 本人取消报名，可见范围与详情相同
+      responses:
+        '200': { $ref: '#/components/responses/ActivityDetail' }
+        '404': { description: ACTIVITY_NOT_FOUND 或 CHANNEL_NOT_FOUND }
+  /activities/{activityId}/signups:
+    get:
+      tags: [channel]
+      summary: 管理员查看报名名单
+      parameters: [{ $ref: '#/components/parameters/ActivityId' }]
+      responses:
+        '200':
+          description: 有效报名名单与人数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  goingCount: { type: integer }
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/Board' }
-                  nextCursor: { type: [string, 'null'] }
-  /channels/{id}/posts:
+                    items:
+                      type: object
+                      properties:
+                        userId: { type: string }
+                        nickname: { type: [string, 'null'] }
+                        avatarUrl: { type: [string, 'null'] }
+                        status: { const: GOING }
+                        createdAt: { type: string, format: date-time }
+  /channels/{channelId}/posts:
     get:
       tags: [post]
       summary: 频道帖子列表（latest/hot/essence，可按板块过滤）
       security: []
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/ChannelId'}
         - name: tab
           in: query
-          schema: { type: string, enum: [latest, hot, essence], default: latest }
-        - name: boardId
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+          schema: {type: string, enum: [latest, hot, essence], default: latest}
+        - {name: boardId, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 帖子分页
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PostPage' }
+              schema: {$ref: '#/components/schemas/PostPage'}
     post:
       tags: [post]
       summary: 发帖（每用户 10 次/分钟）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/ChannelId'}
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CreatePostRequest' }
+            schema: {$ref: '#/components/schemas/CreatePostRequest'}
       responses:
         '201':
           description: 创建成功
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Post' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+              schema: {$ref: '#/components/schemas/Post'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /channels/{channelId}/posts/pinned:
+    get:
+      tags: [post]
+      summary: 列出频道置顶帖
+      description: 频道可见
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 列出频道置顶帖
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Post'}}
+                  nextCursor: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /posts/{id}:
     get:
       tags: [post]
       summary: 帖子详情（浏览量 +1）
       security: []
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 帖子详情
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Post' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: {$ref: '#/components/schemas/Post'}
+        '404': {$ref: '#/components/responses/NotFound'}
     delete:
       tags: [post]
       summary: 删除帖子（作者或具备 post.delete 的管理者）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已删除 }
+        '204': {description: 已删除}
+    patch:
+      tags: [post]
+      summary: 编辑本人已发布的帖子
+      description: 原作者且有 post.create 权限，禁言期间不可编辑；可反复编辑，支持标题/正文/引用（referencePostIds 省略保留、空数组清除）；实际编辑会更新 editedAt 并递增 contentVersion；传入 contentVersion 时陈旧版本返回 409，省略兼容旧客户端；人工引用可编辑，系统 followUpReferences 不受普通编辑影响
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdatePostRequest'}
+      responses:
+        '200':
+          description: 编辑本人已发布的帖子
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Post'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
   /posts/{id}/like:
     post:
       tags: [post]
@@ -466,28 +771,31 @@ paths:
       summary: 全站热门讨论（热度 = 浏览 + 点赞×3 + 评论×5，时间衰减）
       security: []
       parameters:
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - name: range
+          in: query
+          schema: {type: string, enum: [day, week, month, all], default: month}
       responses:
         '200':
           description: 热门帖子分页
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PostPage' }
+              schema: {$ref: '#/components/schemas/PostPage'}
   /hot/recommendations:
     get:
       tags: [feed]
       summary: 频道推荐（含推荐理由）
       parameters:
-        - $ref: '#/components/parameters/Limit'
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: seed, in: query, schema: {type: integer, format: int64}}
       responses:
         '200':
           description: 推荐频道
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Recommendation' }
+              schema: {type: array, items: {$ref: '#/components/schemas/Recommendation'}}
   /search:
     get:
       tags: [search]
@@ -532,19 +840,17 @@ paths:
       summary: 搜索热词榜
       security: []
       parameters:
-        - $ref: '#/components/parameters/Limit'
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 热词
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    keyword: { type: string }
-                    count: { type: integer }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/HotKeywordResponse'}}
+                  nextCursor: {type: [string, 'null']}
   /search/history:
     get:
       tags: [search]
@@ -555,18 +861,15 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id: { type: string }
-                    keyword: { type: string }
-                    createdAt: { type: string, format: date-time }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/SearchHistoryResponse'}}
+                  nextCursor: {type: [string, 'null']}
     delete:
       tags: [search]
       summary: 清空搜索历史
       responses:
-        '204': { description: 已清空 }
+        '204': {description: 已清空}
   /search/history/{id}:
     delete:
       tags: [search]
@@ -580,37 +883,44 @@ paths:
       tags: [search]
       summary: 频道内搜索
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: q
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+        - {$ref: '#/components/parameters/Id'}
+        - {name: q, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: boardId, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string}}
       responses:
         '200':
           description: 频道内结果
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SearchPage' }
+              schema: {$ref: '#/components/schemas/PostPage'}
+      security:
+        - {}
+        - bearerAuth: []
   /channels/{id}/invites:
     get:
       tags: [manage]
       summary: 邀请链接列表
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 邀请列表
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Invite' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Invite'}}
+                  nextCursor: {type: [string, 'null']}
     post:
       tags: [channel]
       summary: 创建邀请链接
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -618,15 +928,15 @@ paths:
             schema:
               type: object
               properties:
-                requiresApproval: { type: boolean, default: false }
-                expiresInSeconds: { type: integer }
-                maxUses: { type: integer }
+                requiresApproval: {type: boolean, default: false}
+                expiresInSeconds: {type: integer}
+                maxUses: {type: integer}
       responses:
         '201':
           description: 邀请链接（含 token 与分享 URL）
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Invite' }
+              schema: {$ref: '#/components/schemas/InviteCreateResponse'}
   /channels/{id}/invites/{inviteId}:
     delete:
       tags: [manage]
@@ -644,38 +954,35 @@ paths:
       tags: [channel]
       summary: 使用邀请链接加入 / 提交加入申请
       parameters:
-        - name: token
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: token, in: path, required: true, schema: {type: string}}
       responses:
         '200':
           description: 直接加入或已提交申请
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string, enum: [JOINED, PENDING] }
-                  channel: { $ref: '#/components/schemas/Channel' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: {$ref: '#/components/schemas/InviteAcceptResponse'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /channels/{id}/join-requests:
     get:
       tags: [manage]
       summary: 加入申请列表（默认 PENDING）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
         - name: status
           in: query
-          schema: { type: string, enum: [PENDING, APPROVED, REJECTED], default: PENDING }
+          schema: {type: string, enum: [PENDING, APPROVED, REJECTED], default: PENDING}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 申请列表
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/JoinRequest' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/JoinRequest'}}
+                  nextCursor: {type: [string, 'null']}
   /channels/{id}/join-requests/{requestId}/approve:
     post:
       tags: [manage]
@@ -693,13 +1000,18 @@ paths:
       tags: [manage]
       summary: 拒绝加入申请
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: requestId
-          in: path
-          required: true
-          schema: { type: string }
+        - {$ref: '#/components/parameters/Id'}
+        - {name: requestId, in: path, required: true, schema: {type: string}}
       responses:
-        '200': { description: 已拒绝 }
+        '200': {description: 已拒绝}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: {type: string, maxLength: 200}
   /channels/{id}/settings:
     get:
       tags: [manage]
@@ -717,7 +1029,7 @@ paths:
       tags: [manage]
       summary: 全员禁言
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -725,16 +1037,20 @@ paths:
             schema:
               type: object
               properties:
-                durationSeconds: { type: integer, minimum: 60, maximum: 2592000 }
+                durationSeconds: {type: integer, minimum: 60, maximum: 2592000}
       responses:
-        '200': { description: 已设置 }
+        '200': {description: 已设置}
     delete:
       tags: [manage]
       summary: 解除全员禁言
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已解除 }
+        '200':
+          description: 已取消全员禁言的频道设置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChannelSettings'}
   /channels/{id}/leave:
     post:
       tags: [manage]
@@ -844,20 +1160,22 @@ paths:
       tags: [manage]
       summary: 身份组列表
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 身份组列表
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Role' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Role'}}
+                  nextCursor: {type: [string, 'null']}
     post:
       tags: [manage]
       summary: 新建身份组
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -866,27 +1184,24 @@ paths:
               type: object
               required: [name]
               properties:
-                name: { type: string, maxLength: 32 }
-                description: { type: string, maxLength: 200 }
-                permissions: { type: array, items: { type: string } }
-                scopeBoardId: { type: [string, 'null'] }
-                sort: { type: integer }
+                name: {type: string, maxLength: 32}
+                description: {type: string, maxLength: 200}
+                permissions: {type: array, items: {type: string}}
+                scopeBoardId: {type: [string, 'null']}
+                sort: {type: integer}
       responses:
         '201':
           description: 已创建
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Role' }
+              schema: {$ref: '#/components/schemas/Role'}
   /channels/{id}/roles/{roleId}:
     patch:
       tags: [manage]
       summary: 编辑身份组
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: roleId
-          in: path
-          required: true
-          schema: { type: string }
+        - {$ref: '#/components/parameters/Id'}
+        - {name: roleId, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
@@ -894,42 +1209,42 @@ paths:
             schema:
               type: object
               properties:
-                name: { type: string }
-                description: { type: string }
-                permissions: { type: array, items: { type: string } }
-                scopeBoardId: { type: [string, 'null'] }
+                name: {type: string}
+                description: {type: string}
+                permissions: {type: array, items: {type: string}}
+                scopeBoardId: {type: [string, 'null']}
+                sort: {type: integer, format: int32}
       responses:
         '200':
           description: 已更新
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Role' }
+              schema: {$ref: '#/components/schemas/Role'}
     delete:
       tags: [manage]
       summary: 删除身份组（系统身份组不可删除）
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: roleId
-          in: path
-          required: true
-          schema: { type: string }
+        - {$ref: '#/components/parameters/Id'}
+        - {name: roleId, in: path, required: true, schema: {type: string}}
       responses:
-        '204': { description: 已删除 }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '204': {description: 已删除}
+        '403': {$ref: '#/components/responses/Forbidden'}
   /channels/{id}/boards/manage:
     get:
       tags: [manage]
       summary: 板块管理列表（含帖子数）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 板块列表
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/Board' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Board'}}
+                  nextCursor: {type: [string, 'null']}
   /channels/{id}/boards/reorder:
     patch:
       tags: [manage]
@@ -945,76 +1260,62 @@ paths:
               properties:
                 boardIds: { type: array, items: { type: string } }
       responses:
-        '200': { description: 已排序 }
-  /channels/{id}/posts/manage:
+          '200':
+            description: 排序后的板块列表
+            content:
+              application/json:
+                schema:
+                  type: object
+                  properties:
+                    items: { type: array, items: { $ref: '#/components/schemas/Board' } }
+                    nextCursor: { type: [string, 'null'] }
+  /channels/{channelId}/posts/manage:
     get:
       tags: [manage]
-      summary: 内容管理列表（page/size，支持关键词/作者/板块/状态/时间筛选）
+      summary: 内容管理列表（page/size，支持关键词/作者/板块/状态/日期筛选）
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: keyword
-          in: query
-          schema: { type: string }
-        - name: authorId
-          in: query
-          schema: { type: string }
-        - name: boardId
-          in: query
-          schema: { type: string }
-        - name: status
-          in: query
-          schema: { type: string, enum: [PUBLISHED, DELETED, HIDDEN] }
-        - name: from
-          in: query
-          schema: { type: string, format: date }
-        - name: to
-          in: query
-          schema: { type: string, format: date }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+        - {$ref: '#/components/parameters/ChannelId'}
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: authorId, in: query, schema: {type: string}}
+        - {name: boardId, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [PUBLISHED, DELETED, HIDDEN]}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
       responses:
         '200':
           description: 内容分页
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PostOffsetPage' }
+              schema: {$ref: '#/components/schemas/PostOffsetPage'}
   /channels/{channelId}/posts/{postId}/pin:
     post:
       tags: [manage]
       summary: 置顶帖子
       parameters:
-        - name: channelId
-          in: path
-          required: true
-          schema: { type: string }
-        - name: postId
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: postId, in: path, required: true, schema: {type: string}}
       responses:
         '200':
           description: 帖子
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Post' }
+              schema: {$ref: '#/components/schemas/Post'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+      description: 单个频道最多置顶 20 条未删除帖子，暂时下架的置顶帖仍占名额，取消置顶不受此上限影响。
     delete:
       tags: [manage]
       summary: 取消置顶
       parameters:
-        - name: channelId
-          in: path
-          required: true
-          schema: { type: string }
-        - name: postId
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: postId, in: path, required: true, schema: {type: string}}
       responses:
         '200':
           description: 帖子
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Post' }
+              schema: {$ref: '#/components/schemas/Post'}
   /channels/{channelId}/posts/{postId}/essence:
     post:
       tags: [manage]
@@ -1072,10 +1373,7 @@ paths:
       tags: [manage]
       summary: 批量置顶/精华/删除（单次最多 50 条）
       parameters:
-        - name: channelId
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: channelId, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
@@ -1084,8 +1382,8 @@ paths:
               type: object
               required: [action, postIds]
               properties:
-                action: { type: string, enum: [PIN, UNPIN, ESSENCE, UNESSENCE, DELETE] }
-                postIds: { type: array, maxItems: 50, items: { type: string } }
+                action: {type: string, enum: [PIN, UNPIN, ESSENCE, UNESSENCE, DELETE]}
+                postIds: {type: array, maxItems: 50, items: {type: string}}
       responses:
         '200':
           description: 处理条数
@@ -1094,36 +1392,28 @@ paths:
               schema:
                 type: object
                 properties:
-                  affected: { type: integer }
+                  affected: {type: integer}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+      description: 单个频道最多置顶 20 条未删除帖子，暂时下架的置顶帖仍占名额，取消置顶不受此上限影响。
   /channels/{id}/audit-logs:
     get:
       tags: [manage]
-      summary: 管理日志（page/size，按操作人/动作/时间筛选）
+      summary: 管理日志（page/size，按操作人/动作/目标类型/日期筛选）
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - name: actorId
-          in: query
-          schema: { type: string }
-        - name: action
-          in: query
-          schema: { type: string }
-        - name: targetType
-          in: query
-          schema: { type: string }
-        - name: from
-          in: query
-          schema: { type: string, format: date }
-        - name: to
-          in: query
-          schema: { type: string, format: date }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+        - {$ref: '#/components/parameters/Id'}
+        - {name: actorId, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}}
+        - {name: targetType, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date}}
+        - {name: to, in: query, schema: {type: string, format: date}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
       responses:
         '200':
           description: 日志分页
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AuditLogPage' }
+              schema: {$ref: '#/components/schemas/AuditLogPage'}
   /channels/{channelId}/stats/overview:
     get:
       tags: [stats]
@@ -1208,7 +1498,7 @@ paths:
   /channels/{channelId}/stats/members:
     get:
       tags: [stats]
-      summary: 成员分析（身份组分布 / 新增趋势）
+      summary: 成员分析（身份组分布、新增趋势、留存与助手表现）
       parameters:
         - name: channelId
           in: path
@@ -1241,6 +1531,20 @@ paths:
                       properties:
                         date: { type: string, format: date }
                         value: { type: integer }
+                  retention:
+                    type: object
+                    properties:
+                      day1Eligible: { type: integer }
+                      day1Returned: { type: integer }
+                      day7Eligible: { type: integer }
+                      day7Returned: { type: integer }
+                  assistant:
+                    type: object
+                    properties:
+                      posts: { type: integer }
+                      interactions: { type: integer }
+                      successful: { type: integer }
+                      completed: { type: integer }
   /channels/{channelId}/stats/aggregate:
     post:
       tags: [stats]
@@ -1359,125 +1663,187 @@ paths:
   /dm/conversations:
     get:
       tags: [dm]
-      summary: 私信会话列表
+      summary: 按活跃时间倒序列出会话
       parameters:
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, format: int32}}
       responses:
         '200':
-          description: 会话分页
+          description: 按活跃时间倒序列出会话
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Conversation' }
-                  nextCursor: { type: [string, 'null'] }
+                  items: {type: array, items: {$ref: '#/components/schemas/Conversation'}}
+                  nextCursor: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
     post:
       tags: [dm]
-      summary: 创建/复用与某用户的会话
+      summary: 创建或复用双人会话
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [userId]
-              properties:
-                userId: { type: string }
+            schema: {$ref: '#/components/schemas/DmCreateConversationRequest'}
       responses:
         '200':
-          description: 会话
+          description: 创建或复用双人会话
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Conversation' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: {$ref: '#/components/schemas/Conversation'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
   /dm/conversations/{id}:
     get:
       tags: [dm]
-      summary: 会话详情
+      summary: 查看会话详情
+      description: 仅会话参与者
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {name: id, in: path, required: true, schema: {type: string}}
       responses:
         '200':
-          description: 会话
+          description: 查看会话详情
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Conversation' }
-  /dm/conversations/{id}/messages:
-    get:
+              schema: {$ref: '#/components/schemas/Conversation'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /dm/conversations/{id}/mute:
+    put:
       tags: [dm]
-      summary: 历史消息（时间正序，cursor 为上一页最旧消息 ID）
+      summary: 设置当前用户的会话免打扰
+      description: 仅会话参与者
       parameters:
-        - $ref: '#/components/parameters/Id'
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
-      responses:
-        '200':
-          description: 消息分页
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/DmMessage' }
-                  nextCursor: { type: [string, 'null'] }
-    post:
-      tags: [dm]
-      summary: 发送私信（TEXT / IMAGE / POST 分享）
-      parameters:
-        - $ref: '#/components/parameters/Id'
+        - {name: id, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [type]
-              properties:
-                type: { type: string, enum: [TEXT, IMAGE, POST] }
-                content: { type: [string, 'null'], maxLength: 2000 }
-                mediaUrl: { type: [string, 'null'] }
-                postId: { type: [string, 'null'] }
+            schema: {$ref: '#/components/schemas/MuteConversationRequest'}
       responses:
-        '201':
-          description: 消息
+        '200':
+          description: 设置当前用户的会话免打扰
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DmMessage' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: {$ref: '#/components/schemas/Conversation'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /dm/conversations/{id}/messages:
+    get:
+      tags: [dm]
+      summary: 按时间正序返回本页消息，cursor 传上一页最早消息 ID
+      description: 仅会话参与者
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 按时间正序返回本页消息，cursor 传上一页最早消息 ID
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/DmMessage'}}
+                  nextCursor: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [dm]
+      summary: 发送文本、图片或帖子分享
+      description: 仅会话参与者
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DmSendMessageRequest'}
+      responses:
+        '201':
+          description: 发送文本、图片或帖子分享
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DmMessage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
   /dm/conversations/{id}/read:
     post:
       tags: [dm]
-      summary: 标记会话已读
+      summary: 标记会话已读并发送回执
+      description: 仅会话参与者
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {name: id, in: path, required: true, schema: {type: string}}
       responses:
         '200':
-          description: 未读数
+          description: 标记会话已读并发送回执
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  unreadCount: { type: integer }
+              schema: {$ref: '#/components/schemas/DmMarkReadResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /dm/unread-count:
     get:
       tags: [dm]
-      summary: 私信未读总数
+      summary: 查询未读私信总数
       responses:
         '200':
-          description: 未读数
+          description: 查询未读私信总数
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DmUnreadCountResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /realtime/events:
+    get:
+      tags: [realtime]
+      summary: 断线恢复事件补拉（按事件游标增量拉取）
+      description: |
+        不传 after 时只返回当前最新游标，用于首次连接初始化；传 after 时返回该游标之后属于当前用户的事件。
+        事件按 seq 升序，客户端按事件 id 去重；expired=true 表示游标早于保留窗口，应做全量刷新。
+        私信收发、已读回执与通知事件在业务事务内写入，WebSocket 推送只是实时通道。
+      parameters:
+        - name: after
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+          description: 上次处理过的事件游标 seq；不传表示只取最新游标
+        - name: limit
+          in: query
+          schema: { type: integer, format: int32, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        '200':
+          description: 事件补拉结果
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  unreadCount: { type: integer }
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        type: { type: string }
+                        ts: { type: string, format: date-time }
+                        version: { type: integer }
+                        seq: { type: integer, format: int64 }
+                        data: {}
+                  nextCursor: { type: integer, format: int64 }
+                  hasMore: { type: boolean }
+                  expired: { type: boolean }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
   /friends:
     get:
       tags: [friend]
@@ -1497,6 +1863,52 @@ paths:
                     type: array
                     items: { $ref: '#/components/schemas/Friend' }
                   nextCursor: { type: [string, 'null'] }
+  /friends/blocks:
+    get:
+      tags: [friend]
+      summary: 分页列出已拉黑用户
+      description: 仅本人
+      parameters:
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页列出已拉黑用户
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/BlockedUserResponse'}}
+                  nextCursor: {type: [string, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+    post:
+      tags: [friend]
+      summary: 拉黑用户
+      description: 仅本人
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FriendTargetRequest'}
+      responses:
+        '204': {description: 操作成功}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /friends/blocks/{userId}:
+    delete:
+      tags: [friend]
+      summary: 解除拉黑
+      description: 仅本人
+      parameters:
+        - {name: userId, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /friends/requests:
     get:
       tags: [friend]
@@ -1504,9 +1916,9 @@ paths:
       parameters:
         - name: direction
           in: query
-          schema: { type: string, enum: [incoming, outgoing], default: incoming }
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+          schema: {type: string, enum: [incoming, outgoing], default: incoming}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 申请分页
@@ -1515,10 +1927,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/FriendRequest' }
-                  nextCursor: { type: [string, 'null'] }
+                  items: {type: array, items: {$ref: '#/components/schemas/FriendRequest'}}
+                  nextCursor: {type: [string, 'null']}
     post:
       tags: [friend]
       summary: 发起好友申请
@@ -1526,19 +1936,14 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [userId]
-              properties:
-                userId: { type: string }
-                message: { type: string, maxLength: 200 }
+            schema: {$ref: '#/components/schemas/FriendTargetRequest'}
       responses:
-        '200':
+        '201':
           description: 申请状态
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/FriendRequest' }
-        '409': { $ref: '#/components/responses/Conflict' }
+              schema: {$ref: '#/components/schemas/FriendRequest'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /friends/requests/{id}/accept:
     post:
       tags: [friend]
@@ -1568,18 +1973,13 @@ paths:
       tags: [friend]
       summary: 与目标用户的关系状态
       parameters:
-        - $ref: '#/components/parameters/UserId'
+        - {$ref: '#/components/parameters/UserId'}
       responses:
         '200':
           description: 关系状态
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  friend: { type: boolean }
-                  requestPending: { type: boolean }
-                  blocked: { type: boolean }
+              schema: {$ref: '#/components/schemas/FriendStatusResponse'}
   /users/{userId}/block:
     post:
       tags: [friend]
@@ -1605,24 +2005,24 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/User' }
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/BlockedUserResponse'}}
+                  nextCursor: {type: [string, 'null']}
+      parameters:
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
   /notifications:
     get:
       tags: [notification]
       summary: 通知列表（可按频道/类型/未读过滤）
       parameters:
-        - name: channelId
-          in: query
-          schema: { type: string }
-        - name: type
-          in: query
-          schema: { type: string }
-        - name: unreadOnly
-          in: query
-          schema: { type: boolean }
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: type, in: query, schema: {type: string}}
+        - {name: unreadOnly, in: query, schema: {type: boolean}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
+        - {name: category, in: query, schema: {type: string}}
       responses:
         '200':
           description: 通知分页
@@ -1631,44 +2031,47 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Notification' }
-                  nextCursor: { type: [string, 'null'] }
+                  items: {type: array, items: {$ref: '#/components/schemas/Notification'}}
+                  nextCursor: {type: [string, 'null']}
   /notifications/unread-count:
     get:
       tags: [notification]
-      summary: 通知未读数（按类型分组）
+      summary: 查询未读通知总数和各分类计数
       responses:
         '200':
-          description: 未读数
+          description: 未读数及各分类计数
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  total: { type: integer }
-                  byType:
-                    type: object
-                    additionalProperties: { type: integer }
+                  unreadCount: {type: integer, format: int64}
+                  byCategory: {type: object, additionalProperties: {type: integer, format: int64}}
   /notifications/{id}/read:
     post:
       tags: [notification]
       summary: 标记单条已读
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已标记 }
+        '200':
+          description: 已标记为已读的通知
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Notification'}
   /notifications/read-all:
     post:
       tags: [notification]
       summary: 全部标记已读
       responses:
-        '204': { description: 已标记 }
+        '204': {description: 已标记}
+      parameters:
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: category, in: query, schema: {type: string}}
   /media/upload:
     post:
       tags: [media]
-      summary: 上传图片/视频（每用户 30 次/小时）
+      summary: 上传图片或视频，图片上限 10 MiB，视频上限 200 MiB
       requestBody:
         required: true
         content:
@@ -1676,9 +2079,7 @@ paths:
             schema:
               type: object
               required: [file, type]
-              properties:
-                file: { type: string, format: binary }
-                type: { type: string, enum: [image, video] }
+              properties: {file: {type: string, format: binary}, type: {type: string, enum: [image, video]}}
       responses:
         '201':
           description: 上传结果
@@ -1687,16 +2088,28 @@ paths:
               schema:
                 type: object
                 properties:
-                  id: { type: string }
-                  url: { type: string }
-                  thumbUrl: { type: [string, 'null'] }
-                  mediaType: { type: string, enum: [IMAGE, VIDEO] }
-                  width: { type: [integer, 'null'] }
-                  height: { type: [integer, 'null'] }
-                  durationMs: { type: [integer, 'null'] }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '413': { description: 文件超出限制 }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+                  id: {type: string}
+                  url: {type: string}
+                  thumbUrl: {type: [string, 'null']}
+                  mediaType: {type: string, enum: [IMAGE, VIDEO]}
+                  width: {type: [integer, 'null']}
+                  height: {type: [integer, 'null']}
+                  durationMs: {type: [integer, 'null']}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '413': {description: 文件超出限制}
+  /media/{id}:
+    delete:
+      tags: [media]
+      summary: 删除本人上传且未被引用的媒体
+      description: 仅上传者本人可以操作。提交后清理原件、缩略图和视频封面，磁盘清理失败可重试。
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: 已删除 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { description: 磁盘清理失败，可重试 }
   /ai/status:
     get:
       tags: [ai]
@@ -1719,22 +2132,17 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/AiModel' }
+                  items: {type: array, items: {$ref: '#/components/schemas/AiModel'}}
+                  nextCursor: {type: [string, 'null']}
   /ai/conversations:
     get:
       tags: [ai]
-      summary: 会话列表（scope=GLOBAL/CHANNEL）
+      summary: 查询全站、频道或频道助手会话
       parameters:
-        - name: scope
-          in: query
-          schema: { type: string, enum: [GLOBAL, CHANNEL] }
-        - name: channelId
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
+        - {name: scope, in: query, schema: {type: string, enum: [GLOBAL, CHANNEL, CHANNEL_ASSISTANT]}}
+        - {name: channelId, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Cursor'}
+        - {$ref: '#/components/parameters/Limit'}
       responses:
         '200':
           description: 会话分页
@@ -1743,10 +2151,8 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/AiConversation' }
-                  nextCursor: { type: [string, 'null'] }
+                  items: {type: array, items: {$ref: '#/components/schemas/AiConversation'}}
+                  nextCursor: {type: [string, 'null']}
     post:
       tags: [ai]
       summary: 新建会话
@@ -1756,35 +2162,35 @@ paths:
           application/json:
             schema:
               type: object
-              required: [scope]
               properties:
-                scope: { type: string, enum: [GLOBAL, CHANNEL] }
-                channelId: { type: [string, 'null'] }
-                title: { type: string, maxLength: 100 }
-                modelConfigId: { type: [string, 'null'] }
+                scope: {type: string, enum: [GLOBAL, CHANNEL, CHANNEL_ASSISTANT], default: GLOBAL}
+                channelId: {type: [string, 'null']}
+                title: {type: string, maxLength: 120}
+                modelConfigId: {type: [string, 'null']}
       responses:
         '201':
           description: 会话
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiConversation' }
+              schema: {$ref: '#/components/schemas/AiConversation'}
+      description: CHANNEL 和 CHANNEL_ASSISTANT 都要求 channelId。前者要求频道可见，后者要求频道成员身份。
   /ai/conversations/{id}:
     get:
       tags: [ai]
       summary: 会话详情
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 会话
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiConversation' }
+              schema: {$ref: '#/components/schemas/AiConversation'}
     patch:
       tags: [ai]
       summary: 重命名会话
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -1793,20 +2199,20 @@ paths:
               type: object
               required: [title]
               properties:
-                title: { type: string, maxLength: 100 }
+                title: {type: string, maxLength: 120}
       responses:
         '200':
           description: 会话
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiConversation' }
+              schema: {$ref: '#/components/schemas/AiConversation'}
     delete:
       tags: [ai]
       summary: 删除会话
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已删除 }
+        '204': {description: 已删除}
   /ai/conversations/{id}/messages:
     get:
       tags: [ai]
@@ -1830,9 +2236,9 @@ paths:
   /ai/conversations/{id}/messages/stream:
     post:
       tags: [ai]
-      summary: 发送提问（SSE 流式：meta/delta/reasoning/done/error）
+      summary: 发送提问（SSE 流式事件 meta、delta、reasoning、sources、done、error）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -1840,36 +2246,46 @@ paths:
             schema:
               type: object
               properties:
-                content: { type: string }
-                imageUrls: { type: array, items: { type: string } }
-                modelConfigId: { type: [string, 'null'] }
-                deepThinking: { type: boolean }
-                regenerate: { type: boolean }
+                content: {type: string, minLength: 1, maxLength: 8000}
+                imageUrls: {type: array, items: {type: string}, maxItems: 4}
+                modelConfigId: {type: [string, 'null']}
+                deepThinking: {type: boolean}
+                regenerate: {type: boolean}
+              required: [content]
       responses:
         '200':
           description: SSE 事件流
           content:
             text/event-stream:
-              schema: { type: string }
-        '429': { $ref: '#/components/responses/TooManyRequests' }
+              schema: {type: string}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /ai/conversations/{id}/regenerate:
     post:
       tags: [ai]
       summary: 重新生成最后一条回答（SSE）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: SSE 事件流
           content:
             text/event-stream:
-              schema: { type: string }
+              schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                modelConfigId: {type: [string, 'null']}
+                deepThinking: {type: boolean}
   /ai/messages/{id}/edit-stream:
     post:
       tags: [ai]
       summary: 编辑历史提问并重发（SSE，截断后续消息）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -1878,23 +2294,30 @@ paths:
               type: object
               required: [content]
               properties:
-                content: { type: string }
-                modelConfigId: { type: [string, 'null'] }
-                deepThinking: { type: boolean }
+                content: {type: string, minLength: 1, maxLength: 8000}
+                modelConfigId: {type: [string, 'null']}
+                deepThinking: {type: boolean}
       responses:
         '200':
           description: SSE 事件流
           content:
             text/event-stream:
-              schema: { type: string }
+              schema: {type: string}
   /ai/messages/{id}/stop:
     post:
       tags: [ai]
       summary: 停止生成
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已请求停止 }
+        '200':
+          description: 仅本人生成中的消息可停止，其他情况 stopped 为 false
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stopped: {type: boolean}
   /channels/{channelId}/ai/assistant:
     get:
       tags: [ai]
@@ -1910,41 +2333,55 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AssistantInfo' }
+  /channels/{channelId}/ai/models:
+    get:
+      tags: [ai]
+      summary: 列出频道助手可选模型
+      description: 需要 channel.ai.manage 权限
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 列出频道助手可选模型
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/SelectableModelResponse'}}
+                  nextCursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
   /channels/{channelId}/ai/settings:
     get:
       tags: [ai]
       summary: 读取频道助手设置（channel.ai.manage）
       parameters:
-        - name: channelId
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: channelId, in: path, required: true, schema: {type: string}}
       responses:
         '200':
           description: 设置
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AssistantSettings' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: {$ref: '#/components/schemas/AssistantSettings'}
+        '403': {$ref: '#/components/responses/Forbidden'}
     put:
       tags: [ai]
       summary: 保存频道助手设置
       parameters:
-        - name: channelId
-          in: path
-          required: true
-          schema: { type: string }
+        - {name: channelId, in: path, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AssistantSettings' }
+            schema: {$ref: '#/components/schemas/AssistantSettingsRequest'}
       responses:
         '200':
           description: 设置
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AssistantSettings' }
+              schema: {$ref: '#/components/schemas/AssistantSettings'}
   /channels/{channelId}/ai/assistant-account:
     post:
       tags: [ai]
@@ -2020,10 +2457,11 @@ paths:
               schema:
                 type: object
                 properties:
-                  admin: { type: boolean }
-                  userId: { type: string }
-                  username: { type: string }
-                  platformRole: { type: string }
+                  admin: {type: boolean}
+                  userId: {type: string}
+                  username: {type: string}
+                  platformRole: {type: string}
+                  permissions: {type: array, items: {type: string}}
   /admin/overview:
     get:
       tags: [admin]
@@ -2033,21 +2471,18 @@ paths:
           description: 概览
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/PlatformOverview' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: {$ref: '#/components/schemas/PlatformOverview'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+      description: 平台权限 STATS_READ。
   /admin/users:
     get:
       tags: [admin]
       summary: 用户列表（page/size）
       parameters:
-        - name: keyword
-          in: query
-          schema: { type: string }
-        - name: status
-          in: query
-          schema: { type: string, enum: [ACTIVE, BANNED, DISABLED] }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string, enum: [ACTIVE, BANNED, DISABLED]}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
       responses:
         '200':
           description: 用户分页
@@ -2056,50 +2491,47 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/AdminUser' }
-                  total: { type: integer }
-                  page: { type: integer }
-                  size: { type: integer }
+                  items: {type: array, items: {$ref: '#/components/schemas/AdminUser'}}
+                  total: {type: integer}
+                  page: {type: integer}
+                  size: {type: integer}
+      description: 平台权限 USER_READ。
   /admin/users/{id}/ban:
     post:
       tags: [admin]
       summary: 禁用用户
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 用户
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminUser' }
-        '422': { $ref: '#/components/responses/BusinessRule' }
+              schema: {$ref: '#/components/schemas/AdminUser'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+      description: 平台权限 USER_BAN。
   /admin/users/{id}/unban:
     post:
       tags: [admin]
       summary: 恢复用户
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 用户
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminUser' }
+              schema: {$ref: '#/components/schemas/AdminUser'}
+      description: 平台权限 USER_BAN。
   /admin/channels:
     get:
       tags: [admin]
       summary: 频道列表（page/size）
       parameters:
-        - name: keyword
-          in: query
-          schema: { type: string }
-        - name: status
-          in: query
-          schema: { type: string }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
       responses:
         '200':
           description: 频道分页
@@ -2108,46 +2540,47 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/AdminChannel' }
-                  total: { type: integer }
-                  page: { type: integer }
-                  size: { type: integer }
+                  items: {type: array, items: {$ref: '#/components/schemas/AdminChannel'}}
+                  total: {type: integer}
+                  page: {type: integer}
+                  size: {type: integer}
+      description: 平台权限 CONTENT_READ。
   /admin/channels/{id}/ban:
     post:
       tags: [admin]
       summary: 封禁频道
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 频道
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminChannel' }
+              schema: {$ref: '#/components/schemas/AdminChannel'}
+      description: 平台权限 CONTENT_TAKEDOWN。
   /admin/channels/{id}/unban:
     post:
       tags: [admin]
       summary: 解封频道
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 频道
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AdminChannel' }
+              schema: {$ref: '#/components/schemas/AdminChannel'}
+      description: 平台权限 CONTENT_TAKEDOWN。
   /admin/reports:
     get:
       tags: [admin]
       summary: 全站举报列表（reports 表未就绪时返回 available=false）
       parameters:
-        - name: status
-          in: query
-          schema: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
-        - $ref: '#/components/parameters/Page'
-        - $ref: '#/components/parameters/Size'
+        - {name: status, in: query, schema: {type: string, enum: [PENDING, ACCEPTED, REJECTED]}}
+        - {$ref: '#/components/parameters/Page'}
+        - {$ref: '#/components/parameters/Size'}
+        - {name: targetType, in: query, schema: {type: string}}
+        - {name: keyword, in: query, schema: {type: string}}
       responses:
         '200':
           description: 举报分页
@@ -2156,20 +2589,19 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/Report' }
-                  total: { type: integer }
-                  available: { type: boolean }
-                  dependency: { type: [string, 'null'] }
-                  page: { type: integer }
-                  size: { type: integer }
+                  items: {type: array, items: {$ref: '#/components/schemas/Report'}}
+                  total: {type: integer}
+                  available: {type: boolean}
+                  dependency: {type: [string, 'null']}
+                  page: {type: integer}
+                  size: {type: integer}
+      description: 平台权限 REPORT_READ。
   /admin/reports/{id}/handle:
     post:
       tags: [admin]
       summary: 平台处置举报
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
@@ -2178,8 +2610,9 @@ paths:
               type: object
               required: [action]
               properties:
-                action: { type: string, enum: [DISMISS, RESOLVE] }
-                note: { type: string, maxLength: 500 }
+                action: {type: string, enum: [DISMISS, RESOLVE]}
+                note: {type: [string, 'null'], maxLength: 500}
+                handleAction: {type: [string, 'null'], enum: [NONE, DELETE_CONTENT, MUTE_AUTHOR, WARN, null]}
       responses:
         '200':
           description: 处置结果
@@ -2188,8 +2621,35 @@ paths:
               schema:
                 type: object
                 properties:
-                  id: { type: string }
-                  status: { type: string }
+                  id: {type: string}
+                  status: {type: string}
+                  action: {type: string}
+                  note: {type: [string, 'null']}
+      description: 平台权限 REPORT_HANDLE。
+  /admin/ai/search/usage:
+    get:
+      tags: [admin]
+      summary: 搜索预算、本月用量和最近 20 次检索记录
+      responses:
+        '200': {description: provider、daily、monthly、totals 和 recent，金额 milli 以千分之一元计}
+      description: 平台权限 AI_MANAGE。
+  /admin/ai/search/test:
+    post:
+      tags: [admin]
+      summary: 用当前路由实际检索并计入预算
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query: {type: string, minLength: 1, maxLength: 180}
+                modelConfigId: {type: string, description: 省略时使用默认检索模型}
+      responses:
+        '200': {description: 返回 route、reason、model、feeMilli、inputTokens、outputTokens 和 results}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/models:
     get:
       tags: [admin]
@@ -2202,9 +2662,9 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/AiModel' }
+                  items: {type: array, items: {$ref: '#/components/schemas/AiModel'}}
+                  nextCursor: {type: [string, 'null']}
+      description: 平台权限 AI_MANAGE。
     post:
       tags: [admin]
       summary: 新建模型配置
@@ -2212,49 +2672,53 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AiModelConfigRequest' }
+            schema: {$ref: '#/components/schemas/AiModelConfigRequest'}
       responses:
         '201':
           description: 配置
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiModel' }
+              schema: {$ref: '#/components/schemas/AiModel'}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/models/{id}:
     put:
       tags: [admin]
       summary: 更新模型配置（提交掩码表示保留原 Key）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/AiModelConfigRequest' }
+            schema: {$ref: '#/components/schemas/AiModelConfigRequest'}
       responses:
         '200':
           description: 配置
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiModel' }
+              schema: {$ref: '#/components/schemas/AiModel'}
+      description: 平台权限 AI_MANAGE。
     delete:
       tags: [admin]
       summary: 删除模型配置
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
-        '204': { description: 已删除 }
+        '204': {description: 已删除}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/models/{id}/test:
     post:
       tags: [admin]
       summary: 连通性测试（已保存配置）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 测试结果
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ConnectionTest' }
+              schema: {$ref: '#/components/schemas/ConnectionTest'}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/test-connection:
     post:
       tags: [admin]
@@ -2267,21 +2731,22 @@ paths:
               type: object
               required: [baseUrl]
               properties:
-                baseUrl: { type: string }
-                apiKey: { type: [string, 'null'] }
-                model: { type: [string, 'null'] }
+                baseUrl: {type: string}
+                apiKey: {type: [string, 'null']}
+                model: {type: [string, 'null']}
       responses:
         '200':
           description: 测试结果
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ConnectionTest' }
+              schema: {$ref: '#/components/schemas/ConnectionTest'}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/models/{id}/remote-models:
     get:
       tags: [admin]
       summary: 拉取远端模型列表（OpenAI 兼容 /models）
       parameters:
-        - $ref: '#/components/parameters/Id'
+        - {$ref: '#/components/parameters/Id'}
       responses:
         '200':
           description: 模型 ID 列表
@@ -2290,9 +2755,9 @@ paths:
               schema:
                 type: object
                 properties:
-                  items:
-                    type: array
-                    items: { type: string }
+                  items: {type: array, items: {type: string}}
+                  nextCursor: {type: [string, 'null']}
+      description: 平台权限 AI_MANAGE。
   /admin/ai/status:
     get:
       tags: [admin]
@@ -2302,14 +2767,1151 @@ paths:
           description: 状态
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/AiStatus' }
+              schema: {$ref: '#/components/schemas/AiStatus'}
+      description: 平台权限 AI_MANAGE。
+  /admin/admins:
+    get:
+      tags: [admin]
+      summary: 列出平台管理员
+      description: 平台权限 ADMIN_MANAGE
+      responses:
+        '200':
+          description: 列出平台管理员
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminListResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [admin]
+      summary: 授予平台管理员角色
+      description: 平台权限 ADMIN_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/GrantRequest'}
+      responses:
+        '201':
+          description: 授予平台管理员角色
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/admins/{userId}:
+    put:
+      tags: [admin]
+      summary: 调整管理员角色和有效期
+      description: 平台权限 ADMIN_MANAGE
+      parameters:
+        - {name: userId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChangeRoleRequest'}
+      responses:
+        '200':
+          description: 调整管理员角色和有效期
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AdminView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+    delete:
+      tags: [admin]
+      summary: 撤销管理员权限
+      description: 平台权限 ADMIN_MANAGE
+      parameters:
+        - {name: userId, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/announcements:
+    get:
+      tags: [admin]
+      summary: 分页查询平台公告
+      description: 平台权限 CONFIG_READ
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页查询平台公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnnouncementPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [admin]
+      summary: 创建公告
+      description: 平台权限 ANNOUNCEMENT_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAnnouncementRequest'}
+      responses:
+        '201':
+          description: 创建公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnnouncementView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/announcements/{id}:
+    put:
+      tags: [admin]
+      summary: 编辑公告
+      description: 平台权限 ANNOUNCEMENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAnnouncementRequest'}
+      responses:
+        '200':
+          description: 编辑公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnnouncementView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+    delete:
+      tags: [admin]
+      summary: 删除公告
+      description: 平台权限 ANNOUNCEMENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/announcements/{id}/publish:
+    post:
+      tags: [admin]
+      summary: 发布公告
+      description: 平台权限 ANNOUNCEMENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 发布公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnnouncementView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/announcements/{id}/archive:
+    post:
+      tags: [admin]
+      summary: 归档公告
+      description: 平台权限 ANNOUNCEMENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 归档公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AnnouncementView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/audit-logs:
+    get:
+      tags: [admin]
+      summary: 按操作人、目标和时间筛选平台审计记录
+      description: 平台权限 AUDIT_READ
+      parameters:
+        - {name: actorId, in: query, schema: {type: string}}
+        - {name: action, in: query, schema: {type: string}}
+        - {name: targetType, in: query, schema: {type: string}}
+        - {name: targetId, in: query, schema: {type: string}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 按操作人、目标和时间筛选平台审计记录
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/PlatformAuditLogView'}}
+                  total: {type: integer, format: int64}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/config:
+    get:
+      tags: [admin]
+      summary: 按组查看平台配置
+      description: 平台权限 CONFIG_READ
+      responses:
+        '200':
+          description: 按组查看平台配置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingListView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    put:
+      tags: [admin]
+      summary: 批量更新配置
+      description: 平台权限 CONFIG_WRITE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BatchUpdateRequest'}
+      responses:
+        '200':
+          description: 批量更新配置
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/SettingItem'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/config/{key}:
+    put:
+      tags: [admin]
+      summary: 更新单项配置
+      description: 平台权限 CONFIG_WRITE
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateSettingRequest'}
+      responses:
+        '200':
+          description: 更新单项配置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingItem'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/config/{key}/reset:
+    post:
+      tags: [admin]
+      summary: 将配置恢复为默认值
+      description: 平台权限 CONFIG_WRITE
+      parameters:
+        - {name: key, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 将配置恢复为默认值
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SettingItem'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/config/history:
+    get:
+      tags: [admin]
+      summary: 分页查询配置变更历史
+      description: 平台权限 CONFIG_READ
+      parameters:
+        - {name: key, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页查询配置变更历史
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HistoryPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/posts:
+    get:
+      tags: [admin]
+      summary: 查找平台帖子
+      description: 平台权限 CONTENT_READ
+      parameters:
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: authorId, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 查找平台帖子
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/posts/{id}/takedown:
+    post:
+      tags: [admin]
+      summary: 下架帖子
+      description: 平台权限 CONTENT_TAKEDOWN
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakedownRequest'}
+      responses:
+        '200':
+          description: 下架帖子
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/posts/{id}/restore:
+    post:
+      tags: [admin]
+      summary: 恢复帖子
+      description: 平台权限 CONTENT_TAKEDOWN
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 恢复帖子
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/comments:
+    get:
+      tags: [admin]
+      summary: 查找平台评论
+      description: 平台权限 CONTENT_READ
+      parameters:
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: channelId, in: query, schema: {type: string}}
+        - {name: authorId, in: query, schema: {type: string}}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 查找平台评论
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/comments/{id}/takedown:
+    post:
+      tags: [admin]
+      summary: 下架评论
+      description: 平台权限 CONTENT_TAKEDOWN
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakedownRequest'}
+      responses:
+        '200':
+          description: 下架评论
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/comments/{id}/restore:
+    post:
+      tags: [admin]
+      summary: 恢复评论
+      description: 平台权限 CONTENT_TAKEDOWN
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 恢复评论
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/users/{id}/penalties:
+    get:
+      tags: [admin]
+      summary: 列出用户处罚记录
+      description: 平台权限 USER_READ
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 列出用户处罚记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PenaltyListResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [admin]
+      summary: 对用户执行处罚
+      description: 平台权限 USER_PENALTY
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePenaltyRequest'}
+      responses:
+        '201':
+          description: 对用户执行处罚
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PenaltyView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/penalties/{id}/revoke:
+    post:
+      tags: [admin]
+      summary: 撤销处罚
+      description: 平台权限 USER_PENALTY
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 撤销处罚
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PenaltyView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/sensitive-words:
+    get:
+      tags: [admin]
+      summary: 分页查询敏感词
+      description: 平台权限 CONFIG_READ
+      parameters:
+        - {name: keyword, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页查询敏感词
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WordPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [admin]
+      summary: 添加敏感词
+      description: 平台权限 WORD_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveWordRequest'}
+      responses:
+        '201':
+          description: 添加敏感词
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WordView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/sensitive-words/{id}:
+    put:
+      tags: [admin]
+      summary: 更新敏感词
+      description: 平台权限 WORD_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveWordRequest'}
+      responses:
+        '200':
+          description: 更新敏感词
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WordView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [admin]
+      summary: 删除敏感词
+      description: 平台权限 WORD_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/sensitive-words/import:
+    post:
+      tags: [admin]
+      summary: 批量导入敏感词，每行一条
+      description: 平台权限 WORD_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ImportRequest'}
+      responses:
+        '200':
+          description: 批量导入敏感词，每行一条
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ImportResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/sensitive-words/scan:
+    post:
+      tags: [admin]
+      summary: 试扫文本中的敏感词
+      description: 平台权限 WORD_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ScanRequest'}
+      responses:
+        '200':
+          description: 试扫文本中的敏感词
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ScanResult'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/sensitive-words/hits:
+    get:
+      tags: [admin]
+      summary: 查询敏感词命中记录
+      description: 平台权限 CONFIG_READ
+      parameters:
+        - {name: scene, in: query, schema: {type: string}}
+        - {name: word, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 查询敏感词命中记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HitPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/stats/trend:
+    get:
+      tags: [admin]
+      summary: 查询平台统计趋势
+      description: 平台权限 STATS_READ
+      parameters:
+        - {name: days, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 查询平台统计趋势
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/TrendResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/hot-keywords:
+    get:
+      tags: [admin]
+      summary: 列出热门搜索词
+      description: 平台权限 STATS_READ
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 列出热门搜索词
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HotKeywordListResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/hot-keywords/{id}:
+    delete:
+      tags: [admin]
+      summary: 移除热门搜索词
+      description: 平台权限 CONFIG_WRITE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/agents:
+    get:
+      tags: [admin]
+      summary: 列出代理及当日产出
+      description: 平台权限 AGENT_MANAGE
+      responses:
+        '200':
+          description: 列出代理及当日产出
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AgentView'}}
+                  nextCursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [admin]
+      summary: 创建代理账号及人设
+      description: 平台权限 AGENT_MANAGE
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAgentRequest'}
+      responses:
+        '201':
+          description: 创建代理账号及人设
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/agents/switches:
+    get:
+      tags: [admin]
+      summary: 查询代理总开关、限额与最短间隔
+      description: 平台权限 AGENT_MANAGE
+      responses:
+        '200':
+          description: 查询代理总开关、限额与最短间隔
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentSwitches'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/agents/{id}:
+    get:
+      tags: [admin]
+      summary: 读取代理人设
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '200':
+          description: 读取代理人设
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [admin]
+      summary: 保存代理人设
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAgentRequest'}
+      responses:
+        '200':
+          description: 保存代理人设
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+    delete:
+      tags: [admin]
+      summary: 删除人设并停用账号，保留已发布内容
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/agents/{id}/pause:
+    post:
+      tags: [admin]
+      summary: 暂停代理
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '200':
+          description: 暂停代理
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/agents/{id}/follow-ups:
+    get:
+      tags: [admin]
+      summary: 查看代理的事件跟进任务、来源与检查状态
+      description: 平台权限 AGENT_MANAGE；到期任务会被调度器自动清理
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '200':
+          description: 事件跟进任务列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AgentFollowTask'}}
+                  nextCursor: {type: [string, 'null']}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/agents/{id}/resume:
+    post:
+      tags: [admin]
+      summary: 恢复代理
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '200':
+          description: 恢复代理
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /admin/agents/{id}/run-now:
+    post:
+      tags: [admin]
+      summary: 立即运行一轮，跳过活跃时段和概率判断
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+      responses:
+        '200':
+          description: 立即运行一轮，跳过活跃时段和概率判断
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunNowResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/agents/{id}/runs:
+    get:
+      tags: [admin]
+      summary: 分页查看代理运行记录
+      description: 平台权限 AGENT_MANAGE
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}, description: 代理账号 userId}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 分页查看代理运行记录
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RunPage'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /channels/{channelId}/apps:
+    get:
+      tags: [apps]
+      summary: 列出频道应用
+      description: 频道可见，includeDisabled=true 时另需 channel.settings
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: includeDisabled, in: query, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: 列出频道应用
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AppView'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [apps]
+      summary: 创建频道应用
+      description: 需要 channel.settings 权限
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAppRequest'}
+      responses:
+        '201':
+          description: 创建频道应用
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /channels/{channelId}/apps/{appId}:
+    put:
+      tags: [apps]
+      summary: 编辑频道应用
+      description: 需要 channel.settings 权限
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: appId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SaveAppRequest'}
+      responses:
+        '200':
+          description: 编辑频道应用
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+    delete:
+      tags: [apps]
+      summary: 删除频道应用
+      description: 需要 channel.settings 权限
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+        - {name: appId, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /channels/{channelId}/apps/order:
+    put:
+      tags: [apps]
+      summary: 批量调整应用顺序
+      description: 需要 channel.settings 权限
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppReorderRequest'}
+      responses:
+        '200':
+          description: 批量调整应用顺序
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/AppView'}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /channels/{channelId}/voice-rooms:
+    get:
+      tags: [apps]
+      summary: 列出已开启的语音房
+      description: 频道可见
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 列出已开启的语音房
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: '#/components/schemas/RoomView'}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [apps]
+      summary: 创建语音房
+      description: 频道成员，每人每频道至多开启一个房间
+      parameters:
+        - {name: channelId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRoomRequest'}
+      responses:
+        '201':
+          description: 创建语音房
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /voice-rooms/{roomId}:
+    get:
+      tags: [apps]
+      summary: 查看语音房及麦位
+      description: 频道可见
+      security:
+        - {}
+        - bearerAuth: []
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 查看语音房及麦位
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /voice-rooms/{roomId}/join:
+    post:
+      tags: [apps]
+      summary: 加入语音房并登记在房状态
+      description: 频道成员
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 加入语音房并登记在房状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+    delete:
+      tags: [apps]
+      summary: 离开语音房
+      description: 本人退出
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      responses:
+        '204': {description: 操作成功}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /voice-rooms/{roomId}/seats:
+    post:
+      tags: [apps]
+      summary: 上麦
+      description: 频道成员
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TakeSeatRequest'}
+      responses:
+        '200':
+          description: 上麦
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /voice-rooms/{roomId}/seats/me:
+    delete:
+      tags: [apps]
+      summary: 释放自己的麦位
+      description: 仅本人
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 释放自己的麦位
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /voice-rooms/{roomId}/seats/{seatIndex}/mute:
+    post:
+      tags: [apps]
+      summary: 设置麦位静音状态
+      description: 房主或该麦位本人
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+        - name: seatIndex
+          in: path
+          required: true
+          schema: {type: integer, format: int32, minimum: 0, maximum: 19}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MuteSeatRequest'}
+      responses:
+        '200':
+          description: 设置麦位静音状态
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
+  /voice-rooms/{roomId}/close:
+    post:
+      tags: [apps]
+      summary: 关闭语音房并清空麦位
+      description: 房主或有 channel.settings 权限的成员
+      parameters:
+        - {name: roomId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 关闭语音房并清空麦位
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RoomView'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /platform/announcements:
+    get:
+      tags: [platform]
+      summary: 读取生效的公开公告
+      security: []
+      responses:
+        '200':
+          description: 读取生效的公开公告
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicAnnouncementResponse'}
+  /platform/config:
+    get:
+      tags: [platform]
+      summary: 读取公开平台配置
+      security: []
+      responses:
+        '200':
+          description: 读取公开平台配置
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PublicConfigResponse'}
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  requestBodies:
+    ActivityInput:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ActivityInput' }
   parameters:
+    ChannelId: {name: channelId, in: path, required: true, schema: {type: string}}
+    ActivityId:
+      name: activityId
+      in: path
+      required: true
+      schema: { type: string }
     Id:
       name: id
       in: path
@@ -2337,6 +3939,11 @@ components:
       in: query
       schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
   responses:
+    ActivityDetail:
+      description: 当前活动详情，含报名人数和当前用户的报名状态
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Activity' }
     BadRequest:
       description: 参数校验失败
       content:
@@ -2377,6 +3984,28 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorResponse' }
   schemas:
+    ActivityInput:
+      type: object
+      required: [title, startAt]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: [string, 'null'], maxLength: 1000 }
+        startAt: { type: string, format: date-time }
+        endAt: { type: [string, 'null'], format: date-time }
+        location: { type: [string, 'null'], maxLength: 200 }
+        capacity: { type: [integer, 'null'], minimum: 1, maximum: 10000 }
+    Activity:
+      allOf:
+        - $ref: '#/components/schemas/ActivityInput'
+        - type: object
+          required: [id, channelId, status, goingCount, signedUp, createdAt]
+          properties:
+            id: { type: string }
+            channelId: { type: string }
+            status: { type: string, enum: [DRAFT, PUBLISHED, CANCELLED] }
+            goingCount: { type: integer, minimum: 0 }
+            signedUp: { type: boolean }
+            createdAt: { type: string, format: date-time }
     ErrorResponse:
       type: object
       properties:
@@ -2396,14 +4025,15 @@ components:
     User:
       type: object
       properties:
-        id: { type: string }
-        username: { type: string }
-        nickname: { type: string }
-        avatarUrl: { type: [string, 'null'] }
-        signature: { type: [string, 'null'] }
-        gender: { type: string, enum: [MALE, FEMALE, UNKNOWN] }
-        region: { type: [string, 'null'] }
-        createdAt: { type: string, format: date-time }
+        id: {type: string}
+        username: {type: string}
+        nickname: {type: string}
+        avatarUrl: {type: [string, 'null']}
+        signature: {type: [string, 'null']}
+        gender: {type: string, enum: [MALE, FEMALE, UNKNOWN]}
+        region: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+        isAgent: {type: boolean}
     UserCard:
       allOf:
         - $ref: '#/components/schemas/User'
@@ -2416,20 +4046,22 @@ components:
     Channel:
       type: object
       properties:
-        id: { type: string }
-        channelNo: { type: integer }
-        name: { type: string }
-        avatarUrl: { type: [string, 'null'] }
-        coverUrl: { type: [string, 'null'] }
-        description: { type: [string, 'null'] }
-        type: { type: string, enum: [PUBLIC, PRIVATE] }
-        visibility: { type: string, enum: [PUBLIC_VISIBLE, MEMBERS_ONLY] }
-        ownerId: { type: string }
-        memberCount: { type: integer }
-        postCount: { type: integer }
-        joined: { type: boolean }
-        myRoleName: { type: [string, 'null'] }
-        createdAt: { type: string, format: date-time }
+        id: {type: string}
+        channelNo: {type: integer}
+        name: {type: string}
+        avatarUrl: {type: [string, 'null']}
+        coverUrl: {type: [string, 'null']}
+        description: {type: [string, 'null']}
+        type: {type: string, enum: [PUBLIC, PRIVATE]}
+        visibility: {type: string, enum: [PUBLIC_VISIBLE, MEMBERS_ONLY]}
+        ownerId: {type: string}
+        memberCount: {type: integer}
+        postCount: {type: integer, format: int64, description: '已发布且未删除的帖子数，含置顶帖，与搜索频道结果口径一致'}
+        joined: {type: boolean}
+        myRoleName: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+        muteAllUntil: {type: [string, 'null'], format: date-time}
+        myPermissions: {type: array, items: {type: string}}
     Board:
       type: object
       properties:
@@ -2462,34 +4094,62 @@ components:
           type: array
           maxItems: 9
           items: { $ref: '#/components/schemas/MediaItem' }
+        referencePostIds:
+          type: [array, 'null']
+          maxItems: 10
+          items: {type: string, maxLength: 64}
+          description: 引用帖子 id 列表（可选）；只能引用当前可见的已发布帖子，顺序即展示顺序。
+    PostReference:
+      type: object
+      required: [id, available]
+      properties:
+        id: {type: string}
+        title: {type: [string, 'null'], description: '被引用帖标题；不可见时为 null'}
+        excerpt: {type: [string, 'null'], description: '被引用帖纯文本摘要（≤120 字）；不可见时为 null'}
+        available: {type: boolean, description: '当前查看者是否可见被引用帖；false 时仅提示不可用，不泄露内容'}
     Post:
       type: object
       properties:
-        id: { type: string }
-        channelId: { type: string }
-        channelName: { type: string }
-        channelAvatarUrl: { type: [string, 'null'] }
-        boardId: { type: string }
-        boardName: { type: string }
-        authorId: { type: string }
-        authorNickname: { type: string }
-        authorAvatarUrl: { type: [string, 'null'] }
-        title: { type: [string, 'null'] }
-        content: { type: string }
-        contentFormat: { type: string, enum: [PLAIN, HTML] }
-        coverUrl: { type: [string, 'null'] }
-        media:
+        id: {type: string}
+        channelId: {type: string}
+        channelName: {type: string}
+        channelAvatarUrl: {type: [string, 'null']}
+        boardId: {type: string}
+        boardName: {type: string}
+        authorId: {type: string}
+        authorNickname: {type: string}
+        authorAvatarUrl: {type: [string, 'null']}
+        title: {type: [string, 'null']}
+        content: {type: string}
+        contentFormat: {type: string, enum: [PLAIN, HTML]}
+        coverUrl: {type: [string, 'null']}
+        media: {type: array, items: {$ref: '#/components/schemas/MediaItem'}}
+        viewCount: {type: integer, format: int64, description: '展示浏览量，取累计计数与已发布未删除评论的去重作者数两者较大值'}
+        recordedViewCount: {type: integer, format: int64, description: '数据库累计计数，演示帖可含预设值。评论参与下限不写入计数或访问日志'}
+        likeCount: {type: integer}
+        commentCount: {type: integer}
+        shareCount: {type: integer}
+        liked: {type: boolean}
+        pinned: {type: boolean}
+        essence: {type: boolean}
+        status: {type: string, enum: [PUBLISHED, DELETED, HIDDEN]}
+        createdAt: {type: string, format: date-time}
+        isAiGenerated: {type: boolean}
+        authorIsAgent: {type: boolean}
+        editedAt: {type: [string, 'null'], format: date-time, description: '作者最近一次实际编辑时间；置顶/加精/计数更新不影响'}
+        contentVersion: {type: integer, format: int32, description: '内容版本号；打开编辑时保存并随 PATCH 回传，冲突返回 409'}
+        references:
           type: array
-          items: { $ref: '#/components/schemas/MediaItem' }
-        viewCount: { type: integer }
-        likeCount: { type: integer }
-        commentCount: { type: integer }
-        shareCount: { type: integer }
-        liked: { type: boolean }
-        pinned: { type: boolean }
-        essence: { type: boolean }
-        status: { type: string, enum: [PUBLISHED, DELETED, HIDDEN] }
-        createdAt: { type: string, format: date-time }
+          description: 作者手动引用（一层、不递归、最多 10 条）；不可见引用只返回 id 与 available=false
+          items: {$ref: '#/components/schemas/PostReference'}
+        followUpReferences:
+          type: array
+          description: 系统追加的后续帖引用（V23，时间倒序、与人工引用分离、不被普通编辑清除、事件到期后仍保留）；不可见引用只返回 id 与 available=false
+          items: {$ref: '#/components/schemas/PostReference'}
+        topComment:
+          anyOf:
+            - {$ref: '#/components/schemas/TopCommentResponse'}
+            - {type: 'null'}
     PostPage:
       type: object
       properties:
@@ -2507,27 +4167,23 @@ components:
     Comment:
       type: object
       properties:
-        id: { type: string }
-        postId: { type: string }
-        parentId: { type: [string, 'null'] }
-        authorId: { type: string }
-        authorNickname: { type: string }
-        authorAvatarUrl: { type: [string, 'null'] }
-        replyToUserId: { type: [string, 'null'] }
-        replyToNickname: { type: [string, 'null'] }
-        content: { type: string }
-        media:
-          type: array
-          items: { $ref: '#/components/schemas/MediaItem' }
-        emoji:
-          type: array
-          items: { type: string }
-        likeCount: { type: integer }
-        liked: { type: boolean }
-        createdAt: { type: string, format: date-time }
-        replies:
-          type: array
-          items: { $ref: '#/components/schemas/Comment' }
+        id: {type: string}
+        postId: {type: string}
+        parentId: {type: [string, 'null']}
+        authorId: {type: string}
+        authorNickname: {type: string}
+        authorAvatarUrl: {type: [string, 'null']}
+        replyToUserId: {type: [string, 'null']}
+        replyToNickname: {type: [string, 'null']}
+        content: {type: string}
+        media: {type: array, items: {$ref: '#/components/schemas/MediaItem'}}
+        emoji: {type: array, items: {type: string}}
+        likeCount: {type: integer}
+        liked: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        replies: {type: array, items: {$ref: '#/components/schemas/Comment'}}
+        isAiGenerated: {type: boolean}
+        authorIsAgent: {type: boolean}
     CommentPage:
       type: object
       properties:
@@ -2543,24 +4199,42 @@ components:
     SearchItem:
       type: object
       properties:
-        type: { type: string, enum: [CHANNEL, POST] }
-        id: { type: string }
-        title: { type: [string, 'null'] }
-        summary: { type: [string, 'null'] }
-        channelId: { type: [string, 'null'] }
-        channelName: { type: [string, 'null'] }
-        channelAvatarUrl: { type: [string, 'null'] }
-        avatarUrl: { type: [string, 'null'] }
-        memberCount: { type: [integer, 'null'] }
-        likeCount: { type: [integer, 'null'] }
-        commentCount: { type: [integer, 'null'] }
-        authorId: { type: [string, 'null'] }
-        authorUsername: { type: [string, 'null'] }
-        authorNickname: { type: [string, 'null'] }
-        authorAvatarUrl: { type: [string, 'null'] }
-        boardId: { type: [string, 'null'] }
-        boardName: { type: [string, 'null'] }
-        createdAt: { type: [string, 'null'], format: date-time }
+        type: {type: string, enum: [CHANNEL, POST]}
+        id: {type: string}
+        title: {type: [string, 'null']}
+        summary: {type: [string, 'null']}
+        channelId: {type: [string, 'null']}
+        channelName: {type: [string, 'null']}
+        channelAvatarUrl: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+        memberCount: {type: [integer, 'null']}
+        postCount: {type: [integer, 'null'], format: int64, description: '仅频道结果，已发布且未删除的帖子数，含置顶帖'}
+        viewCount: {type: [integer, 'null'], format: int64, description: '仅帖子结果，与 Post.viewCount 同口径'}
+        recordedViewCount: {type: [integer, 'null'], format: int64, description: '仅帖子结果，与 Post.recordedViewCount 同口径'}
+        shareCount: {type: [integer, 'null'], format: int64, description: '仅帖子结果，累计分享次数'}
+        likeCount: {type: [integer, 'null']}
+        commentCount: {type: [integer, 'null']}
+        authorId: {type: [string, 'null']}
+        authorUsername: {type: [string, 'null']}
+        authorNickname: {type: [string, 'null']}
+        authorAvatarUrl: {type: [string, 'null']}
+        boardId: {type: [string, 'null']}
+        boardName: {type: [string, 'null']}
+        createdAt: {type: [string, 'null'], format: date-time}
+        isAiGenerated: {type: boolean}
+        authorIsAgent: {type: boolean}
+        editedAt: {type: [string, 'null'], format: date-time, description: '仅帖子结果，最近一次实际编辑时间'}
+        contentVersion: {type: integer, format: int32, description: '仅帖子结果，内容版本号'}
+        references:
+          type: array
+          description: 仅帖子结果，人工手动引用摘要（批量填充，不递归）
+          items: {$ref: '#/components/schemas/PostReference'}
+        followUpReferences:
+          type: array
+          description: 仅帖子结果，系统追加的后续帖引用（时间倒序、批量填充、不递归）
+          items: {$ref: '#/components/schemas/PostReference'}
+        media: {type: array, items: {$ref: '#/components/schemas/MediaItem'}}
+        coverUrl: {type: [string, 'null']}
     SearchPage:
       type: object
       properties:
@@ -2580,23 +4254,29 @@ components:
     Recommendation:
       type: object
       properties:
-        channel: { $ref: '#/components/schemas/Channel' }
-        reason: { type: string }
-        score: { type: number }
+        channelId: {type: string}
+        channelNo: {type: integer, format: int64}
+        name: {type: string}
+        avatarUrl: {type: [string, 'null']}
+        coverUrl: {type: [string, 'null']}
+        description: {type: [string, 'null']}
+        memberCount: {type: integer, format: int64}
+        postCount: {type: integer, format: int64}
+        score: {type: number}
+        reason: {type: string}
     Invite:
       type: object
       properties:
-        id: { type: string }
-        channelId: { type: string }
-        token: { type: [string, 'null'], description: 仅创建时返回明文 token }
-        requiresApproval: { type: boolean }
-        expiresAt: { type: [string, 'null'], format: date-time }
-        maxUses: { type: [integer, 'null'] }
-        usedCount: { type: [integer, 'null'] }
-        revoked: { type: boolean }
-        status: { type: string }
-        createdBy: { type: string }
-        createdAt: { type: string, format: date-time }
+        id: {type: string}
+        channelId: {type: string}
+        requiresApproval: {type: boolean}
+        expiresAt: {type: [string, 'null'], format: date-time}
+        maxUses: {type: [integer, 'null']}
+        usedCount: {type: [integer, 'null']}
+        revoked: {type: boolean}
+        status: {type: string}
+        createdBy: {type: string}
+        createdAt: {type: string, format: date-time}
     JoinRequest:
       type: object
       properties:
@@ -2616,15 +4296,10 @@ components:
     ChannelSettings:
       type: object
       properties:
-        channel: { $ref: '#/components/schemas/Channel' }
-        admins:
-          type: array
-          items: { $ref: '#/components/schemas/Member' }
-        invites:
-          type: array
-          items: { $ref: '#/components/schemas/Invite' }
-        muteAllUntil: { type: [string, 'null'], format: date-time }
-        muted: { type: boolean }
+        channel: {$ref: '#/components/schemas/Channel'}
+        muteAllUntil: {type: [string, 'null'], format: date-time}
+        muteAllActive: {type: boolean}
+        myPermissions: {type: array, items: {type: string}}
     Member:
       type: object
       properties:
@@ -2738,55 +4413,74 @@ components:
     Conversation:
       type: object
       properties:
-        id: { type: string }
-        peer: { $ref: '#/components/schemas/User' }
-        lastMessage: { type: [string, 'null'] }
-        lastMessageAt: { type: [string, 'null'], format: date-time }
-        unreadCount: { type: integer }
+        id: {type: string}
+        peer:
+          anyOf:
+            - {$ref: '#/components/schemas/DmPeerResponse'}
+            - {type: 'null'}
+        lastMessage:
+          anyOf:
+            - {$ref: '#/components/schemas/DmLastMessageResponse'}
+            - {type: 'null'}
+        unreadCount: {type: integer, format: int64}
+        muted: {type: boolean}
+        lastMessageAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: string, format: date-time}
     DmMessage:
       type: object
       properties:
-        id: { type: string }
-        conversationId: { type: string }
-        senderId: { type: string }
-        type: { type: string, enum: [TEXT, IMAGE, POST] }
-        content: { type: [string, 'null'] }
-        mediaUrl: { type: [string, 'null'] }
-        post: { type: [string, 'null'] }
-        createdAt: { type: string, format: date-time }
-        read: { type: boolean }
+        id: {type: string}
+        conversationId: {type: string}
+        senderId: {type: string}
+        senderNickname: {type: [string, 'null']}
+        senderAvatarUrl: {type: [string, 'null']}
+        receiverId: {type: string}
+        type: {type: string, enum: [TEXT, IMAGE, POST]}
+        content: {type: [string, 'null']}
+        media: {type: array, items: {$ref: '#/components/schemas/MediaItem'}}
+        post:
+          anyOf:
+            - {$ref: '#/components/schemas/PostSharePayload'}
+            - {type: 'null'}
+        read: {type: boolean}
+        readAt: {type: [string, 'null'], format: date-time}
+        clientMessageId: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
     Friend:
       type: object
       properties:
-        userId: { type: string }
-        username: { type: string }
-        nickname: { type: string }
-        avatarUrl: { type: [string, 'null'] }
-        signature: { type: [string, 'null'] }
-        online: { type: boolean }
-        since: { type: [string, 'null'], format: date-time }
+        userId: {type: string}
+        username: {type: string}
+        nickname: {type: string}
+        avatarUrl: {type: [string, 'null']}
+        signature: {type: [string, 'null']}
+        since: {type: [string, 'null'], format: date-time}
     FriendRequest:
       type: object
       properties:
-        id: { type: string }
-        requester: { $ref: '#/components/schemas/User' }
-        addressee: { $ref: '#/components/schemas/User' }
-        status: { type: string, enum: [PENDING, ACCEPTED, REJECTED] }
-        message: { type: [string, 'null'] }
-        createdAt: { type: string, format: date-time }
+        id: {type: string}
+        direction: {type: string}
+        status: {type: string}
+        fromUser: {$ref: '#/components/schemas/FriendUserBrief'}
+        toUser: {$ref: '#/components/schemas/FriendUserBrief'}
+        createdAt: {type: string, format: date-time}
     Notification:
       type: object
       properties:
-        id: { type: string }
-        type: { type: string }
-        channelId: { type: [string, 'null'] }
-        postId: { type: [string, 'null'] }
-        commentId: { type: [string, 'null'] }
-        actorId: { type: [string, 'null'] }
-        title: { type: string }
-        content: { type: [string, 'null'] }
-        read: { type: boolean }
-        createdAt: { type: string, format: date-time }
+        id: {type: string}
+        type: {type: string}
+        channelId: {type: [string, 'null']}
+        postId: {type: [string, 'null']}
+        commentId: {type: [string, 'null']}
+        actorId: {type: [string, 'null']}
+        title: {type: string}
+        content: {type: [string, 'null']}
+        read: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        category: {type: string}
+        actorNickname: {type: [string, 'null']}
+        readAt: {type: [string, 'null'], format: date-time}
+        payload: {type: object, additionalProperties: {}}
     AiStatus:
       type: object
       properties:
@@ -2803,6 +4497,12 @@ components:
         baseUrl: { type: string }
         model: { type: string }
         visionEnabled: { type: boolean }
+        isVisionDefault: { type: boolean, description: 已启用的视觉兜底模型 }
+        nativeSearch: { type: boolean, description: 支持北京百炼原生联网检索 }
+        isSearchDefault: { type: boolean, description: 为无联网能力的模型提供检索资料 }
+        searchStrategy: { type: string, enum: [turbo, max] }
+        toolCallEnabled: { type: boolean }
+        thinkingMode: { type: string, enum: [REASONING_EFFORT, CHAT_TEMPLATE, ENABLE_THINKING, BOTH, NONE] }
         reasoningEnabled: { type: boolean }
         isDefault: { type: boolean }
         enabled: { type: boolean }
@@ -2820,6 +4520,12 @@ components:
         apiKey: { type: [string, 'null'], description: 提交 ****** 表示保留原 Key }
         model: { type: string }
         visionEnabled: { type: boolean }
+        isVisionDefault: { type: boolean, description: 仅启用且支持视觉时可设为 true，更新省略时保留 }
+        nativeSearch: { type: boolean, description: 支持北京百炼原生联网检索 }
+        isSearchDefault: { type: boolean, description: 为无联网能力的模型提供检索资料 }
+        searchStrategy: { type: string, enum: [turbo, max] }
+        toolCallEnabled: { type: boolean }
+        thinkingMode: { type: string, enum: [REASONING_EFFORT, CHAT_TEMPLATE, ENABLE_THINKING, BOTH, NONE] }
         reasoningEnabled: { type: boolean }
         isDefault: { type: boolean }
         enabled: { type: boolean }
@@ -2837,15 +4543,15 @@ components:
     AiConversation:
       type: object
       properties:
-        id: { type: string }
-        scope: { type: string, enum: [GLOBAL, CHANNEL] }
-        channelId: { type: [string, 'null'] }
-        title: { type: string }
-        modelConfigId: { type: [string, 'null'] }
-        messageCount: { type: integer }
-        lastMessageAt: { type: [string, 'null'], format: date-time }
-        createdAt: { type: [string, 'null'], format: date-time }
-        updatedAt: { type: [string, 'null'], format: date-time }
+        id: {type: string}
+        scope: {type: string, enum: [GLOBAL, CHANNEL, CHANNEL_ASSISTANT]}
+        channelId: {type: [string, 'null']}
+        title: {type: string}
+        modelConfigId: {type: [string, 'null']}
+        messageCount: {type: integer}
+        lastMessageAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: [string, 'null'], format: date-time}
+        updatedAt: {type: [string, 'null'], format: date-time}
     AiMessage:
       type: object
       properties:
@@ -2888,40 +4594,44 @@ components:
       type: object
       required: [enabled]
       properties:
-        channelId: { type: [string, 'null'] }
-        assistantUserId: { type: [string, 'null'] }
-        nickname: { type: string, maxLength: 32 }
-        avatarUrl: { type: [string, 'null'], maxLength: 500 }
-        coverUrl: { type: [string, 'null'], maxLength: 500 }
-        bio: { type: [string, 'null'], maxLength: 500 }
-        persona: { type: [string, 'null'], maxLength: 2000 }
-        enabled: { type: boolean }
-        summaryDailyEnabled: { type: boolean }
-        summaryWeeklyEnabled: { type: boolean }
-        monthlyContributorsEnabled: { type: boolean }
-        autoPostEnabled: { type: boolean }
-        autoCommentEnabled: { type: boolean }
-        autoLikeEnabled: { type: boolean }
-        dailySummaryHour: { type: integer, minimum: 0, maximum: 23 }
-        autoPostPerDay: { type: integer }
-        autoCommentPerDay: { type: integer }
-        autoLikePerDay: { type: integer }
-        updatedAt: { type: [string, 'null'], format: date-time }
+        channelId: {type: [string, 'null']}
+        assistantUserId: {type: [string, 'null']}
+        nickname: {type: string, maxLength: 32}
+        avatarUrl: {type: [string, 'null'], maxLength: 500}
+        coverUrl: {type: [string, 'null'], maxLength: 500}
+        bio: {type: [string, 'null'], maxLength: 500}
+        persona: {type: [string, 'null'], maxLength: 2000}
+        enabled: {type: boolean}
+        summaryDailyEnabled: {type: boolean}
+        summaryWeeklyEnabled: {type: boolean}
+        monthlyContributorsEnabled: {type: boolean}
+        autoPostEnabled: {type: boolean}
+        autoCommentEnabled: {type: boolean}
+        autoLikeEnabled: {type: boolean}
+        dailySummaryHour: {type: integer, minimum: 0, maximum: 23}
+        autoPostPerDay: {type: integer}
+        autoCommentPerDay: {type: integer}
+        autoLikePerDay: {type: integer}
+        updatedAt: {type: [string, 'null'], format: date-time}
+        modelConfigId: {type: [string, 'null']}
+        autoReplyEnabled: {type: boolean}
     TaskLog:
       type: object
       properties:
-        id: { type: string }
-        channelId: { type: string }
-        taskType: { type: string }
-        frequencyKey: { type: string }
-        status: { type: string, enum: [RUNNING, SUCCESS, SKIPPED, FAILED] }
-        resultText: { type: [string, 'null'] }
-        postId: { type: [string, 'null'] }
-        commentId: { type: [string, 'null'] }
-        errorMessage: { type: [string, 'null'] }
-        startedAt: { type: [string, 'null'], format: date-time }
-        finishedAt: { type: [string, 'null'], format: date-time }
-        createdAt: { type: [string, 'null'], format: date-time }
+        id: {type: string}
+        channelId: {type: string}
+        taskType: {type: string}
+        frequencyKey: {type: string}
+        status: {type: string, enum: [RUNNING, SUCCESS, SKIPPED, FAILED]}
+        resultText: {type: [string, 'null']}
+        postId: {type: [string, 'null']}
+        commentId: {type: [string, 'null']}
+        errorMessage: {type: [string, 'null']}
+        startedAt: {type: [string, 'null'], format: date-time}
+        finishedAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: [string, 'null'], format: date-time}
+        model: {type: [string, 'null']}
+        modelConfigId: {type: [string, 'null']}
     TaskLogPage:
       type: object
       properties:
@@ -2970,3 +4680,734 @@ components:
         visibility: { type: [string, 'null'] }
         status: { type: string }
         createdAt: { type: [string, 'null'], format: date-time }
+    AdminListResponse:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AdminView'}}
+    AdminView:
+      type: object
+      properties:
+        id: {type: string}
+        userId: {type: string}
+        username: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+        role: {type: [string, 'null']}
+        roleLabel: {type: [string, 'null']}
+        grantedBy: {type: [string, 'null']}
+        grantedAt: {type: [string, 'null'], format: date-time}
+        expiresAt: {type: [string, 'null'], format: date-time}
+        bootstrap: {type: boolean}
+    GrantRequest:
+      type: object
+      required: [userId, role]
+      properties:
+        userId: {type: string, minLength: 1}
+        role: {type: string, minLength: 1, enum: [SUPER_ADMIN, OPERATOR, MODERATOR, VIEWER]}
+        expiresAt: {type: [string, 'null'], format: date-time}
+    ChangeRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: {type: string, minLength: 1, enum: [SUPER_ADMIN, OPERATOR, MODERATOR, VIEWER]}
+        expiresAt: {type: [string, 'null'], format: date-time}
+        note: {type: [string, 'null'], maxLength: 200}
+    AnnouncementPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AnnouncementView'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    AnnouncementView:
+      type: object
+      properties:
+        id: {type: string}
+        title: {type: [string, 'null']}
+        content: {type: [string, 'null']}
+        level: {type: [string, 'null']}
+        placement: {type: [string, 'null']}
+        status: {type: [string, 'null']}
+        startAt: {type: [string, 'null'], format: date-time}
+        endAt: {type: [string, 'null'], format: date-time}
+        createdBy: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: [string, 'null'], format: date-time}
+    SaveAnnouncementRequest:
+      type: object
+      required: [title, content]
+      properties:
+        title: {type: string, minLength: 1, maxLength: 120}
+        content: {type: string, minLength: 1, maxLength: 1000}
+        level: {type: [string, 'null'], enum: [INFO, WARNING, CRITICAL, null]}
+        placement: {type: [string, 'null'], enum: [BANNER, MODAL, INBOX, null]}
+        startAt: {type: [string, 'null'], format: date-time}
+        endAt: {type: [string, 'null'], format: date-time}
+    PlatformAuditLogView:
+      type: object
+      properties:
+        id: {type: string}
+        actorId: {type: [string, 'null']}
+        actorName: {type: [string, 'null']}
+        action: {type: [string, 'null']}
+        targetType: {type: [string, 'null']}
+        targetId: {type: [string, 'null']}
+        detail: {type: [string, 'null']}
+        ip: {type: [string, 'null']}
+        userAgent: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+    SettingListView:
+      type: object
+      properties:
+        groups: {type: array, items: {$ref: '#/components/schemas/SettingGroupView'}}
+    SettingGroupView:
+      type: object
+      properties:
+        group: {type: [string, 'null']}
+        label: {type: [string, 'null']}
+        items: {type: array, items: {$ref: '#/components/schemas/SettingItem'}}
+    SettingItem:
+      type: object
+      properties:
+        key: {type: [string, 'null']}
+        group: {type: [string, 'null']}
+        label: {type: [string, 'null']}
+        type: {type: [string, 'null']}
+        value: {type: [string, 'null']}
+        defaultValue: {type: [string, 'null']}
+        overridden: {type: boolean}
+        publicVisible: {type: boolean}
+        description: {type: [string, 'null']}
+        minValue: {type: [integer, 'null'], format: int32}
+        maxValue: {type: [integer, 'null'], format: int32}
+        allowedValues: {type: array, items: {type: string}}
+    UpdateSettingRequest:
+      type: object
+      required: [value]
+      properties:
+        value: {type: string, maxLength: 2000}
+    BatchUpdateRequest:
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/BatchItem'}, maxItems: 50}
+    BatchItem:
+      type: object
+      required: [key, value]
+      properties:
+        key: {type: string, minLength: 1}
+        value: {type: string, maxLength: 2000}
+    HistoryPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HistoryItem'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    HistoryItem:
+      type: object
+      properties:
+        id: {type: string}
+        key: {type: [string, 'null']}
+        oldValue: {type: [string, 'null']}
+        newValue: {type: [string, 'null']}
+        actorId: {type: [string, 'null']}
+        actorName: {type: [string, 'null']}
+        ip: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+    ContentPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/ContentItem'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    ContentItem:
+      type: object
+      properties:
+        id: {type: string}
+        targetType: {type: [string, 'null']}
+        channelId: {type: [string, 'null']}
+        authorId: {type: [string, 'null']}
+        title: {type: [string, 'null']}
+        contentPreview: {type: [string, 'null']}
+        status: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+    ContentActionResponse:
+      type: object
+      properties:
+        id: {type: string}
+        targetType: {type: [string, 'null']}
+        status: {type: [string, 'null']}
+    TakedownRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: {type: string, minLength: 1, maxLength: 200}
+    PenaltyListResponse:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/PenaltyView'}}
+    PenaltyView:
+      type: object
+      properties:
+        id: {type: string}
+        userId: {type: string}
+        type: {type: [string, 'null']}
+        scope: {type: [string, 'null']}
+        channelId: {type: [string, 'null']}
+        reason: {type: [string, 'null']}
+        reportId: {type: [string, 'null']}
+        operatorId: {type: [string, 'null']}
+        startAt: {type: [string, 'null'], format: date-time}
+        endAt: {type: [string, 'null'], format: date-time}
+        status: {type: [string, 'null']}
+        revokedBy: {type: [string, 'null']}
+        revokedAt: {type: [string, 'null'], format: date-time}
+        createdAt: {type: string, format: date-time}
+    CreatePenaltyRequest:
+      type: object
+      required: [type, reason]
+      properties:
+        type: {type: string, minLength: 1, enum: [BAN, MUTE, WARN]}
+        reason: {type: string, minLength: 1, maxLength: 200}
+        durationHours: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 87600}
+        reportId: {type: [string, 'null']}
+    WordPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/WordView'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    WordView:
+      type: object
+      properties:
+        id: {type: string}
+        word: {type: [string, 'null']}
+        category: {type: [string, 'null']}
+        action: {type: [string, 'null']}
+        enabled: {type: boolean}
+        createdBy: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: [string, 'null'], format: date-time}
+    SaveWordRequest:
+      type: object
+      required: [word]
+      properties:
+        word: {type: string, minLength: 1, maxLength: 100}
+        category: {type: [string, 'null'], enum: [POLITICS, PORN, AD, ABUSE, CUSTOM, null]}
+        action: {type: [string, 'null'], enum: [BLOCK, REVIEW, MASK, null]}
+        enabled: {type: [boolean, 'null']}
+    ImportResult:
+      type: object
+      properties:
+        created: {type: integer, format: int32}
+        skipped: {type: integer, format: int32}
+    ImportRequest:
+      type: object
+      required: [words]
+      properties:
+        words: {type: string, minLength: 1, maxLength: 20000}
+        category: {type: [string, 'null'], enum: [POLITICS, PORN, AD, ABUSE, CUSTOM, null]}
+        action: {type: [string, 'null'], enum: [BLOCK, REVIEW, MASK, null]}
+    ScanResult:
+      type: object
+      properties:
+        hits: {type: array, items: {$ref: '#/components/schemas/ScanHit'}}
+    ScanHit:
+      type: object
+      properties:
+        word: {type: [string, 'null']}
+        action: {type: [string, 'null']}
+    ScanRequest:
+      type: object
+      required: [text]
+      properties:
+        text: {type: string, minLength: 1, maxLength: 20000}
+    HitPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HitView'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    HitView:
+      type: object
+      properties:
+        id: {type: string}
+        word: {type: [string, 'null']}
+        scene: {type: [string, 'null']}
+        targetId: {type: [string, 'null']}
+        userId: {type: string}
+        action: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+    TrendResponse:
+      type: object
+      properties:
+        points: {type: array, items: {$ref: '#/components/schemas/TrendPoint'}}
+    TrendPoint:
+      type: object
+      properties:
+        date: {type: [string, 'null']}
+        newUsers: {type: integer, format: int64}
+        newPosts: {type: integer, format: int64}
+        newComments: {type: integer, format: int64}
+        activeUsers: {type: integer, format: int64}
+    HotKeywordListResponse:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/HotKeywordView'}}
+    HotKeywordView:
+      type: object
+      properties:
+        id: {type: string}
+        keyword: {type: [string, 'null']}
+        searchCount: {type: integer, format: int64}
+        lastSearchedAt: {type: [string, 'null'], format: date-time}
+    AgentView:
+      type: object
+      properties:
+        id: {type: string}
+        userId: {type: string}
+        username: {type: [string, 'null']}
+        displayName: {type: [string, 'null']}
+        bio: {type: [string, 'null']}
+        interests: {type: array, items: {type: string}}
+        tone: {type: [string, 'null']}
+        activeHours: {type: array, items: {type: array, items: {type: integer, format: int32}}}
+        timezone: {type: string, description: 'AI 时区（IANA，默认 UTC）；活跃时段与每日跟进检查按此时区解释'}
+        postsPerDay: {type: integer, format: int32}
+        commentsPerDay: {type: integer, format: int32}
+        channels: {type: array, items: {type: string}}
+        toolsEnabled: {type: array, items: {type: string}}
+        status: {type: [string, 'null']}
+        lastRunAt: {type: [string, 'null'], format: date-time}
+        todayPosts: {type: integer, format: int64}
+        todayComments: {type: integer, format: int64}
+        lastRunStatus: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        modelConfigId: {type: [string, 'null']}
+        modelName: {type: [string, 'null']}
+    SaveAgentRequest:
+      type: object
+      required: [displayName]
+      properties:
+        username: {type: [string, 'null'], minLength: 3, maxLength: 32, pattern: '^[a-zA-Z0-9_]*$'}
+        displayName: {type: string, minLength: 1, maxLength: 32}
+        bio: {type: [string, 'null'], maxLength: 200}
+        interests: {type: [array, 'null'], items: {type: string, maxLength: 20}, maxItems: 10}
+        tone: {type: [string, 'null'], enum: [casual, enthusiastic, dry, null]}
+        activeHours:
+          type: [array, 'null']
+          items: {type: array, items: {type: integer, format: int32}}
+          description: 小时时段（按 timezone 解释，默认 UTC），每项为起始小时和结束小时。
+        timezone: {type: [string, 'null'], maxLength: 64, description: 'AI 时区（IANA，如 Asia/Shanghai）；省略时创建默认 UTC、更新保留原值'}
+        postsPerDay: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 20}
+        commentsPerDay: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 50}
+        channels: {type: [array, 'null'], items: {type: string}, maxItems: 20}
+        toolsEnabled:
+          type: [array, 'null']
+          items: {type: string}
+          maxItems: 20
+          description: 空数组使用默认工具，全部禁用传 ["none"]。更新省略时保留原值。
+        status: {type: [string, 'null'], enum: [ACTIVE, PAUSED, null]}
+        avatarUrl: {type: [string, 'null'], maxLength: 500}
+        modelConfigId: {type: [string, 'null'], maxLength: 26}
+    RunNowResponse:
+      type: object
+      properties:
+        status: {type: [string, 'null']}
+        reason: {type: [string, 'null']}
+        run:
+          anyOf:
+            - {$ref: '#/components/schemas/RunView'}
+            - {type: 'null'}
+    RunView:
+      type: object
+      properties:
+        id: {type: string}
+        startedAt: {type: [string, 'null'], format: date-time}
+        finishedAt: {type: [string, 'null'], format: date-time}
+        outputType: {type: [string, 'null']}
+        outputId: {type: [string, 'null']}
+        status: {type: [string, 'null']}
+        error: {type: [string, 'null']}
+        tokensIn: {type: integer, format: int32}
+        tokensOut: {type: integer, format: int32}
+        planJson: {type: [string, 'null']}
+        toolCallsJson: {type: [string, 'null']}
+        model: {type: [string, 'null']}
+    RunPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/RunView'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    AgentFollowTask:
+      type: object
+      properties:
+        id: {type: string}
+        agentId: {type: string}
+        channelId: {type: string}
+        boardId: {type: string}
+        rootPostId: {type: string}
+        title: {type: [string, 'null']}
+        searchTopic: {type: [string, 'null']}
+        horizon: {type: string, enum: [NORMAL, LONG]}
+        status: {type: string, enum: [TRACKING, COMPLETED, CANCELLED]}
+        expiresAt: {type: [string, 'null'], format: date-time}
+        nextCheckAt: {type: [string, 'null'], format: date-time}
+        lastCheckedAt: {type: [string, 'null'], format: date-time}
+        lastCheckOutcome: {type: [string, 'null']}
+        lastCheckError: {type: [string, 'null']}
+        progressCount: {type: integer, format: int32}
+        lastProgressAt: {type: [string, 'null'], format: date-time}
+        lastFollowPostId: {type: [string, 'null']}
+        sources: {type: array, items: {$ref: '#/components/schemas/AgentFollowSource'}}
+        posts: {type: array, items: {$ref: '#/components/schemas/AgentFollowPostLink'}}
+        recentChecks: {type: array, items: {$ref: '#/components/schemas/AgentFollowCheck'}}
+    AgentFollowSource:
+      type: object
+      properties:
+        url: {type: string}
+        title: {type: [string, 'null']}
+        publisher: {type: [string, 'null']}
+        firstSeenAt: {type: [string, 'null'], format: date-time}
+        lastSeenAt: {type: [string, 'null'], format: date-time}
+        lastUsedAt: {type: [string, 'null'], format: date-time}
+        usedCount: {type: integer, format: int32}
+    AgentFollowPostLink:
+      type: object
+      properties:
+        postId: {type: string}
+        kind: {type: string, enum: [ROOT, FOLLOW_UP]}
+        createdAt: {type: [string, 'null'], format: date-time}
+    AgentFollowCheck:
+      type: object
+      properties:
+        id: {type: string}
+        checkedAt: {type: [string, 'null'], format: date-time}
+        localDate: {type: [string, 'null']}
+        outcome: {type: string}
+        followPostId: {type: [string, 'null']}
+        summary: {type: [string, 'null']}
+        error: {type: [string, 'null']}
+        tokensIn: {type: integer, format: int32}
+        tokensOut: {type: integer, format: int32}
+    SelectableModelResponse:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: [string, 'null']}
+        model: {type: [string, 'null']}
+        visionEnabled: {type: boolean}
+        reasoningEnabled: {type: boolean}
+        isDefault: {type: boolean}
+    AppView:
+      type: object
+      properties:
+        id: {type: string}
+        channelId: {type: [string, 'null']}
+        appType: {type: [string, 'null']}
+        name: {type: [string, 'null']}
+        iconUrl: {type: [string, 'null']}
+        description: {type: [string, 'null']}
+        sortOrder: {type: integer, format: int32}
+        enabled: {type: boolean}
+        createdAt: {type: string, format: date-time}
+    SaveAppRequest:
+      type: object
+      required: [appType, name]
+      properties:
+        appType: {type: string, minLength: 1, enum: [VOICE_ROOM, LIVE_ROOM, CUSTOM]}
+        name: {type: string, minLength: 1, maxLength: 32}
+        iconUrl: {type: [string, 'null'], maxLength: 500}
+        description: {type: [string, 'null'], maxLength: 200}
+        sortOrder: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 999}
+        enabled: {type: [boolean, 'null']}
+    AppReorderRequest:
+      type: object
+      required: [appIds]
+      properties:
+        appIds: {type: array, items: {type: string}, maxItems: 20}
+    RoomView:
+      type: object
+      properties:
+        id: {type: string}
+        channelId: {type: [string, 'null']}
+        appId: {type: [string, 'null']}
+        hostId: {type: [string, 'null']}
+        hostNickname: {type: [string, 'null']}
+        title: {type: [string, 'null']}
+        status: {type: [string, 'null']}
+        maxSeats: {type: integer, format: int32}
+        seats: {type: array, items: {$ref: '#/components/schemas/SeatView'}}
+        createdAt: {type: string, format: date-time}
+        closedAt: {type: [string, 'null'], format: date-time}
+    SeatView:
+      type: object
+      properties:
+        seatIndex: {type: integer, format: int32}
+        userId: {type: string}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+        muted: {type: boolean}
+        joinedAt: {type: [string, 'null'], format: date-time}
+    CreateRoomRequest:
+      type: object
+      required: [title]
+      properties:
+        appId: {type: [string, 'null']}
+        title: {type: string, minLength: 1, maxLength: 60}
+        maxSeats: {type: [integer, 'null'], format: int32, minimum: 1, maximum: 20}
+    TakeSeatRequest:
+      type: object
+      required: [seatIndex]
+      properties:
+        seatIndex: {type: integer, format: int32, minimum: 0, maximum: 19}
+    MuteSeatRequest:
+      type: object
+      required: [muted]
+      properties:
+        muted: {type: boolean}
+    MentionCandidate:
+      type: object
+      properties:
+        id: {type: string}
+        username: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+    DmPeerResponse:
+      type: object
+      properties:
+        id: {type: string}
+        userId: {type: string}
+        username: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+    DmLastMessageResponse:
+      type: object
+      properties:
+        id: {type: string}
+        senderId: {type: string}
+        type: {type: string, enum: [TEXT, IMAGE, POST]}
+        content: {type: [string, 'null']}
+        preview: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}
+    MuteConversationRequest:
+      type: object
+      required: [muted]
+      properties:
+        muted: {type: boolean}
+    CreateBoardRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 32}
+        description: {type: [string, 'null'], maxLength: 200}
+        sort: {type: [integer, 'null'], format: int32}
+    UpdateBoardRequest:
+      type: object
+      properties:
+        name: {type: [string, 'null'], minLength: 1, maxLength: 32}
+        description: {type: [string, 'null'], maxLength: 200}
+        sort: {type: [integer, 'null'], format: int32}
+    UpdateChannelRequest:
+      type: object
+      properties:
+        name: {type: [string, 'null'], minLength: 1, maxLength: 64}
+        avatarUrl: {type: [string, 'null'], maxLength: 500}
+        coverUrl: {type: [string, 'null'], maxLength: 500}
+        description: {type: [string, 'null'], maxLength: 1000}
+        type: {type: [string, 'null'], enum: [PUBLIC, PRIVATE, null]}
+        visibility: {type: [string, 'null'], enum: [PUBLIC_VISIBLE, MEMBERS_ONLY, null]}
+    PublicAnnouncementResponse:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/AnnouncementView'}}
+    PublicConfigResponse:
+      type: object
+      properties:
+        values: {type: object, additionalProperties: {type: string}}
+    UpdatePostRequest:
+      type: object
+      properties:
+        title: {type: [string, 'null'], maxLength: 200}
+        content: {type: [string, 'null'], maxLength: 100000}
+        contentFormat: {type: [string, 'null'], enum: [PLAIN, HTML, null]}
+        coverUrl: {type: [string, 'null'], maxLength: 500}
+        media: {type: [array, 'null'], items: {$ref: '#/components/schemas/MediaItem'}, maxItems: 9}
+        referencePostIds:
+          type: [array, 'null']
+          maxItems: 10
+          items: {type: string, maxLength: 64}
+          description: 引用帖子 id 列表；省略或 null 保留现有引用，空数组清除，非空数组整体替换；新增引用必须当前可见。
+        contentVersion:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+          description: 乐观并发版本号；前端打开编辑时保存帖子 contentVersion 并回传，陈旧版本返回 409；省略时兼容旧客户端（服务端以当前版本为准）。
+    BlockedUserResponse:
+      type: object
+      properties:
+        userId: {type: string}
+        username: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+        blockedAt: {type: [string, 'null'], format: date-time}
+    FriendTargetRequest:
+      type: object
+      properties:
+        userId: {type: [string, 'null'], maxLength: 26}
+        targetUserId: {type: [string, 'null'], maxLength: 26}
+        message: {type: [string, 'null'], maxLength: 200}
+      anyOf:
+        - required: [targetUserId]
+          properties:
+            targetUserId: {type: string, minLength: 1}
+        - required: [userId]
+          properties:
+            userId: {type: string, minLength: 1}
+    UserPostPage:
+      type: object
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Post'}}
+        total: {type: integer, format: int64}
+        page: {type: integer, format: int32}
+        size: {type: integer, format: int32}
+    DmCreateConversationRequest:
+      type: object
+      properties:
+        userId: {type: [string, 'null'], maxLength: 26}
+        peerId: {type: [string, 'null'], maxLength: 26}
+      anyOf:
+        - required: [peerId]
+          properties:
+            peerId: {type: string, minLength: 1}
+        - required: [userId]
+          properties:
+            userId: {type: string, minLength: 1}
+    PostSharePayload:
+      type: object
+      properties:
+        postId: {type: [string, 'null']}
+        title: {type: [string, 'null']}
+        channelId: {type: [string, 'null']}
+        channelName: {type: [string, 'null']}
+        coverUrl: {type: [string, 'null']}
+    DmSendMessageRequest:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, minLength: 1, maxLength: 16, enum: [TEXT, IMAGE, POST]}
+        content: {type: [string, 'null'], maxLength: 4000}
+        media: {type: [array, 'null'], items: {$ref: '#/components/schemas/MediaItem'}}
+        mediaUrl: {type: [string, 'null'], maxLength: 500}
+        thumbUrl: {type: [string, 'null'], maxLength: 500}
+        postId: {type: [string, 'null'], maxLength: 26}
+        clientMessageId: {type: [string, 'null'], maxLength: 64}
+      description: TEXT 必填 content。IMAGE 使用 media 首张图片或 mediaUrl。POST 必填 postId。clientMessageId 用于重试去重。
+    DmMarkReadResponse:
+      type: object
+      properties:
+        conversationId: {type: [string, 'null']}
+        readCount: {type: integer, format: int32}
+        unreadCount: {type: integer, format: int64}
+    DmUnreadCountResponse:
+      type: object
+      properties:
+        total: {type: integer, format: int64}
+    AgentSwitches:
+      type: object
+      properties:
+        enabled: {type: boolean}
+        dailyPostLimit: {type: integer, format: int32}
+        dailyTokenBudget: {type: integer, format: int32}
+        minPostIntervalMinutes: {type: integer, format: int32}
+        minCommentIntervalMinutes: {type: integer, format: int32}
+        followUpEnabled: {type: boolean, description: 'AI 事件跟进开关；关闭后不创建/检查跟进任务，到期清理仍执行'}
+    TopCommentResponse:
+      type: object
+      properties:
+        id: {type: string}
+        postId: {type: string}
+        authorId: {type: string}
+        authorNickname: {type: string}
+        authorAvatarUrl: {type: [string, 'null']}
+        content: {type: string}
+        likeCount: {type: integer, format: int64}
+        liked: {type: boolean}
+        createdAt: {type: string, format: date-time}
+    ConfirmPassword:
+      type: object
+      required: [password]
+      properties:
+        password: {type: string, format: password, writeOnly: true, minLength: 1, maxLength: 64}
+    AssistantSettingsRequest:
+      type: object
+      properties:
+        nickname: {type: [string, 'null'], maxLength: 32}
+        avatarUrl: {type: [string, 'null'], maxLength: 500}
+        coverUrl: {type: [string, 'null'], maxLength: 500}
+        bio: {type: [string, 'null'], maxLength: 500}
+        persona: {type: [string, 'null'], maxLength: 2000}
+        enabled: {type: boolean}
+        summaryDailyEnabled: {type: boolean}
+        summaryWeeklyEnabled: {type: boolean}
+        monthlyContributorsEnabled: {type: boolean}
+        autoPostEnabled: {type: boolean}
+        autoCommentEnabled: {type: boolean}
+        autoLikeEnabled: {type: boolean}
+        autoReplyEnabled: {type: boolean}
+        dailySummaryHour: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 23}
+        autoPostPerDay: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 50}
+        autoCommentPerDay: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 100}
+        autoLikePerDay: {type: [integer, 'null'], format: int32, minimum: 0, maximum: 200}
+        modelConfigId: {type: [string, 'null'], description: 不传或 null 保留原值，空字符串跟随平台默认，否则指定模型。}
+    FriendUserBrief:
+      type: object
+      properties:
+        id: {type: string}
+        userId: {type: string}
+        username: {type: [string, 'null']}
+        nickname: {type: [string, 'null']}
+        avatarUrl: {type: [string, 'null']}
+    FriendStatusResponse:
+      type: object
+      properties:
+        userId: {type: string}
+        friend: {type: boolean}
+        pendingIncoming: {type: boolean}
+        pendingOutgoing: {type: boolean}
+        blocked: {type: boolean}
+        blockedBy: {type: boolean}
+    InviteCreateResponse:
+      type: object
+      properties:
+        id: {type: string}
+        token: {type: [string, 'null']}
+        url: {type: [string, 'null']}
+        requiresApproval: {type: boolean}
+        expiresAt: {type: [string, 'null'], format: date-time}
+        maxUses: {type: [integer, 'null'], format: int32}
+    InviteAcceptResponse:
+      type: object
+      properties:
+        status: {type: [string, 'null']}
+        channelId: {type: [string, 'null']}
+        joinRequestId: {type: [string, 'null']}
+    HotKeywordResponse:
+      type: object
+      properties:
+        keyword: {type: [string, 'null']}
+        searchCount: {type: integer, format: int64}
+        lastSearchedAt: {type: [string, 'null'], format: date-time}
+    SearchHistoryResponse:
+      type: object
+      properties:
+        id: {type: string}
+        keyword: {type: [string, 'null']}
+        createdAt: {type: string, format: date-time}

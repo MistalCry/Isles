@@ -5,7 +5,7 @@ import ChannelProfileForm from '@/components/channel/ChannelProfileForm.vue'
 
 const { t } = useI18n()
 
-const props = defineProps<{
+defineProps<{
   channel: Channel
   channelId: string
 }>()

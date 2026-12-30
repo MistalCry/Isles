@@ -29,7 +29,8 @@ public final class AiResponses {
             boolean apiKeyConfigured,
             String apiKeyMasked,
             Instant createdAt,
-            boolean toolCallEnabled) {
+            boolean toolCallEnabled,
+            boolean isVisionDefault, boolean nativeSearch, boolean isSearchDefault, String searchStrategy) {
     }
 
     /**
@@ -160,7 +161,8 @@ public final class AiResponses {
             String messageId,
             String model,
             List<SourceResponse> sources,
-            boolean deepThinking) {
+            boolean deepThinking,
+            String notice) {
     }
 
     /**

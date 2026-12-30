@@ -22,19 +22,50 @@ public interface ChannelStatsMapper {
             """)
     Long countActiveMembers(@Param("channelId") String channelId);
 
-    @Select("""
-            SELECT COUNT(*) FROM channel_members
-            WHERE channel_id = #{channelId} AND joined_at >= #{from} AND joined_at < #{to}
-              AND status IN ('ACTIVE', 'MUTED')
-            """)
+    /**
+     * 入群按事件计数，审批通过由 member.join 记录。invite.accept 只有 INVITE 才是直接入群，
+     * JOIN_REQUEST 仅代表提交申请。历史导入/漏记时按同一用户同一上海自然日的成员记录兜底。
+     */
+    String JOIN_EVENTS = """
+            WITH audited_joins AS (
+                SELECT actor_id AS user_id, DATE(DATE_ADD(created_at, INTERVAL 8 HOUR)) AS stat_date
+                FROM channel_audit_logs
+                WHERE channel_id = #{channelId} AND created_at >= #{from} AND created_at < #{to}
+                  AND (action IN ('channel.create', 'member.join')
+                       OR (action = 'invite.accept' AND target_type = 'INVITE'))
+            ), joins AS (
+                SELECT user_id, stat_date FROM audited_joins
+                UNION ALL
+                SELECT m.user_id, DATE(DATE_ADD(m.joined_at, INTERVAL 8 HOUR))
+                FROM channel_members m
+                WHERE m.channel_id = #{channelId} AND m.joined_at >= #{from} AND m.joined_at < #{to}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM audited_joins a WHERE a.user_id = m.user_id
+                        AND a.stat_date = DATE(DATE_ADD(m.joined_at, INTERVAL 8 HOUR))
+                  )
+            )
+            """;
+
+    @Select(JOIN_EVENTS + "SELECT COUNT(*) FROM joins")
     Long countMembersJoinedBetween(@Param("channelId") String channelId,
                                    @Param("from") LocalDateTime from,
                                    @Param("to") LocalDateTime to);
 
     @Select("""
-            SELECT COUNT(*) FROM channel_members
-            WHERE channel_id = #{channelId} AND updated_at >= #{from} AND updated_at < #{to}
-              AND status IN ('LEFT', 'KICKED')
+            WITH audited_exits AS (
+                SELECT target_id AS user_id, DATE(DATE_ADD(created_at, INTERVAL 8 HOUR)) AS stat_date
+                FROM channel_audit_logs
+                WHERE channel_id = #{channelId} AND created_at >= #{from} AND created_at < #{to}
+                  AND action IN ('member.leave', 'member.remove') AND target_type = 'MEMBER'
+            )
+            SELECT (SELECT COUNT(*) FROM audited_exits) + COUNT(*)
+            FROM channel_members m
+            WHERE m.channel_id = #{channelId} AND m.updated_at >= #{from} AND m.updated_at < #{to}
+              AND m.status IN ('LEFT', 'KICKED')
+              AND NOT EXISTS (
+                  SELECT 1 FROM audited_exits e WHERE e.user_id = m.user_id
+                    AND e.stat_date = DATE(DATE_ADD(m.updated_at, INTERVAL 8 HOUR))
+              )
             """)
     Long countMembersLeftBetween(@Param("channelId") String channelId,
                                  @Param("from") LocalDateTime from,
@@ -90,12 +121,9 @@ public interface ChannelStatsMapper {
                             @Param("from") LocalDateTime from,
                             @Param("to") LocalDateTime to);
 
-    @Select("""
-            SELECT DATE(joined_at) AS stat_date, COUNT(*) AS item_count
-            FROM channel_members
-            WHERE channel_id = #{channelId} AND joined_at >= #{from} AND joined_at < #{to}
-              AND status IN ('ACTIVE', 'MUTED')
-            GROUP BY DATE(joined_at)
+    @Select(JOIN_EVENTS + """
+            SELECT stat_date, COUNT(*) AS item_count FROM joins
+            GROUP BY stat_date
             ORDER BY stat_date ASC
             """)
     List<DateCountRow> selectNewMemberTrend(@Param("channelId") String channelId,

@@ -1,14 +1,58 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 
 import vue from '@vitejs/plugin-vue'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
 // 开发服务器把 /api 与 /uploads 代理到本地后端，避免跨域并保持与生产一致的相对路径。
 // 后端不在默认 8080 时，用 VITE_API_TARGET 覆盖（如 VITE_API_TARGET=http://127.0.0.1:8082）。
 const apiTarget = process.env.VITE_API_TARGET || 'http://127.0.0.1:8080'
+
+// A commit alone cannot identify a build produced from an edited working tree.
+function releaseInfo(): Plugin {
+  const builtAt = new Date().toISOString()
+  let commit: string | null = null
+  let dirty: boolean | null = null
+  return {
+    name: 'isles-release',
+    apply: 'build',
+    enforce: 'post',
+    buildStart() {
+      try {
+        const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+        commit = git('rev-parse', 'HEAD')
+        // 线上版本要能追溯到整个工作树，而不只是 frontend 目录。
+        dirty = Boolean(git('status', '--porcelain'))
+      } catch {
+        // Docker builds may not have a Git checkout.
+        commit = process.env.ISLES_COMMIT || null
+      }
+    },
+    writeBundle({ dir }, bundle) {
+      const entry = Object.values(bundle).find(item => item.type === 'chunk' && item.isEntry)
+      const html = bundle['index.html']
+      if (!dir || !entry || entry.type !== 'chunk' || !html || html.type !== 'asset') {
+        this.error('Missing application entry or index.html')
+      }
+      // Vite may rewrite dynamic-import preloads after generateBundle.
+      const sha256 = createHash('sha256').update(readFileSync(join(dir, entry.fileName))).digest('hex')
+      const id = builtAt.replace(/\D/g, '').slice(0, 14) + '-' + sha256.slice(0, 12)
+      const page = join(dir, 'index.html')
+      const markup = readFileSync(page, 'utf8').replace('</head>', '  <meta name="isles-build" content="' + id + '" />\n  </head>')
+      writeFileSync(page, markup)
+      const release = {
+        id, builtAt, commit, dirty, entry: '/' + entry.fileName, sha256,
+        backendSha256: process.env.ISLES_BACKEND_SHA256 || null,
+      }
+      writeFileSync(join(dir, 'build.json'), JSON.stringify(release, null, 2) + '\n')
+    },
+  }
+}
 
 /**
  * 是否监听所有网卡。默认只监听 127.0.0.1（更安全）；
@@ -53,8 +97,9 @@ function rewriteOrigin(proxy: { on: (event: string, handler: (proxyReq: { setHea
   })
 }
 
-export default defineConfig({
+export default defineConfig(({ isPreview }) => ({
   plugins: [
+    releaseInfo(),
     vue(),
     Components({
       dts: 'src/components.d.ts',
@@ -93,6 +138,7 @@ export default defineConfig({
   },
   preview: {
     port: 4173,
+    strictPort: true,
     host: devHost,
     allowedHosts: previewAllowedHosts,
     proxy: {
@@ -102,7 +148,10 @@ export default defineConfig({
     },
   },
   build: {
+    // 公网预览只读取已经原子发布的目录；普通构建仍输出 frontend/dist 供 Docker 使用。
+    // 候选构建通过 `pnpm run build:candidate` 显式写入 .run/preview-candidate。
+    outDir: isPreview ? '../.run/public-dist' : 'dist',
     chunkSizeWarningLimit: 900,
     sourcemap: false,
   },
-})
+}))

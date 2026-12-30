@@ -177,6 +177,26 @@ async function main() {
     assert(read.bytes === fixtures.heic.bytes.length, `回读字节数应与上传一致，实际 ${read.bytes}`)
   })
 
+  await step('媒体删除：本人、引用保护、重复请求和原件回读', async () => {
+    const { status, data } = await upload(user.token, fixtures.heic, 'image')
+    assert(status === 201, '需先上传独立样本')
+    const path = '/media/' + data.id
+    const username = 'del_' + suffix()
+    const password = 'Passw0rd123'
+    await api('POST', '/auth/register', { expect: [201], body: { username, password } })
+    const other = await api('POST', '/auth/login', { body: { username, password } })
+    const foreign = await api('DELETE', path, { token: other.accessToken, expect: [404] })
+    assert(foreign.error.code === 'RESOURCE_NOT_FOUND', '非上传者不应获得资源信息')
+    await api('PATCH', '/users/me', { token: user.token, body: { avatarUrl: data.url } })
+    const conflict = await api('DELETE', path, { token: user.token, expect: [409] })
+    assert(conflict.error.code === 'CONFLICT', '头像引用期间不能删除')
+    assert((await readBack(data.url)).status === 200, '拒绝删除后原件应仍可用')
+    await api('PATCH', '/users/me', { token: user.token, body: { avatarUrl: '' } })
+    await api('DELETE', path, { token: user.token, expect: [204] })
+    await api('DELETE', path, { token: user.token, expect: [204] })
+    assert((await readBack(data.url)).status === 404, '删除后原件不应再可读')
+  })
+
   await step('avif 上传成功且能回读', async () => {
     const { status, data } = await upload(user.token, fixtures.avif, 'image')
     assert(status === 201, `avif 上传应 201，实际 ${status} ${JSON.stringify(data)}`)
