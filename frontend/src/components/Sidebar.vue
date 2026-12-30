@@ -16,6 +16,7 @@ import {
   Search,
   ArrowDown,
   Bell,
+  Check,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useChannelStore } from '@/stores/channel'
@@ -36,7 +37,7 @@ const emit = defineEmits<{ navigate: []; openAnnouncements: [] }>()
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const auth = useAuthStore()
 const channelStore = useChannelStore()
 const notificationStore = useNotificationStore()
@@ -95,19 +96,52 @@ watch(
   { flush: 'post' },
 )
 
+/**
+ * 高亮只认路由 meta.navKey 这一个来源，不再拿 route.name 兜底：
+ * 两套判定并存时，名字与键偶然撞上就会双高亮，排查也无从下手。
+ * 无归属页面在路由表里显式写 navKey: 'none'，明确不高亮任何主导航。
+ */
 function isActive(name: string): boolean {
-  return route.meta?.navKey === name || route.name === name
+  return route.meta?.navKey === name
 }
 
-function notifyNavigate(): void {
+/**
+ * 点击导航后主动失焦：按钮保留焦点时，焦点/悬停底色与激活底色相近，
+ * 页面已切走却像还高亮着上一项（实测我的频道/私信/频道页都误报过）。
+ */
+function blurCurrent(event?: Event): void {
+  const target = event?.currentTarget
+  if (target instanceof HTMLElement) target.blur()
+}
+
+function notifyNavigate(event?: Event): void {
+  blurCurrent(event)
   emit('navigate')
 }
 
-function goTo(name: string): void {
+function goTo(name: string, event?: Event): void {
   if (route.name !== name) {
     void router.push({ name })
   }
-  notifyNavigate()
+  notifyNavigate(event)
+}
+
+/** 语言原生名：菜单里始终以该语言自身写法展示，不随当前界面语言翻译 */
+const LANGUAGE_LABELS = computed<Record<AppLocale, string>>(() => ({
+  'zh-CN': t('nav.languageNameZh'),
+  'en-US': t('nav.languageNameEn'),
+}))
+const currentLanguageLabel = computed(
+  () => LANGUAGE_LABELS.value[locale.value as AppLocale] ?? LANGUAGE_LABELS.value['zh-CN'],
+)
+
+function handleLanguageCommand(command: string | number | object): void {
+  if (typeof command !== 'string') return
+  if (!(SUPPORTED_LOCALES as readonly string[]).includes(command)) return
+  const next = command as AppLocale
+  if (next === locale.value) return
+  setLocale(next)
+  ElMessage.success(next === 'zh-CN' ? t('nav.switchedZh') : t('nav.switchedEn'))
 }
 
 function openCreateChannel(): void {
@@ -155,12 +189,6 @@ function handleUserCommand(command: string | number | object): void {
     notifyNavigate()
   } else if (command === 'logout') {
     void handleLogout()
-  } else if (typeof command === 'string' && command.startsWith('lang-')) {
-    const next = command.replace('lang-', '') as AppLocale
-    if ((SUPPORTED_LOCALES as readonly string[]).includes(next)) {
-      setLocale(next)
-      ElMessage.success(next === 'zh-CN' ? t('nav.switchedZh') : 'Switched to English')
-    }
   }
 }
 
@@ -212,7 +240,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('search') }"
           :aria-current="isActive('search') ? 'page' : undefined"
-          @click="goTo('search')"
+          @click="goTo('search', $event)"
         >
           <el-icon><Search /></el-icon>
           <span>{{ t('common.search') }}</span>
@@ -222,7 +250,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('ai') }"
           :aria-current="isActive('ai') ? 'page' : undefined"
-          @click="goTo('ai')"
+          @click="goTo('ai', $event)"
         >
           <el-icon><ChatDotRound /></el-icon>
           <span>{{ t('nav.ai') }}</span>
@@ -232,7 +260,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('feed') }"
           :aria-current="isActive('feed') ? 'page' : undefined"
-          @click="goTo('feed')"
+          @click="goTo('feed', $event)"
         >
           <el-icon><HomeFilled /></el-icon>
           <span>{{ t('nav.feed') }}</span>
@@ -242,7 +270,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('hot') }"
           :aria-current="isActive('hot') ? 'page' : undefined"
-          @click="goTo('hot')"
+          @click="goTo('hot', $event)"
         >
           <el-icon><HotWater /></el-icon>
           <span>{{ t('nav.hot') }}</span>
@@ -252,7 +280,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('notifications') }"
           :aria-current="isActive('notifications') ? 'page' : undefined"
-          @click="goTo('notifications')"
+          @click="goTo('notifications', $event)"
         >
           <el-icon><Bell /></el-icon>
           <span>{{ t('nav.notifications') }}</span>
@@ -311,7 +339,7 @@ watch(
               class="section-more"
               :class="{ 'is-active': isActive('my-channels') }"
               :aria-current="isActive('my-channels') ? 'page' : undefined"
-              @click="notifyNavigate"
+              @click="notifyNavigate($event)"
             >{{ t('nav.viewAllChannels') }}</RouterLink>
           </template>
           <p v-else class="section-hint">{{ t('nav.channelLoadHint') }}</p>
@@ -325,7 +353,7 @@ watch(
           class="nav-item"
           :class="{ 'is-active': isActive('my-posts') }"
           :aria-current="isActive('my-posts') ? 'page' : undefined"
-          @click="goTo('my-posts')"
+          @click="goTo('my-posts', $event)"
         >
           <el-icon><Document /></el-icon>
           <span>{{ t('nav.myPosts') }}</span>
@@ -403,7 +431,7 @@ watch(
               class="section-more"
               :class="{ 'is-active': route.name === 'messages' }"
               :aria-current="route.name === 'messages' ? 'page' : undefined"
-              @click="notifyNavigate"
+              @click="notifyNavigate($event)"
             >{{ t('nav.viewAllDm') }}</RouterLink>
           </template>
           <p v-else class="section-hint">{{ t('nav.dmLoadHint') }}</p>
@@ -412,8 +440,34 @@ watch(
     </div>
 
     <footer class="sidebar__footer">
-      <div class="sidebar__theme">
-        <ThemeToggle />
+      <div class="sidebar__prefs">
+        <el-dropdown trigger="click" @command="handleLanguageCommand">
+          <button
+            type="button"
+            class="language-entry"
+            :aria-label="t('nav.language')"
+          >
+            <span>{{ currentLanguageLabel }}</span>
+            <el-icon :size="14" class="language-entry__caret"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="item in SUPPORTED_LOCALES"
+                :key="item"
+                :command="item"
+                :class="{ 'is-current-language': item === locale }"
+              >
+                <span class="language-option">
+                  <el-icon v-if="item === locale" :size="14"><Check /></el-icon>
+                  <span v-else class="language-option__placeholder" />
+                  {{ LANGUAGE_LABELS[item as AppLocale] }}
+                </span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <ThemeToggle compact />
       </div>
       <el-dropdown v-if="isAuthenticated && currentUser" trigger="click" @command="handleUserCommand">
         <button type="button" class="user-card">
@@ -429,11 +483,9 @@ watch(
             <el-dropdown-item command="channels">{{ t('nav.myChannels') }}</el-dropdown-item>
             <el-dropdown-item command="friends">{{ t('nav.friends') }}</el-dropdown-item>
             <el-dropdown-item command="notifications">{{ t('nav.notificationCenter') }}</el-dropdown-item>
-            <el-dropdown-item command="profile">{{ t('nav.profile') }}</el-dropdown-item>
+            <el-dropdown-item command="profile" divided>{{ t('nav.profile') }}</el-dropdown-item>
             <el-dropdown-item command="announcements">{{ t('announcement.menu') }}</el-dropdown-item>
-            <el-dropdown-item v-if="isAdmin" command="admin">{{ t('admin.layout.enter') }}</el-dropdown-item>
-            <el-dropdown-item command="lang-zh-CN">{{ t('nav.languageZh') }}</el-dropdown-item>
-            <el-dropdown-item command="lang-en-US">{{ t('nav.languageEn') }}</el-dropdown-item>
+            <el-dropdown-item v-if="isAdmin" command="admin" divided>{{ t('admin.layout.enter') }}</el-dropdown-item>
             <el-dropdown-item command="logout" divided>{{ t('common.logout') }}</el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -486,7 +538,7 @@ watch(
 .brand__mark {
   width: 36px;
   height: 36px;
-  color: var(--isles-primary);
+  color: var(--isles-brand-mark);
 }
 
 .brand__text {
@@ -740,8 +792,12 @@ watch(
   }
 
   &.is-active {
+    padding: 2px var(--isles-space-2);
+    margin-left: var(--isles-space-1);
     font-weight: 600;
-    text-decoration: underline;
+    background: var(--isles-primary-soft);
+    border-radius: var(--isles-radius-pill);
+    box-shadow: inset 3px 0 0 var(--isles-primary);
   }
 }
 
@@ -761,8 +817,62 @@ watch(
   border-top: 1px solid var(--isles-border);
 }
 
-.sidebar__theme {
+.sidebar__prefs {
+  display: flex;
+  gap: var(--isles-space-2);
+  align-items: center;
   margin-bottom: var(--isles-space-2);
+
+  .el-dropdown {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.language-entry {
+  display: flex;
+  gap: var(--isles-space-2);
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--isles-text-secondary);
+  font-size: var(--isles-font-sm);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--isles-radius-md);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+
+  &:hover {
+    color: var(--isles-text);
+    background: var(--isles-hover);
+    border-color: var(--isles-border);
+  }
+}
+
+.language-entry__caret {
+  flex: none;
+  color: var(--isles-text-muted);
+}
+
+.language-option {
+  display: inline-flex;
+  gap: var(--isles-space-2);
+  align-items: center;
+}
+
+.language-option__placeholder {
+  width: 14px;
+}
+
+.is-current-language {
+  color: var(--isles-primary);
+  font-weight: 600;
 }
 
 .user-card {

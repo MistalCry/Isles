@@ -14,7 +14,7 @@ declare module 'vue-router' {
     /** 使用独立认证布局（不套全局侧边栏） */
     authLayout?: boolean
     title?: string
-    /** 侧边栏激活项；嵌套路由可复用同一个导航键 */
+    /** 侧边栏激活项；嵌套路由可复用同一个导航键；'none' 表示明确不高亮 */
     navKey?: string
   }
 }
@@ -66,7 +66,7 @@ const routes: RouteRecordRaw[] = [
     path: '/posts/:id',
     name: 'post',
     component: () => import('@/pages/PostDetailView.vue'),
-    meta: { title: t('router.postDetail') },
+    meta: { title: t('router.postDetail'), navKey: 'none' },
   },
   {
     path: '/search',
@@ -108,19 +108,19 @@ const routes: RouteRecordRaw[] = [
     path: '/friends',
     name: 'friends',
     component: () => import('@/pages/FriendsView.vue'),
-    meta: { title: t('dm.share.friends'), requiresAuth: true },
+    meta: { title: t('dm.share.friends'), requiresAuth: true, navKey: 'none' },
   },
   {
     path: '/invites/:token',
     name: 'invite-accept',
     component: () => import('@/pages/InviteAcceptView.vue'),
-    meta: { title: t('router.inviteAccept'), requiresAuth: true },
+    meta: { title: t('router.inviteAccept'), requiresAuth: true, navKey: 'none' },
   },
   {
     path: '/manage/:channelId/:pathMatch(.*)*',
     name: 'manage',
     component: () => import('@/pages/ManageView.vue'),
-    meta: { title: t('manage.title'), requiresAuth: true },
+    meta: { title: t('manage.title'), requiresAuth: true, navKey: 'none' },
   },
   {
     path: '/login',
