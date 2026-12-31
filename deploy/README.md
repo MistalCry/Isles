@@ -2,6 +2,9 @@
 
 > 本目录提供「前端 + 后端 + MySQL + Redis」的单机 Docker Compose 部署方案。
 > 本机开发环境未安装 Docker，以下配置需在具备 Docker 的服务器上验证后视为通过（docs/09）。
+> 当前实际公网部署走仓库根目录 `isles.bat public`：本机后端 8081 + 前端生产预览 4173 +
+> Cloudflare Tunnel，启动前确保自建 SearXNG（`127.0.0.1:8888`，见 `deploy/searxng/`）可用，
+> 发布后自动校验线上构建与源码提交一致。
 
 ## 文件
 
@@ -24,7 +27,7 @@ docker compose ps           # 等待 mysql/redis/backend healthy
 curl http://127.0.0.1/api/v1/actuator/health  # 实际会被 nginx 拦截，直接查看 backend 容器日志/健康检查
 ```
 
-首次启动：MySQL 初始化数据库 → 后端启动时 Flyway 自动执行迁移（V1–V7）。
+首次启动：MySQL 初始化数据库 → 后端启动时 Flyway 自动执行迁移（V1–V25）。
 
 ## 常用运维
 

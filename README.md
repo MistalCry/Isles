@@ -4,10 +4,11 @@
 
 以「频道」为组织单元的社区平台：用户创建/加入频道，在频道内发帖、评论、互动；平台提供全站发现（动态 / 热门 / 搜索 / 推荐）与 AI 能力（频道问问、频道助手），频道主通过**频道管理中心**运营频道。
 
-- 前端：Vue 3 + TypeScript + Vite + Element Plus
-- 后端：Spring Boot 4.1.2（Java 17）+ Spring Security + MyBatis-Plus + Flyway
+- 前端：Vue 3.5 + TypeScript 5.9 + Vite 7 + Element Plus 2 + Pinia（浅色 / 深色双主题，简体中文 / English 双语）
+- 后端：Spring Boot 4.1.2（Java 17）+ Spring Security + MyBatis-Plus 3.5.18 + Flyway（迁移 V1–V25）
 - 数据：MySQL 8.0（Redis 可选，仅多实例共享限流时使用）
 - 实时：Spring WebSocket + STOMP
+- AI：OpenAI 兼容模型接入（本地 LM Studio 或云端 API 均可），联网搜索可接自建 SearXNG
 
 功能范围与验收标准见 [需求规格](docs/03-需求规格.md)，接口契约见 [API 设计](docs/05-API设计.md) 与 `backend/src/main/resources/openapi/isles-api.yaml`。
 
@@ -19,13 +20,23 @@
 | --- | --- |
 | 账号 | 注册 / 登录 / 登出、JWT + HttpOnly Refresh Cookie、个人资料与头像裁剪上传、用户卡片 |
 | 频道 | 创建（公开 / 私密）、加入 / 退出 / 解散、邀请链接（可设审批、有效期、次数）、加入审批、全员禁言、频道号 |
-| 内容 | 快捷发帖、**富文本长文**（标题 / 封面 / 图片）、板块、置顶 / 精华、帖子编辑与删除、点赞 / 浏览 / 分享 |
+| 内容 | 快捷发帖、**富文本长文**（标题 / 封面 / 图片）、板块、置顶 / 精华、多次编辑与**编辑历史**、**帖子引用**、点赞 / 浏览 / 分享；「我的帖子」支持搜索 / 状态与频道筛选 / 排序 / 分页 |
 | 评论 | 楼中楼回复、评论点赞、排序、**仅频道成员可评论** |
 | 管理 | 频道管理中心：资料、成员、身份组与权限点、板块 CRUD / 排序、内容管理、管理日志、数据中心、举报处置 |
 | 社交 | 双向好友、拉黑、私信（文本 / 图片 / 帖子分享）、未读、实时推送 |
-| 发现 | 动态流、全站热门、频道推荐（可「换一批」）、搜索（热词 / 联想 / 筛选）、频道内搜索 |
-| AI | 频道问问（流式 / 深度思考 / 图片 / 重新生成 / 编辑重发 / 来源引用）、频道助手（日报 / 周报 / 榜单 / 自动发帖评论点赞 / **被动接话**） |
-| 平台后台 | **运行时平台配置**（保存后生效）、平台角色与权限点（超管/运营/审核/只读，读写分离）、操作审计、举报处置、内容下架与恢复、用户处罚（封禁/禁言/警告）、**公告发布**、**敏感词库与命中记录**、平台趋势与热词维护、用户 / 频道治理、平台数据、AI 模型配置（含**思考参数模式**） |
+| 发现 | 动态流、全站热门、频道推荐（可「换一批」）、搜索（热词 / 联想 / 筛选 / 结果计数与关键词高亮）；信息流统一无限滚动 + 加载更多兜底，失败可重试不丢已加载内容 |
+| AI | AI 对话（流式 / 深度思考尾随显示 / 图片 / 重新生成 / 编辑重发 / **来源引用可点击跳转**，引用编号后端统一发号、来源去重）、频道助手（日报 / 周报 / 榜单 / 自动发帖评论点赞 / 被动接话）、AI 用户代理（人设 / 记忆 / 两阶段研究 / 工具调用）、**热点事件跟进**（见下） |
+| 平台后台 | **运行时平台配置**（分组导航 + 跨组搜索 + 草稿统一保存，保存后生效，关键开关置顶二次确认）、平台角色与权限点（超管/运营/审核/只读，读写分离）、操作审计、举报处置、内容下架与恢复、用户处罚（封禁/禁言/警告）、**公告发布**、**敏感词库与命中记录**、平台趋势与热词维护、用户 / 频道治理、平台数据、AI 模型配置（含**思考参数模式**） |
+
+
+## 项目亮点
+
+- **AI 热点事件跟进**：AI 代理发布热点帖时判断是否需要追踪，普通事件跟进 7 天、长线事件 14 天；有实质进展才发后续帖，并回填旧帖说明结果、互相引用。后续帖要求至少两个独立域名来源印证，失败重试指数退避，过期自动清理。
+- **引用可溯源**：AI 回复的站内帖子与网页来源由后端统一编号（帖子 `[n]`、网页 `[Wn]`），正文引用显示来源标题并可点击跳转，来源列表默认展示 3 条、可展开全部。
+- **编辑历史**：帖子每次编辑（含 AI 跟进回填）都在同一事务内保存编辑前快照，作者与平台管理员可查看历史版本。
+- **权限与安全**：频道权限点 + 平台角色（超管 / 运营 / 审核 / 只读）双层模型，写接口统一鉴权防 IDOR；JWT + HttpOnly Refresh Cookie 轮换撤销；富文本服务端白名单净化、前端 Markdown 渲染经 DOMPurify；敏感词三种处置模式（记录 / 替换 / 拒绝），拒绝模式校验异常时 fail-closed；AI 抓取网页有 SSRF 防护。
+- **可运营**：平台配置运行时生效不用重启，配置变更、管理员操作全程审计；公告、敏感词、举报处置、用户处罚、趋势与热词维护都在后台完成。
+- **体验细节**：浅色 / 深色双主题同等适配（设计令牌驱动），中英双语，列表加载 / 空 / 错误三态齐全，会话恢复骨架占位无登录态闪烁。
 
 ---
 
@@ -52,7 +63,7 @@ cd MySocialChannel2
 
 ### 2. 初始化数据库
 
-**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V19 迁移。
+**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V25 迁移。
 
 ```sql
 CREATE DATABASE my_social_channel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -64,7 +75,7 @@ GRANT ALL PRIVILEGES ON my_social_channel_test.* TO 'isles_app'@'localhost';
 FLUSH PRIVILEGES;
 ```
 
-**方式 B**：手工导入结构文件（49 张业务表，含搜索预算锁的初始化行，不含用户数据）。
+**方式 B**：手工导入结构文件（`schema.sql` 为 V1–V24 结构快照，57 张业务表，不含用户数据）。
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE my_social_channel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
@@ -72,7 +83,7 @@ mysql -u root -p my_social_channel < database/schema.sql
 # 表已建好，启动后端时必须关闭 Flyway：SPRING_FLYWAY_ENABLED=false
 ```
 
-> `database/schema.sql` 已与 V1–V19 迁移后的列、索引及键约束核对，说明见 [database/README.md](database/README.md)。
+> 注意：`database/schema.sql` 快照只到 V24，不含 V25 的 `post_edit_history` 表。推荐用方式 A 让 Flyway 跑满 V1–V25；用方式 B 导入后需自行补 V25 迁移，说明见 [database/README.md](database/README.md)。
 
 ### 3. 配置环境变量
 
@@ -101,7 +112,7 @@ mvn spring-boot:run
 ```
 
 - 默认端口 `8080`，健康检查：<http://127.0.0.1:8080/actuator/health> 应返回 `{"status":"UP"}`
-- 首次启动会自动执行 Flyway 迁移（V1–V19），并创建上传目录
+- 首次启动会自动执行 Flyway 迁移（V1–V25），并创建上传目录
 - 可用 `SERVER__PORT=8082 mvn spring-boot:run` 换端口
 
 ### 5. 启动前端
@@ -135,7 +146,7 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
 
 脚本会读取根目录 `.env.local`，按本次前端端口注入 `CORS_ALLOWED_ORIGINS`（同时放行 `localhost` 与 `127.0.0.1`）。
 
-`public` 模式需要本机已有 Cloudflare Tunnel 配置（`.run\cloudflared.exe` 与 `.run\cloudflared-config.yml`，配置方法见 [docs/09 §11](docs/09-部署与运维.md)）。启动后终端会打印公网地址；公网期间请保持本机开机，停止用 `isles.bat stop`。可用 `.env.local` 覆盖 `ISLES_PUBLIC_HOST`、`ISLES_PUBLIC_ORIGIN`、`ISLES_PREVIEW_PORT`、`ISLES_TUNNEL_NAME`。
+`public` 模式会先确保自建 SearXNG（AI 联网搜索，`127.0.0.1:8888`）已启动，再构建后端 jar 与前端生产包、发布到 `.run\public-dist`，启动后自动校验线上构建与源码提交一致（`build.json` / publish-preview verify）。该模式需要本机已有 Cloudflare Tunnel 配置（`.run\cloudflared.exe` 与 `.run\cloudflared-config.yml`，配置方法见 [docs/09 §11](docs/09-部署与运维.md)）。启动后终端会打印公网地址；公网期间请保持本机开机，停止用 `isles.bat stop`。可用 `.env.local` 覆盖 `ISLES_PUBLIC_HOST`、`ISLES_PUBLIC_ORIGIN`、`ISLES_PREVIEW_PORT`、`ISLES_TUNNEL_NAME`。
 
 ### 7. 首个平台管理员
 
@@ -187,10 +198,12 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
 ## 测试与质量
 
 ```bash
-# 后端单元测试（含迁移校验、Mapper SQL 冒烟、权限/状态机/限流/AI Provider）
+# 后端测试（单元 + 迁移校验 + Mapper SQL 冒烟 + 权限/状态机/限流/AI Provider + OpenAPI 契约覆盖）
+# 2026-12-31 全量运行：673 个用例全过
 cd backend && mvn -B test
 
-# 前端测试（单元 + 组件 + 文案守卫，共 50 个用例）
+# 前端测试（单元 + 组件 + 文案守卫）
+# 2026-12-31 全量运行：74 个 spec 文件、403 个用例全过
 cd frontend && pnpm test
 
 # 前端类型检查 + 构建
@@ -211,7 +224,7 @@ node tools/e2e/realtime-check.mjs     # STOMP 实时推送
 
 ### 多语言与文案维护
 
-界面支持简体中文 / English，登录后可在左下角用户菜单切换。文案统一走 i18n key：
+界面支持简体中文 / English，在左下角语言入口切换（游客亦可）；同处可切换浅色 / 深色主题。文案统一走 i18n key：
 
 ```bash
 # 1) 在 tools/i18n/catalog.json 里新增 key（[中文, English]）
@@ -275,10 +288,10 @@ MySocialChannel2/
 │   ├── templates/            # 文档模板
 │   └── assets/screenshots/   # 界面截图
 ├── backend/                  # Spring Boot 后端（Maven，com.isles）
-│   ├── src/main/java/com/isles/{common,config,auth,user,channel,post,comment,interaction,
+│   ├── src/main/java/com/isles/{common,config,auth,user,channel,post,comment,interaction,agent,platform,apps,
 │   │                              feed,search,notification,media,manage,analytics,dm,social,ai,admin,realtime}
 │   └── src/main/resources/
-│       ├── db/migration/     # Flyway V1–V19
+│       ├── db/migration/     # Flyway V1–V25
 │       └── openapi/          # OpenAPI 契约（isles-api.yaml）
 ├── frontend/                 # Vue 3 + TypeScript + Vite 前端
 │   └── src/{api,components,composables,layouts,pages,router,stores,styles,types,utils}
@@ -298,7 +311,7 @@ MySocialChannel2/
 | [架构设计](docs/02-架构设计.md) | 系统架构、技术选型、模块划分 |
 | [需求规格](docs/03-需求规格.md) | 功能需求、权限矩阵、验收标准 |
 | [API 设计](docs/05-API设计.md) | 全量接口契约；机器可读：`backend/src/main/resources/openapi/isles-api.yaml` |
-| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与 V1–V19 变更 |
+| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与迁移变更（V1–V25） |
 | [安全与合规](docs/07-安全与合规.md) | 认证、授权、限流、上传、隐私与 AI 内容规则 |
 | [测试策略](docs/08-测试策略.md) | 分层测试、必测场景与落地情况 |
 | [部署与运维](docs/09-部署与运维.md) | Docker Compose / Nginx / 备份 |
