@@ -110,4 +110,11 @@ class WebSearchTest {
         assertThat(response.input()).isEqualTo(123);
         assertThat(response.count()).isEqualTo(2);
     }
+
+    @Test void materialNumbersWebSourcesWithWPrefix() {
+        String material = WebSearch.material(List.of(
+                new SearchResult("甲", "https://a.example/1", "正文甲", "test", null),
+                new SearchResult("乙", "https://b.example/2", "正文乙", "test", null)));
+        assertThat(material).contains("[W1] 甲").contains("[W2] 乙").contains("[Wn]");
+    }
 }

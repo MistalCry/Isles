@@ -149,9 +149,10 @@ public class AiContextService {
 
     private String buildToolSystemPrompt(boolean channelScope, String channelName, String persona) {
         if (!channelScope) {
-            return GLOBAL_SYSTEM_PROMPT + "\n只有涉及社区内容时才调用 search_global_posts，必要时用 get_post_detail 核实帖子。";
+            return GLOBAL_SYSTEM_PROMPT + "\n只有涉及社区内容时才调用 search_global_posts，必要时用 get_post_detail 核实帖子。引用帖子时只用工具结果末尾系统注给出的 [n] 编号，网页资料用 [Wn] 编号，不要自行编号，也不要沿用历史回答中的编号。";
         }
         StringBuilder prompt = new StringBuilder(TOOL_SYSTEM_PROMPT);
+        prompt.append("\n引用帖子时只用工具结果末尾系统注给出的 [n] 编号，网页资料用 [Wn] 编号，不要自行编号，也不要沿用历史回答中的编号。");
         if (channelScope) {
             prompt.append("\n\n你当前服务于频道《")
                     .append(channelName == null || channelName.isBlank() ? "当前频道" : channelName)
@@ -173,7 +174,7 @@ public class AiContextService {
             int candidateLimit = Math.min(Math.max(topN * 8, 30), 120);
             List<AiContextPost> hits = contextMapper.searchContextPosts(patterns, channelId, candidateLimit);
             if (hits != null && !hits.isEmpty()) {
-                return RetrievalRanker.rank(question, hits, topN);
+                return dedupePosts(RetrievalRanker.rank(question, hits, topN));
             }
         }
         if (channelId == null || channelId.isBlank()) {
@@ -181,7 +182,7 @@ public class AiContextService {
         }
         List<AiContextPost> fallback = contextMapper.selectRecentPosts(channelId, null,
                 Math.min(topN, FALLBACK_SOURCE_LIMIT));
-        return fallback == null ? List.of() : fallback;
+        return fallback == null ? List.of() : dedupePosts(fallback);
     }
 
     /**
@@ -221,8 +222,13 @@ public class AiContextService {
         if (posts == null || posts.isEmpty()) {
             return List.of();
         }
+        // 按帖子 id 去重（保持首次顺序）并定序编号，编号与提示词/工具结果中的 [n] 一一对应
         List<AiResponses.SourceResponse> sources = new ArrayList<>(posts.size());
+        Set<String> seen = new LinkedHashSet<>();
         for (AiContextPost post : posts) {
+            if (post.getId() != null && !seen.add(post.getId())) {
+                continue;
+            }
             String title = post.getTitle() == null || post.getTitle().isBlank()
                     ? excerpt(plainText(post.getContent()), 40)
                     : post.getTitle();
@@ -232,7 +238,8 @@ public class AiContextService {
                     post.getChannelId(),
                     post.getChannelName(),
                     excerpt(plainText(post.getContent()), MAX_CONTEXT_EXCERPT),
-                    "/posts/" + post.getId()));
+                    "/posts/" + post.getId(),
+                    String.valueOf(sources.size() + 1)));
         }
         return sources;
     }
@@ -258,6 +265,21 @@ public class AiContextService {
     // 内部方法
     // ---------------------------------------------------------------------
 
+    /** 按帖子 id 去重保持顺序；引用编号在提示词、工具结果、来源列表三处共用同一顺序。 */
+    static List<AiContextPost> dedupePosts(List<AiContextPost> posts) {
+        if (posts == null || posts.isEmpty()) {
+            return List.of();
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        List<AiContextPost> result = new ArrayList<>(posts.size());
+        for (AiContextPost post : posts) {
+            if (post.getId() == null || seen.add(post.getId())) {
+                result.add(post);
+            }
+        }
+        return result;
+    }
+
     private String buildSystemPrompt(boolean channelScope, String channelName, String persona, String contextText) {
         StringBuilder prompt = new StringBuilder(channelScope ? BASE_SYSTEM_PROMPT : GLOBAL_SYSTEM_PROMPT);
         if (channelScope) {
@@ -270,7 +292,7 @@ public class AiContextService {
         }
         prompt.append("\n\n【社区内容检索结果】\n");
         prompt.append(contextText.isEmpty() ? "未检索到相关社区内容。" : contextText);
-        prompt.append("\n\n引用来源时请使用上述方括号编号。");
+        prompt.append("\n\n引用来源时请使用上述方括号编号；网页资料用 [Wn] 编号，不要与帖子编号混用。编号只适用于本轮检索结果，不要沿用历史回答中的编号。");
         return prompt.toString();
     }
 

@@ -33,7 +33,7 @@ function openSource(source: AiSource): void {
     <p class="ai-sources__title">{{ t('ai.sources', { n: sources.length }) }}</p>
     <ol class="ai-sources__list">
       <li v-for="(source, index) in visibleSources" :key="source.id" class="ai-source" :title="source.title" @click="openSource(source)">
-        <span class="ai-source__index">{{ index + 1 }}</span>
+        <span class="ai-source__index">{{ source.citation || index + 1 }}</span>
         <div class="ai-source__body">
           <p class="ai-source__name line-clamp-1">{{ source.title }}</p>
           <p v-if="!compact" class="ai-source__excerpt line-clamp-2">{{ source.excerpt }}</p>
@@ -102,8 +102,9 @@ function openSource(source: AiSource): void {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 18px;
+  min-width: 18px;
   height: 18px;
+  padding: 0 4px;
   color: var(--isles-primary);
   font-size: var(--isles-font-xs);
   font-weight: 600;

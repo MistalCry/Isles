@@ -66,14 +66,26 @@ public final class AiResponses {
             Instant updatedAt) {
     }
 
-    /** 回答引用来源（帖子摘要），点击跳转帖子详情。 */
+    /**
+     * 回答引用来源（帖子摘要），点击跳转帖子详情。
+     *
+     * <p>{@code citation} 是后端组装时定序的引用编号：站内帖子为 {@code "1"}、{@code "2"}…，
+     * 网页来源为 {@code "W1"}、{@code "W2"}…，与提示词/工具结果里给模型的编号一一对应。
+     * 前端内联引用与来源列表都按此字段映射，不再按数组下标猜。旧数据无此字段时为 null。
+     */
     public record SourceResponse(
             String id,
             String title,
             String channelId,
             String channelName,
             String excerpt,
-            String url) {
+            String url,
+            String citation) {
+
+        public SourceResponse(String id, String title, String channelId, String channelName,
+                              String excerpt, String url) {
+            this(id, title, channelId, channelName, excerpt, url, null);
+        }
     }
 
     public record MessageResponse(

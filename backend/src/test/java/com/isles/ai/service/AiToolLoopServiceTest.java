@@ -68,6 +68,29 @@ class AiToolLoopServiceTest {
         List<AiChatMessage> messages = requests.get(1).messages();
         assertThat(messages).anyMatch(AiChatMessage::hasToolCalls);
         assertThat(messages).anyMatch(AiChatMessage::isToolResult);
+        // 工具结果必须带系统发号的引用编号，与最终 sources 的 citation 对应
+        assertThat(messages).anyMatch(m -> m.isToolResult() && m.content().contains("[1]=《露营攻略》"));
+    }
+
+    @Test
+    void citation_numbers_continue_across_tool_calls_and_repeat_keeps_number() {
+        when(registry.execute(anyString(), anyString(), any()))
+                .thenReturn(new AiToolRegistry.ToolOutcome("{}", List.of(post("p1"), post("p2"))))
+                .thenReturn(new AiToolRegistry.ToolOutcome("{}", List.of(post("p2"), post("p3"))));
+
+        service.run(base(), definitions(), "ch-1", future(), () -> false, request -> {
+            requests.add(request);
+            if (requests.size() <= 2) {
+                return new AiToolLoopService.ToolTurn("", "", AiUsage.empty(),
+                        List.of(new AiToolCall("call_" + requests.size(), "search_global_posts", "{}")));
+            }
+            return new AiToolLoopService.ToolTurn("答 [2][3]", "", AiUsage.empty(), List.of());
+        });
+
+        List<AiChatMessage> last = requests.get(2).messages();
+        // 第二次调用里 p2 仍是 [2]（不重启编号）、新帖 p3 是 [3]，与合并去重后的 sources 顺序一致
+        assertThat(last).anyMatch(m -> m.isToolResult()
+                && m.content().contains("[2]=《露营攻略》") && m.content().contains("[3]=《露营攻略》"));
     }
 
     @Test

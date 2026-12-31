@@ -60,6 +60,8 @@ export interface AiSource {
   channelName?: string | null
   excerpt?: string | null
   url: string
+  /** 后端定序的引用编号：帖子 "1"、"2"…，网页 "W1"、"W2"…；旧数据可能缺失 */
+  citation?: string | null
 }
 
 export interface AiConversation {

@@ -281,12 +281,31 @@ public class AiChatService {
 
     private record StreamResult(List<AiResponses.SourceResponse> sources, int rounds) {}
 
+    /** 网页结果按规范化 URL 去重（同篇文章多引擎/多次返回只留一条），保持首次顺序使 [Wn] 编号稳定。 */
+    static List<SearchResult> dedupeWebResults(List<SearchResult> items) {
+        if (items == null || items.isEmpty()) {
+            return List.of();
+        }
+        var seen = new java.util.LinkedHashSet<String>();
+        var result = new ArrayList<SearchResult>(items.size());
+        for (var item : items) {
+            String key = item.url() == null ? "" : item.url().trim().toLowerCase(java.util.Locale.ROOT);
+            while (key.endsWith("/")) {
+                key = key.substring(0, key.length() - 1);
+            }
+            if (key.isEmpty() || seen.add(key)) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
     private List<SearchResult> research(StreamTask task) {
         String query = task.promptRequest().question();
         if (task.hadImages() || streamRegistry.isCancelled(task.messageId())
                 || !(task.channelScope() ? WebSearch.explicit(query) : WebSearch.needsSearch(query))) return List.of();
-        return web.lookup(task.userId(), task.channelScope() ? "CHANNEL" : "CHAT",
-                task.model(), query, null, 5, false).results();
+        return dedupeWebResults(web.lookup(task.userId(), task.channelScope() ? "CHANNEL" : "CHAT",
+                task.model(), query, null, 5, false).results());
     }
 
     private List<AiChatMessage> enriched(List<AiChatMessage> messages, List<SearchResult> items) {
@@ -333,8 +352,13 @@ public class AiChatService {
         }
         var sources = new ArrayList<>(loopResult.hits().isEmpty() ? effectiveSources
                 : contextService.toSources(loopResult.hits()));
-        for (var item : items) sources.add(new AiResponses.SourceResponse("web-" + sources.size(),
-                item.title(), null, item.engine(), item.content(), item.url()));
+        // 网页来源用 [Wn] 独立编号，与提示词素材中的编号一一对应，不与帖子 [n] 混排
+        var webItems = dedupeWebResults(items);
+        for (int i = 0; i < webItems.size(); i++) {
+            var item = webItems.get(i);
+            sources.add(new AiResponses.SourceResponse("web-W" + (i + 1),
+                    item.title(), null, item.engine(), item.content(), item.url(), "W" + (i + 1)));
+        }
         return new StreamResult(sources, loopResult.toolRounds());
     }
 

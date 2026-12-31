@@ -114,7 +114,7 @@ public class AiToolLoopService {
                 AiToolRegistry.ToolOutcome outcome =
                         toolRegistry.execute(call.name(), call.arguments(), channelId);
                 hits = AiToolRegistry.ToolOutcome.merge(hits, outcome.posts());
-                messages.add(AiChatMessage.toolResult(call.id(), outcome.content()));
+                messages.add(AiChatMessage.toolResult(call.id(), withCitationNote(outcome, hits)));
             }
             if (cancelled.getAsBoolean()) {
                 break;
@@ -132,6 +132,43 @@ public class AiToolLoopService {
             AiChatResult result = provider.chat(request);
             return new ToolTurn(result.content(), result.reasoningContent(), result.usage(), result.toolCalls());
         };
+    }
+
+    /**
+     * 给工具结果附引用编号注：编号按合并去重后的 hits 顺序定序，与最终 sources 的 citation 一一对应。
+     * 工具结果本身不带编号、多次调用各自从头数，模型自行编号必然与来源列表错位，故由系统统一发号；
+     * 同一帖子重复命中时编号不变。
+     */
+    static String withCitationNote(AiToolRegistry.ToolOutcome outcome, List<AiContextPost> hits) {
+        if (outcome.posts() == null || outcome.posts().isEmpty()) {
+            return outcome.content();
+        }
+        StringBuilder note = new StringBuilder("\n（系统注：引用编号 ");
+        boolean first = true;
+        for (AiContextPost post : outcome.posts()) {
+            int index = -1;
+            for (int i = 0; i < hits.size(); i++) {
+                if (hits.get(i).getId() != null && hits.get(i).getId().equals(post.getId())) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) {
+                continue;
+            }
+            if (!first) {
+                note.append("、");
+            }
+            note.append("[").append(index + 1).append("]=《")
+                    .append(post.getTitle() == null || post.getTitle().isBlank() ? "无标题帖子" : post.getTitle())
+                    .append("》");
+            first = false;
+        }
+        if (first) {
+            return outcome.content();
+        }
+        note.append("。回答中引用这些帖子时只用上述编号，不要自行编号。）");
+        return outcome.content() + note;
     }
 
     private Integer remainingSeconds(long deadlineMillis) {

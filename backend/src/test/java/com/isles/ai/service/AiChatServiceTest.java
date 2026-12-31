@@ -1,5 +1,6 @@
 package com.isles.ai.service;
 
+import com.isles.agent.search.SearchResult;
 import com.isles.agent.search.WebSearch;
 import com.isles.ai.config.AiProperties;
 import com.isles.ai.dto.AiContextPost;
@@ -16,6 +17,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
 class AiChatServiceTest {
@@ -67,5 +69,15 @@ class AiChatServiceTest {
         verify(conversations).createAssistantPlaceholder("c", "u", null, "text", "m");
         verify(conversations).finishAssistantMessage(eq("a"), eq("reply"), eq(""), isNull(),
                 eq("text"), eq("m"), anyInt(), anyInt(), eq(AiMessage.Status.COMPLETED));
+    }
+
+    @Test
+    void dedupe_web_results_by_normalized_url_keeps_first() {
+        var items = List.of(
+                new SearchResult("甲", "https://Example.com/a/", "x", "e", null),
+                new SearchResult("甲重复", "https://example.com/a", "y", "e", null),
+                new SearchResult("乙", "https://example.com/b", "z", "e", null));
+        assertThat(AiChatService.dedupeWebResults(items))
+                .extracting(SearchResult::title).containsExactly("甲", "乙");
     }
 }

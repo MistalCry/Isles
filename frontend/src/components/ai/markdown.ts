@@ -35,6 +35,8 @@ export interface CitationSource {
   title?: string | null
   channelName?: string | null
   url?: string | null
+  /** 后端定序编号（帖子 "1"，网页 "W1"）；缺失时按旧规则用数组下标兜底 */
+  citation?: string | null
 }
 
 export interface CitationLabels {
@@ -75,22 +77,27 @@ function truncateLabel(label: string): string {
   return chars.length > CITATION_TITLE_MAX ? chars.slice(0, CITATION_TITLE_MAX).join('') + '…' : label
 }
 
-function citationLink(n: number, sources: CitationSource[], labels: CitationLabels): string | null {
-  const source = sources[n - 1]
+function citationLink(label: string, sources: CitationSource[], labels: CitationLabels): string | null {
+  // 按后端下发的 citation 编号映射，不按数组下标猜；旧数据无编号时数字引用退回下标
+  const source =
+    sources.find((item) => item.citation?.toUpperCase() === label) ??
+    (/^\d+$/.test(label) && sources.every((item) => !item.citation)
+      ? sources[Number(label) - 1]
+      : undefined)
   if (!source?.url || !safeHref.test(source.url) || /[\s\\]/.test(source.url)) return null
   const external = /^https?:\/\//i.test(source.url)
-  const fullLabel = citationLabel(source, n, labels)
+  const fullLabel = citationLabel(source, Number(label.replace(/^W/i, '')), labels)
   const hint = external ? labels.externalHint : labels.internalHint
   const title = escapeAttr(`${fullLabel} · ${hint}`)
   const target = external ? ' target="_blank"' : ''
   return (
     `<a class="ai-citation" href="${escapeAttr(source.url)}"${target} rel="noopener noreferrer" title="${title}">` +
-    `${escapeText(truncateLabel(fullLabel))}<sup class="ai-citation__index">${n}</sup></a>`
+    `${escapeText(truncateLabel(fullLabel))}<sup class="ai-citation__index">${label}</sup></a>`
   )
 }
 
 /**
- * 把正文里的 [n] 内联引用替换为显示来源标题的可点击链接。
+ * 把正文里的 [n]（帖子）/ [Wn]（网页）内联引用替换为显示来源标题的可点击链接。
  * 只处理净化后 HTML 的文本节点：代码块/行内代码/已有链接内部不替换，
  * [1,2]、arr[1]、[1](url) 这类非引用写法不误转，无对应来源保持原文。
  * 插入的链接全部由本函数构造：href 过白名单、标题与属性全转义。
@@ -108,10 +115,10 @@ function linkifyCitations(html: string, sources: CitationSource[], labels: Citat
       }
       if (skipDepth > 0 || !part.includes('[')) return part
       return part.replace(
-        /(^|[^\w![\]])((?:\[\d{1,3}\]){1,})(?![(:]|\[)/g,
+        /(^|[^\w![\]])((?:\[W?\d{1,3}\]){1,})(?![(:]|\[)/gi,
         (whole, prefix: string, group: string) => {
-          const replaced = group.replace(/\[(\d{1,3})\]/g, (token, num: string) => {
-            return citationLink(Number(num), sources, labels) ?? token
+          const replaced = group.replace(/\[(W?\d{1,3})\]/gi, (token, label: string) => {
+            return citationLink(label.toUpperCase(), sources, labels) ?? token
           })
           return replaced === group ? whole : prefix + replaced
         },

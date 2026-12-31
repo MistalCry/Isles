@@ -93,6 +93,26 @@ describe('内联引用与来源折叠', () => {
     wrapper.unmount()
   })
 
+  it('按后端 citation 编号映射：[W1] 是网页来源、[1] 是帖子，不按数组下标猜', () => {
+    const numbered = [
+      { id: 'p1', title: '站内帖子甲', channelName: '游戏频道', url: '/posts/p1', citation: '1' },
+      { id: 'web-W1', title: '网页报道乙', channelName: 'web', url: 'https://example.org/b', citation: 'W1' },
+    ]
+    const wrapper = mountItem('网页说冲到新高 [W1]，站内也在聊 [1]，不存在的 [2] 保持原文。', 'ASSISTANT', {
+      sources: numbered,
+    })
+    const citations = wrapper.findAll('a.ai-citation')
+    expect(citations).toHaveLength(2)
+    expect(citations[0].attributes('href')).toBe('https://example.org/b')
+    expect(citations[0].text()).toContain('网页报道乙')
+    expect(citations[0].get('sup').text()).toBe('W1')
+    expect(citations[1].attributes('href')).toBe('/posts/p1')
+    expect(wrapper.text()).toContain('[2]')
+    // 来源列表徽标与内联编号一致
+    expect(wrapper.findAll('.ai-source__index').map((badge) => badge.text())).toEqual(['1', 'W1'])
+    wrapper.unmount()
+  })
+
   it('来源默认只显示三条，点开全部再收起', async () => {
     const wrapper = mountItem('回答 [1]', 'ASSISTANT', { sources })
     expect(wrapper.findAll('.ai-source')).toHaveLength(3)

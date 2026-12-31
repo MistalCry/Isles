@@ -177,6 +177,15 @@ class AiContextServiceTest {
         verify(contextMapper).searchContextPosts(ignored.capture(), isNull(), anyInt());
     }
 
+    @Test
+    void to_sources_dedupes_by_post_id_and_assigns_citation_numbers() {
+        var sources = service.toSources(List.of(
+                post("p1", "ch-1", "甲帖"), post("p2", "ch-1", "乙帖"), post("p1", "ch-1", "甲帖重复")));
+
+        assertThat(sources).extracting(s -> s.id()).containsExactly("p1", "p2");
+        assertThat(sources).extracting(s -> s.citation()).containsExactly("1", "2");
+    }
+
     private AiContextPost post(String id, String channelId, String content) {
         AiContextPost post = new AiContextPost();
         post.setId(id);
