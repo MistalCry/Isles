@@ -111,6 +111,8 @@ export interface StreamDone {
   status: AiMessageStatus
   tokenIn?: number | null
   tokenOut?: number | null
+  /** 落库的最终来源（与重载一致）：done 帧原子应用，覆盖此前任何 sources/meta 批次 */
+  sources?: AiSource[] | null
 }
 
 export interface StreamError {

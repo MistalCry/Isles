@@ -113,8 +113,46 @@ describe('内联引用与来源折叠', () => {
     wrapper.unmount()
   })
 
+  it('来源默认只显示被引用的三条，未引用的折叠，展开后标注未引用', async () => {
+    const wrapper = mountItem('回答 [1] [2] [3]', 'ASSISTANT', { sources })
+    expect(wrapper.findAll('.ai-source')).toHaveLength(3)
+    expect(wrapper.findAll('.ai-source--uncited')).toHaveLength(0)
+    const toggle = wrapper.get('.ai-sources__toggle')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('.ai-source')).toHaveLength(5)
+    expect(wrapper.findAll('.ai-source--uncited')).toHaveLength(2)
+    await wrapper.get('.ai-sources__toggle').trigger('click')
+    expect(wrapper.findAll('.ai-source')).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('只引用一条时默认只露该条，弱相关未引用来源不冒充依据', async () => {
+    const wrapper = mountItem('回答 [2]', 'ASSISTANT', { sources })
+    const visible = wrapper.findAll('.ai-source')
+    expect(visible).toHaveLength(1)
+    expect(visible[0].text()).toContain('外部报道标题')
+    wrapper.unmount()
+  })
+
+  it('sources 整体替换后引用胶囊标题同步刷新，与重载一致', async () => {
+    const wrapper = mountItem('回答 [1]', 'ASSISTANT', {
+      sources: [{ id: 'p1', title: '旧标题', channelName: null, url: '/posts/p1', citation: '1' }],
+    })
+    expect(wrapper.get('a.ai-citation').text()).toContain('旧标题')
+    await wrapper.setProps({
+      message: {
+        id: 'm', conversationId: 'c', role: 'ASSISTANT', content: '回答 [1]', images: [],
+        status: 'COMPLETED',
+        sources: [{ id: 'p1', title: '落库标题', channelName: null, url: '/posts/p1', citation: '1' }],
+      },
+    })
+    expect(wrapper.get('a.ai-citation').text()).toContain('落库标题')
+    expect(wrapper.get('.ai-source__name').text()).toBe('落库标题')
+    wrapper.unmount()
+  })
+
   it('来源默认只显示三条，点开全部再收起', async () => {
-    const wrapper = mountItem('回答 [1]', 'ASSISTANT', { sources })
+    const wrapper = mountItem('回答 [1] [2] [3]', 'ASSISTANT', { sources })
     expect(wrapper.findAll('.ai-source')).toHaveLength(3)
     const toggle = wrapper.get('.ai-sources__toggle')
     await toggle.trigger('click')

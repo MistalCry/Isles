@@ -281,7 +281,12 @@ public class AiChatService {
 
     private record StreamResult(List<AiResponses.SourceResponse> sources, int rounds) {}
 
-    /** 网页结果按规范化 URL 去重（同篇文章多引擎/多次返回只留一条），保持首次顺序使 [Wn] 编号稳定。 */
+    /**
+     * 网页结果去重，保持首次顺序使 [Wn] 编号稳定（素材编号与来源组装共用本函数结果）。
+     *
+     * <p>两层：规范化 URL 相同（同篇文章多引擎返回）；同站近重复——同注册域名且
+     * 标题二元组相似度高，或共享标志性数字（同站同数据、标题写法不同，如在线人数报道）。
+     */
     static List<SearchResult> dedupeWebResults(List<SearchResult> items) {
         if (items == null || items.isEmpty()) {
             return List.of();
@@ -293,11 +298,76 @@ public class AiChatService {
             while (key.endsWith("/")) {
                 key = key.substring(0, key.length() - 1);
             }
-            if (key.isEmpty() || seen.add(key)) {
+            if (!key.isEmpty() && !seen.add(key)) {
+                continue;
+            }
+            boolean nearDuplicate = result.stream().anyMatch(kept -> isNearDuplicateWeb(kept, item));
+            if (!nearDuplicate) {
                 result.add(item);
             }
         }
         return result;
+    }
+
+    private static boolean isNearDuplicateWeb(SearchResult a, SearchResult b) {
+        String domainA = registrableDomain(a.url());
+        if (domainA.isEmpty() || !domainA.equals(registrableDomain(b.url()))) {
+            return false;
+        }
+        if (titleSimilarity(a.title(), b.title()) >= 0.55) {
+            return true;
+        }
+        // 同站同数据：标题/摘要共享标志性数字（≥5 位，或至少两个 ≥3 位数字）
+        var numbersA = distinctiveNumbers(a);
+        var numbersB = distinctiveNumbers(b);
+        long shared = numbersA.stream().filter(numbersB::contains).count();
+        boolean sharedBig = numbersA.stream()
+                .anyMatch(number -> number.length() >= 5 && numbersB.contains(number));
+        return sharedBig || shared >= 2;
+    }
+
+    private static String registrableDomain(String url) {
+        if (url == null || url.isBlank()) return "";
+        try {
+            String host = java.net.URI.create(url.trim()).getHost();
+            if (host == null) return "";
+            host = host.toLowerCase(java.util.Locale.ROOT).replaceFirst("^www\\.", "");
+            String[] labels = host.split("\\.");
+            return labels.length <= 2 ? host : labels[labels.length - 2] + "." + labels[labels.length - 1];
+        } catch (IllegalArgumentException ex) {
+            return "";
+        }
+    }
+
+    /** 标题二元组 Jaccard 相似度（去标点空白后），中英混排都适用。 */
+    private static double titleSimilarity(String a, String b) {
+        var gramsA = bigrams(a);
+        var gramsB = bigrams(b);
+        if (gramsA.isEmpty() || gramsB.isEmpty()) return 0;
+        long intersection = gramsA.stream().filter(gramsB::contains).count();
+        long union = gramsA.size() + gramsB.size() - intersection;
+        return union == 0 ? 0 : (double) intersection / union;
+    }
+
+    private static java.util.Set<String> bigrams(String text) {
+        String normalized = text == null ? ""
+                : text.toLowerCase(java.util.Locale.ROOT).replaceAll("[\\s\\p{Punct}]+", "");
+        var grams = new java.util.LinkedHashSet<String>();
+        for (int i = 0; i + 1 < normalized.length(); i++) {
+            grams.add(normalized.substring(i, i + 2));
+        }
+        return grams;
+    }
+
+    private static java.util.Set<String> distinctiveNumbers(SearchResult item) {
+        String text = (item.title() == null ? "" : item.title()) + " "
+                + (item.content() == null ? "" : item.content());
+        var numbers = new java.util.LinkedHashSet<String>();
+        var matcher = java.util.regex.Pattern.compile("\\d[\\d,]{2,}\\d|\\d{3,}").matcher(text);
+        while (matcher.find()) {
+            numbers.add(matcher.group().replace(",", ""));
+        }
+        return numbers;
     }
 
     private List<SearchResult> research(StreamTask task) {
@@ -401,7 +471,7 @@ public class AiChatService {
                     tokenIn, tokenOut, status);
             finished.set(true);
             sendEventQuietly(emitter, EVENT_DONE, new AiResponses.StreamDone(task.messageId(), aborted, status.name(),
-                    tokenIn, tokenOut));
+                    tokenIn, tokenOut, sources));
             completeQuietly(emitter);
         } catch (ClientDisconnectedException ex) {
             // 客户端断开：已生成的部分保留为 ABORTED

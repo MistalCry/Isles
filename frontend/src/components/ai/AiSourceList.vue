@@ -5,18 +5,42 @@ import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowRight, ArrowUp } from '@element-plus/icons-vue'
 import type { AiSource } from '@/api/ai'
 
-const props = withDefaults(defineProps<{ sources: AiSource[]; compact?: boolean }>(), { compact: false })
+const props = withDefaults(
+  defineProps<{ sources: AiSource[]; compact?: boolean; cited?: string[] | null }>(),
+  { compact: false, cited: null },
+)
 
-/** 来源默认只露前三条，其余点开再看，避免引用区把回答顶走 */
+/**
+ * 来源默认只露正文实际引用的前三条，未被引用的弱相关来源折叠，
+ * 展开后全部可见并标注未引用，避免来源列表误导成「回答依据了这些」。
+ * cited 为 null（调用方未提供）时退回旧行为：按顺序露前三条。
+ */
 const SOURCE_PREVIEW_COUNT = 3
 const expanded = ref(false)
+
+function citationOf(source: AiSource, index: number): string {
+  return (source.citation || String(index + 1)).toUpperCase()
+}
+function isCited(source: AiSource, index: number): boolean {
+  return props.cited == null || props.cited.includes(citationOf(source, index))
+}
+const citedSources = computed(() => {
+  const cited = props.sources.filter((source, index) => isCited(source, index))
+  // 正文一个编号都没引用时保留预览（全部标注未引用），不让来源凭空消失
+  return cited.length > 0 ? cited : props.sources
+})
 const visibleSources = computed(() =>
-  expanded.value ? props.sources : props.sources.slice(0, SOURCE_PREVIEW_COUNT),
+  expanded.value ? props.sources : citedSources.value.slice(0, SOURCE_PREVIEW_COUNT),
 )
-const hiddenCount = computed(() => Math.max(0, props.sources.length - SOURCE_PREVIEW_COUNT))
+const hiddenCount = computed(() =>
+  Math.max(0, props.sources.length - Math.min(citedSources.value.length, SOURCE_PREVIEW_COUNT)),
+)
+const headerCount = computed(() => (expanded.value ? props.sources.length : citedSources.value.length))
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, te } = useI18n()
+/** 未引用标注：catalog 补 ai.sourceUncited 后自动生效，补齐前英文兜底 */
+const uncitedLabel = computed(() => (te('ai.sourceUncited') ? t('ai.sourceUncited') : 'Not cited'))
 
 function openSource(source: AiSource): void {
   if (!source.url) return
@@ -30,14 +54,22 @@ function openSource(source: AiSource): void {
 
 <template>
   <section v-if="sources.length > 0" class="ai-sources" :class="{ 'ai-sources--compact': compact }">
-    <p class="ai-sources__title">{{ t('ai.sources', { n: sources.length }) }}</p>
+    <p class="ai-sources__title">{{ t('ai.sources', { n: headerCount }) }}</p>
     <ol class="ai-sources__list">
-      <li v-for="(source, index) in visibleSources" :key="source.id" class="ai-source" :title="source.title" @click="openSource(source)">
-        <span class="ai-source__index">{{ source.citation || index + 1 }}</span>
+      <li
+        v-for="source in visibleSources"
+        :key="`${source.id}-${source.citation ?? ''}`"
+        class="ai-source"
+        :class="{ 'ai-source--uncited': !isCited(source, sources.indexOf(source)) }"
+        :title="source.title"
+        @click="openSource(source)"
+      >
+        <span class="ai-source__index">{{ source.citation || sources.indexOf(source) + 1 }}</span>
         <div class="ai-source__body">
           <p class="ai-source__name line-clamp-1">{{ source.title }}</p>
           <p v-if="!compact" class="ai-source__excerpt line-clamp-2">{{ source.excerpt }}</p>
           <span v-if="source.channelName" class="ai-source__channel">{{ source.channelName }}</span>
+          <span v-if="!isCited(source, sources.indexOf(source))" class="ai-source__uncited">{{ uncitedLabel }}</span>
         </div>
         <el-icon class="ai-source__arrow" :size="12"><ArrowRight /></el-icon>
       </li>
@@ -149,6 +181,18 @@ function openSource(source: AiSource): void {
   background: transparent;
   border: none;
   cursor: pointer;
+}
+
+.ai-source--uncited {
+  opacity: 0.62;
+}
+
+.ai-source__uncited {
+  display: inline-block;
+  margin-top: 4px;
+  margin-left: var(--isles-space-2);
+  color: var(--isles-text-muted);
+  font-size: var(--isles-font-xs);
 }
 
 .ai-source__arrow {

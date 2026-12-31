@@ -80,4 +80,24 @@ class AiChatServiceTest {
         assertThat(AiChatService.dedupeWebResults(items))
                 .extracting(SearchResult::title).containsExactly("甲", "乙");
     }
+
+    @Test
+    void dedupe_web_results_drops_same_site_near_duplicates() {
+        var items = List.of(
+                new SearchResult("Steam 同时在线冲到 89,979 人创历史新高",
+                        "https://steamdb.info/charts/", "同时在线 89,979 人", "e", null),
+                // 同站同数据、标题写法不同：近重复，只留第一条，[Wn] 编号稳定
+                new SearchResult("Steam 在线人数新纪录：89979 人同时在线",
+                        "https://www.steamdb.info/app/753/charts/", "峰值 89979", "e", null),
+                // 同站不同主题：保留
+                new SearchResult("Steam 冬季特卖开启",
+                        "https://steamdb.info/sales/", "折扣活动", "e", null),
+                // 不同站同数据：保留（独立来源印证）
+                new SearchResult("Steam 同时在线 89,979 人",
+                        "https://example.org/news/steam", "同时在线 89,979 人", "e", null));
+        assertThat(AiChatService.dedupeWebResults(items))
+                .extracting(SearchResult::title)
+                .containsExactly("Steam 同时在线冲到 89,979 人创历史新高", "Steam 冬季特卖开启",
+                        "Steam 同时在线 89,979 人");
+    }
 }

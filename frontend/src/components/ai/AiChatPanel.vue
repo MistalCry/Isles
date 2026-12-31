@@ -453,6 +453,8 @@ async function runStream(start: StreamStarter, optimisticUserId?: string): Promi
       if (existing) {
         existing.model = meta.model
         existing.notice = meta.notice ?? null
+        // 跨模型重试沿用同一气泡：清掉上一轮残留来源，引用胶囊不挂旧标题
+        existing.sources = []
         return
       }
       const placeholder: AiMessage = {
@@ -501,9 +503,13 @@ async function runStream(start: StreamStarter, optimisticUserId?: string): Promi
       if (controller.signal.aborted) return
       const message = findMessage(done.messageId)
       if (!message) return
-      // 兜底只服务「没收到 sources 事件」的链路（未开工具调用 / 网络中断在半路）：
-      // 一旦收到过事件，就以事件为准，哪怕它是空数组。
-      if (!sourcesEventReceived && metaSources.length > 0) {
+      // done 携带落库的最终来源时以它为准并与状态同帧应用，
+      // 生成完成帧的引用胶囊标题与刷新重载一致，不受 sources 事件时序影响。
+      if (done.sources) {
+        message.sources = done.sources
+      } else if (!sourcesEventReceived && metaSources.length > 0) {
+        // 兜底只服务「没收到 sources 事件」的链路（未开工具调用 / 网络中断在半路）：
+        // 一旦收到过事件，就以事件为准，哪怕它是空数组。
         message.sources = metaSources
       }
       message.status = done.status

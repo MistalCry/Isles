@@ -151,3 +151,19 @@ export function renderAnswer(
     return escapeText(content)
   }
 }
+
+/**
+ * 正文实际引用的编号集合（[n] 帖子 / [Wn] 网页，大写归一）。
+ * 代码块与行内代码里的方括号不算引用，与 linkifyCitations 的口径一致。
+ */
+export function citedLabels(content: string): string[] {
+  if (!content) return []
+  const prose = content.replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ')
+  const labels = new Set<string>()
+  for (const match of prose.matchAll(/(?:^|[^\w![\]])((?:\[W?\d{1,3}\])+)(?![(:]|\[)/gi)) {
+    for (const token of match[1].matchAll(/\[(W?\d{1,3})\]/gi)) {
+      labels.add(token[1].toUpperCase())
+    }
+  }
+  return [...labels]
+}

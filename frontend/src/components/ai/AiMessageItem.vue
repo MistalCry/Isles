@@ -7,7 +7,7 @@ import type { AiMessage } from '@/api/ai'
 import { formatRelativeTime } from '@/utils/format'
 import UserAvatar from '@/components/UserAvatar.vue'
 import AiSourceList from './AiSourceList.vue'
-import { renderAnswer } from './markdown'
+import { citedLabels, renderAnswer } from './markdown'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -49,13 +49,20 @@ const showTyping = computed(
 )
 const reasoning = computed(() => props.message.reasoningContent?.trim() ?? '')
 const hasContent = computed(() => Boolean(props.message.content?.trim()))
-const answerHtml = computed(() =>
-  renderAnswer(props.message.content, props.message.sources ?? [], {
+/** 来源签名：sources 被整体替换或原地改标题时都触发引用胶囊重渲染，与落库重载一致 */
+const sourcesSignature = computed(() =>
+  (props.message.sources ?? []).map((source) => `${source.citation ?? ''}|${source.title}|${source.url}`).join('\n'),
+)
+const answerHtml = computed(() => {
+  void sourcesSignature.value
+  return renderAnswer(props.message.content, props.message.sources ?? [], {
     sourceFallback: (n) => t('ai.citationSource', { n }),
     internalHint: t('ai.citationInternal'),
     externalHint: t('ai.citationExternal'),
-  }),
-)
+  })
+})
+/** 正文实际引用的编号：来源列表默认只露被引用的，未引用的折叠弱化 */
+const cited = computed(() => citedLabels(props.message.content ?? ''))
 /** 流式思考中且未手动展开：只露最新三行，避免等待空窗 */
 const reasoningTail = computed(() => props.streaming && !reasoningOpen.value)
 /** 后端提示（如切换无视觉模型后忽略历史图片），仅助手消息展示 */
@@ -191,7 +198,7 @@ function submitEdit(): void {
         </div>
       </div>
 
-      <AiSourceList v-if="!isUser && message.sources?.length" :sources="message.sources" compact />
+      <AiSourceList v-if="!isUser && message.sources?.length" :sources="message.sources" :cited="cited" compact />
 
       <footer v-if="!isUser && !streaming" class="ai-message__actions">
         <el-button v-if="canRegenerate" link size="small" :icon="RefreshRight" @click="emit('regenerate')">{{ t('ai.regenerate') }}</el-button>

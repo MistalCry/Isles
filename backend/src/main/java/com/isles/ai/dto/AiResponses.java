@@ -195,8 +195,19 @@ public final class AiResponses {
     public record StreamDelta(String content) {
     }
 
-    /** SSE done 事件：回答结束（正常/停止/失败）。 */
-    public record StreamDone(String messageId, boolean aborted, String status, Integer tokenIn, Integer tokenOut) {
+    /**
+     * SSE done 事件：回答结束（正常/停止/失败）。
+     *
+     * <p>成功路径携带落库的最终 {@code sources}，前端在 done 帧原子应用，
+     * 使生成完成帧的引用标题与刷新重载一致，不受 sources 事件到达时序影响；
+     * 失败路径为 null，前端保留已有来源。
+     */
+    public record StreamDone(String messageId, boolean aborted, String status, Integer tokenIn, Integer tokenOut,
+                             List<SourceResponse> sources) {
+
+        public StreamDone(String messageId, boolean aborted, String status, Integer tokenIn, Integer tokenOut) {
+            this(messageId, aborted, status, tokenIn, tokenOut, null);
+        }
     }
 
     /** SSE error 事件：上游模型/网络失败，前端展示可读错误。 */

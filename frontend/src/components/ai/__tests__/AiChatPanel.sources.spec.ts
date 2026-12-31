@@ -188,6 +188,37 @@ describe('AiChatPanel 来源引用', () => {
     expect(text).not.toContain('关键词兜底来源')
   })
 
+  it('done 携带落库最终来源时原子覆盖先前批次，完成帧与重载一致', async () => {
+    mocks.streamChat.mockImplementation(async (_id, _payload, handlers) => {
+      handlers.onMeta({
+        conversationId: '01CONV0000000000000000000',
+        messageId: '01MSG0000000000000000004',
+        model: 'mock-chat',
+        sources: META_SOURCES,
+        deepThinking: false,
+      })
+      handlers.onSources?.({
+        sources: [{ id: 'p1', title: '流式批次旧标题', url: '/posts/p1', citation: '1' }],
+        toolRounds: 1,
+      })
+      handlers.onDelta('回答 [1]')
+      handlers.onDone({
+        messageId: '01MSG0000000000000000004',
+        aborted: false,
+        status: 'COMPLETED',
+        sources: [{ id: 'p1', title: '落库最终标题', url: '/posts/p1', citation: '1' }],
+      })
+    })
+
+    const wrapper = await mountPanel()
+    await ask(wrapper, '完成帧标题提问')
+
+    const text = sourcesText(wrapper)
+    expect(text).toContain('落库最终标题')
+    expect(text).not.toContain('流式批次旧标题')
+    expect(text).not.toContain('关键词兜底来源')
+  })
+
   it('正例：完全没收到 sources 事件时，回填 meta 的关键词来源', async () => {
     mocks.streamChat.mockImplementation(async (_id, _payload, handlers) => {
       handlers.onMeta({
