@@ -24,10 +24,10 @@ cp .env.example .env
 # 修改 .env：数据库/Redis 密码、JWT_SECRET（≥32 字节随机值）、CORS 域名、端口
 docker compose up -d --build
 docker compose ps           # 等待 mysql/redis/backend healthy
-curl http://127.0.0.1/api/v1/actuator/health  # 实际会被 nginx 拦截，直接查看 backend 容器日志/健康检查
+docker compose exec backend curl -fsS http://127.0.0.1:8080/actuator/health  # 容器内直连后端健康检查（经 nginx 的 /actuator 会被拦截，不要用公网路径验）
 ```
 
-首次启动：MySQL 初始化数据库 → 后端启动时 Flyway 自动执行迁移（V1–V25）。
+首次启动：MySQL 初始化数据库 → 后端启动时 Flyway 自动执行迁移（V1–V26）。
 
 ## 常用运维
 

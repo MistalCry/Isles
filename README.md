@@ -5,7 +5,7 @@
 以「频道」为组织单元的社区平台：用户创建/加入频道，在频道内发帖、评论、互动；平台提供全站发现（动态 / 热门 / 搜索 / 推荐）与 AI 能力（频道问问、频道助手），频道主通过**频道管理中心**运营频道。
 
 - 前端：Vue 3.5 + TypeScript 5.9 + Vite 7 + Element Plus 2 + Pinia（浅色 / 深色双主题，简体中文 / English 双语）
-- 后端：Spring Boot 4.1.2（Java 17）+ Spring Security + MyBatis-Plus 3.5.18 + Flyway（迁移 V1–V25）
+- 后端：Spring Boot 4.1.2（Java 17）+ Spring Security + MyBatis-Plus 3.5.18 + Flyway（迁移 V1–V26）
 - 数据：MySQL 8.0（Redis 可选，仅多实例共享限流时使用）
 - 实时：Spring WebSocket + STOMP
 - AI：OpenAI 兼容模型接入（本地 LM Studio 或云端 API 均可），联网搜索可接自建 SearXNG
@@ -48,7 +48,7 @@
 | --- | --- | --- |
 | JDK | 17+ | 需设置 `JAVA_HOME` |
 | Maven | 3.9+ | 后端构建 |
-| Node.js | 20+ | 前端构建（推荐 22） |
+| Node.js | ≥20.19 | 前端构建（`engines` 要求，推荐 22） |
 | pnpm | 8+ | `npm i -g pnpm` |
 | MySQL | 8.0+ | 必须；库名默认 `my_social_channel` |
 | Redis | 7（可选） | 仅多实例部署共享限流时需要，单机默认内存计数 |
@@ -63,7 +63,7 @@ cd MySocialChannel2
 
 ### 2. 初始化数据库
 
-**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V25 迁移。
+**方式 A（推荐）**：只建空库，启动后端时由 Flyway 自动执行 V1–V26 迁移。
 
 ```sql
 CREATE DATABASE my_social_channel CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -83,7 +83,7 @@ mysql -u root -p my_social_channel < database/schema.sql
 # 表已建好，启动后端时必须关闭 Flyway：SPRING_FLYWAY_ENABLED=false
 ```
 
-> 注意：`database/schema.sql` 快照只到 V24，不含 V25 的 `post_edit_history` 表。推荐用方式 A 让 Flyway 跑满 V1–V25；用方式 B 导入后需自行补 V25 迁移，说明见 [database/README.md](database/README.md)。
+> 注意：`database/schema.sql` 快照只到 V24，不含 V25 的 `post_edit_history` 表与 V26 的 `post_review_requests` 表（及 `posts` 新增的下架原因/时间列）。推荐用方式 A 让 Flyway 跑满 V1–V26；用方式 B 导入后需自行补 V25、V26 两份迁移，说明见 [database/README.md](database/README.md)。
 
 ### 3. 配置环境变量
 
@@ -112,8 +112,8 @@ mvn spring-boot:run
 ```
 
 - 默认端口 `8080`，健康检查：<http://127.0.0.1:8080/actuator/health> 应返回 `{"status":"UP"}`
-- 首次启动会自动执行 Flyway 迁移（V1–V25），并创建上传目录
-- 可用 `SERVER__PORT=8082 mvn spring-boot:run` 换端口
+- 首次启动会自动执行 Flyway 迁移（V1–V26），并创建上传目录
+- 可用 `SERVER_PORT=8082 mvn spring-boot:run` 换端口
 
 ### 5. 启动前端
 
@@ -165,7 +165,7 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
    - Base URL：`http://127.0.0.1:1234/v1`
    - 模型 ID：`/v1/models` 里返回的 id（如 `qwen3-vl-8b-instruct`）
    - 按模型能力勾选「视觉」「深度思考」，并按后端选择 **思考参数下发方式**：
-     `reasoning_effort`（OpenAI 系）/ `chat_template_kwargs`（LM Studio、vLLM + Qwen3）/ 两者都发 / 不发送
+     `reasoning_effort`（OpenAI 系）/ `chat_template_kwargs`（LM Studio、vLLM + Qwen3）/ 两者都发 / 不发送 / `ENABLE_THINKING`（阿里云百炼，顶层 `enable_thinking`）
    - 保存后点「连通性测试」
 3. 没有本地模型时可用内置 mock 服务联调：`node tools/mock-openai/server.mjs 1234`
 
@@ -177,13 +177,13 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `SERVER_PORT` / `SERVER__PORT` | `8080` | 服务端口 |
+| `SERVER_PORT` | `8080` | 服务端口 |
 | `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | 本机 MySQL | 数据源；生产用最小权限账号 |
 | `JWT_SECRET` | 本地开发默认值 | HS256 密钥，**生产必须显式配置**（≥32 字节） |
 | `COOKIE_SECURE` | `false` | 生产 HTTPS 环境设为 `true` |
 | `CORS_ALLOWED_ORIGINS` | `localhost/127.0.0.1:5173` 及本地任意端口 | 生产填正式域名，禁止 `*` |
 | `UPLOAD_DIR` | `./uploads` | 上传目录（图片 ≤10MB，视频 ≤200MB） |
-| `RATE_LIMIT_ENABLED` | `true` | 登录/注册/发帖/评论/上传/搜索限流 |
+| `RATE_LIMIT_ENABLED` | `true` | 登录/注册/发帖/评论/搜索限流（上传不限流） |
 | `RATE_LIMIT_STORE` | `memory` | 多实例部署切 `redis` |
 | `RATE_LIMIT_TRUST_FORWARDED_FOR` | `false` | 部署在 Nginx 之后设为 `true` |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | — | 仅 `RATE_LIMIT_STORE=redis` 时需要 |
@@ -199,11 +199,11 @@ VITE_API_TARGET=http://127.0.0.1:8082 pnpm dev
 
 ```bash
 # 后端测试（单元 + 迁移校验 + Mapper SQL 冒烟 + 权限/状态机/限流/AI Provider + OpenAPI 契约覆盖）
-# 2026-12-31 全量运行：673 个用例全过
+# 2026-12-31 全量运行：690 个用例全过（测试数字以本节为准，其他文档不再重复）
 cd backend && mvn -B test
 
 # 前端测试（单元 + 组件 + 文案守卫）
-# 2026-12-31 全量运行：74 个 spec 文件、403 个用例全过
+# 2026-12-31 全量运行：76 个 spec 文件、413 个用例全过
 cd frontend && pnpm test
 
 # 前端类型检查 + 构建
@@ -213,8 +213,8 @@ cd frontend && pnpm build
 接口审计脚本（需后端已启动；注册限流 5 次/小时/IP，重复跑请设 `RATE_LIMIT_ENABLED=false`）：
 
 ```bash
-node tools/e2e/api-e2e.mjs            # 正向旅程 11 步
-node tools/e2e/permissions-audit.mjs  # 越权与边界 13 步
+node tools/e2e/api-e2e.mjs            # 正向旅程 12 步
+node tools/e2e/permissions-audit.mjs  # 越权与边界 16 步
 node tools/e2e/feature-audit.mjs      # 内容协作 9 步
 node tools/e2e/realtime-check.mjs     # STOMP 实时推送
 ```
@@ -258,7 +258,7 @@ cd frontend && pnpm test
 3. 是否 `403 Invalid CORS request`：说明访问地址（`localhost` / `127.0.0.1` / 自定义端口）不在
    `CORS_ALLOWED_ORIGINS` 内。开发默认已放行 `localhost:*` 与 `127.0.0.1:*`，自定义域名需显式配置。
 
-**注册/发帖提示「操作过于频繁」**：限流生效中。注册 5 次/小时/IP、登录失败 10 次/小时/IP；
+**注册/发帖提示「操作过于频繁」**：限流生效中。注册 5 次/小时/IP、登录失败每分钟 10 次（IP + 账号双维度）；
 本地联调可临时设 `RATE_LIMIT_ENABLED=false`。图片/视频上传**不再限流**（只受单文件大小与单次 ≤9 个限制）。
 
 **深度思考开关没反应**：到平台后台检查该模型的「思考参数下发方式」。
@@ -291,10 +291,11 @@ MySocialChannel2/
 │   ├── src/main/java/com/isles/{common,config,auth,user,channel,post,comment,interaction,agent,platform,apps,
 │   │                              feed,search,notification,media,manage,analytics,dm,social,ai,admin,realtime}
 │   └── src/main/resources/
-│       ├── db/migration/     # Flyway V1–V25
+│       ├── db/migration/     # Flyway V1–V26
 │       └── openapi/          # OpenAPI 契约（isles-api.yaml）
 ├── frontend/                 # Vue 3 + TypeScript + Vite 前端
-│   └── src/{api,components,composables,layouts,pages,router,stores,styles,types,utils}
+│   └── src/{api,components,composables,constants,i18n,layouts,pages,router,stores,styles,test,types,utils}
+├── design-system/            # 设计令牌与组件规范
 ├── deploy/                   # Docker Compose + Nginx + 环境模板
 └── tools/                    # e2e 冒烟、浏览器级检查、mock-openai 联调服务
 ```
@@ -311,7 +312,7 @@ MySocialChannel2/
 | [架构设计](docs/02-架构设计.md) | 系统架构、技术选型、模块划分 |
 | [需求规格](docs/03-需求规格.md) | 功能需求、权限矩阵、验收标准 |
 | [API 设计](docs/05-API设计.md) | 全量接口契约；机器可读：`backend/src/main/resources/openapi/isles-api.yaml` |
-| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与迁移变更（V1–V25） |
+| [数据库设计](docs/06-数据库设计.md) | 表结构、索引与迁移变更（V1–V26） |
 | [安全与合规](docs/07-安全与合规.md) | 认证、授权、限流、上传、隐私与 AI 内容规则 |
 | [测试策略](docs/08-测试策略.md) | 分层测试、必测场景与落地情况 |
 | [部署与运维](docs/09-部署与运维.md) | Docker Compose / Nginx / 备份 |

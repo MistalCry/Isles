@@ -13,7 +13,7 @@
 | 语言 / 运行时 | Java 17（`JAVA_HOME` 指向 JDK 17） |
 | 框架 | Spring Boot 4.1.2（Web / Security / Validation / WebSocket / Actuator） |
 | 数据访问 | MyBatis-Plus 3.5.18（`mybatis-plus-spring-boot4-starter`）+ MySQL 8 |
-| 迁移 | Flyway，`db/migration/` 下 V1–V25，启动时自动执行 |
+| 迁移 | Flyway，`db/migration/` 下 V1–V26，启动时自动执行 |
 | 认证 | Spring Security + Nimbus JWT（HS256，access token + HttpOnly refresh cookie 轮换撤销） |
 | 富文本净化 | Jsoup 服务端白名单 |
 | 实时 | STOMP over WebSocket（私信 / 通知 / 语音房信令） |
@@ -39,7 +39,7 @@
 
 ```powershell
 # 工作目录：backend/
-mvn -B test                    # 全量测试（2026-12-31：673 个用例全过）
+mvn -B test                    # 全量测试（数字见根 README「测试与质量」）
 mvn -B -DskipTests package     # 打包 target/isles-backend-0.1.0-SNAPSHOT.jar
 mvn spring-boot:run            # 本地运行（默认端口 8080，Flyway 自动迁移）
 ```

@@ -22,7 +22,7 @@ pnpm install       # Node >= 20.19
 pnpm dev           # 开发服务器 http://127.0.0.1:5173，代理 /api、/uploads、/ws 到后端 8080
 pnpm build         # vue-tsc 类型检查 + 生产构建
 pnpm type-check    # 仅类型检查
-pnpm test          # Vitest（2026-12-31：74 个 spec 文件、403 个用例全过）
+pnpm test          # Vitest（数字见根 README「测试与质量」）
 pnpm lint          # ESLint
 ```
 

@@ -4,6 +4,8 @@
 
 ## 前置
 
+> 本机实际部署走 WSL 路线（`configure-wsl.sh` / `keep-alive.ps1` / `watch-wsl.ps1`，发行版内跑 SearXNG，`isles.bat public` 自动拉起）；下文 Docker 路线为备选，两条路线监听地址与后端配置一致。
+
 - Docker Desktop（Windows）。装完启动一次，确保托盘图标是运行状态。
 - 首次启动后确认：`docker version` 能输出版本号。
 
