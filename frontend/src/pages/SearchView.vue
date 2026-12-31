@@ -72,11 +72,15 @@ const postList = useCursorList<Post>((cursor) =>
   }),
 )
 
-const tabs: Array<{ key: SearchTab; label: string }> = [
-  { key: 'all', label: t('search.sortAll') },
-  { key: 'channel', label: t('common.channel') },
-  { key: 'post', label: t('channel.page.posts') },
-]
+const tabs = computed<Array<{ key: SearchTab; label: string }>>(() => {
+  const all: Array<{ key: SearchTab; label: string }> = [
+    { key: 'all', label: t('search.sortAll') },
+    { key: 'channel', label: t('common.channel') },
+    { key: 'post', label: t('channel.page.posts') },
+  ]
+  // 频道内搜索只搜帖子，不展示频道 tab。
+  return scope.value === 'channel' ? all.filter((tab) => tab.key !== 'channel') : all
+})
 
 const channelTotal = computed(() => channelList.total.value ?? allResult.value?.channelTotal ?? null)
 const postTotal = computed(() => postList.total.value ?? allResult.value?.postTotal ?? null)
@@ -212,6 +216,13 @@ watch(
     }
   },
 )
+
+// 深链带 type=channel 进入频道内搜索时回退到综合（只搜帖子）。
+watch(scope, (value) => {
+  if (value === 'channel' && activeTab.value === 'channel') {
+    activeTab.value = 'all'
+  }
+}, { immediate: true })
 
 function handleSubmit(query: string): void {
   if (keyword.value === query) {

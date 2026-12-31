@@ -217,7 +217,8 @@ public class SearchService {
     public PageResult<PostResponse> channelSearch(String channelId, String q, String boardId, String sort,
                                                   String cursor, Integer limit, String viewerId) {
         accessService.requireVisibleChannel(channelId, viewerId);
-        if (boardId != null && !boardId.isBlank()) {
+        String boardFilter = boardId == null || boardId.isBlank() ? null : boardId;
+        if (boardFilter != null) {
             Board board = boardMapper.selectById(boardId);
             if (board == null || board.getDeletedAt() != null || !channelId.equals(board.getChannelId())) {
                 throw new AppException(ErrorCode.BOARD_NOT_FOUND);
@@ -229,9 +230,9 @@ public class SearchService {
         int offset = CursorUtils.parseOffsetCursor(cursor);
         String sortValue = sort == null || sort.isBlank() ? SORT_RELEVANCE : sort;
         List<Post> rows = switch (sortValue) {
-            case SORT_RELEVANCE -> postMapper.searchInChannelByRelevance(channelId, boardId, pattern, offset,
+            case SORT_RELEVANCE -> postMapper.searchInChannelByRelevance(channelId, boardFilter, pattern, offset,
                     pageSize + 1);
-            case SORT_LATEST -> postMapper.searchInChannelLatest(channelId, boardId, pattern, offset, pageSize + 1);
+            case SORT_LATEST -> postMapper.searchInChannelLatest(channelId, boardFilter, pattern, offset, pageSize + 1);
             default -> throw new AppException(ErrorCode.VALIDATION_ERROR,
                     "频道内搜索排序取值必须为 relevance 或 latest");
         };
@@ -239,7 +240,8 @@ public class SearchService {
         List<Post> page = hasMore ? rows.subList(0, pageSize) : rows;
         String nextCursor = hasMore ? CursorUtils.formatOffsetCursor(offset + pageSize) : null;
         recordSearch(keyword, viewerId, SearchLog.Scope.CHANNEL, channelId, page.size());
-        return new PageResult<>(postService.toResponses(page, viewerId), nextCursor);
+        long total = postMapper.countSearchInChannel(channelId, boardFilter, pattern);
+        return new PageResult<>(postService.toResponses(page, viewerId), nextCursor, total);
     }
 
     /**

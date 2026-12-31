@@ -1,6 +1,8 @@
 package com.isles.search.controller;
 
 import com.isles.common.pagination.PageResult;
+import com.isles.common.ratelimit.RateLimit;
+import com.isles.common.ratelimit.RateLimitPolicy;
 import com.isles.common.security.CurrentUserProvider;
 import com.isles.post.dto.PostResponse;
 import com.isles.search.service.SearchService;
@@ -22,6 +24,7 @@ public class ChannelSearchController {
     private final SearchService searchService;
     private final CurrentUserProvider currentUserProvider;
 
+    @RateLimit(RateLimitPolicy.SEARCH)
     @GetMapping("/{id}/search")
     public PageResult<PostResponse> channelSearch(@PathVariable String id,
                                                   @RequestParam(required = false) String q,

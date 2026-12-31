@@ -14,11 +14,11 @@ vi.mock('vue-router', async importOriginal => ({
 it('切换频道时同一关键词重新查询，旧响应不能覆盖频道名和计数', async () => {
   let stale!: (value: unknown) => void
   const old = new Promise(resolve => { stale = resolve })
-  const result = (count: number) => ({ channels: [{ id: 'ch', name: 'AI', postCount: count }], posts: [] })
+  const result = (count: number) => ({ channels: [], posts: [{ id: 'p1', title: 'AI', likeCount: count }], channelTotal: 0, postTotal: 1 })
   api.getChannel.mockReturnValueOnce(old.then(() => ({ name: 'Old channel' }))).mockResolvedValue({ name: 'New channel' })
   api.searchAll.mockReturnValueOnce(old.then(() => result(0))).mockResolvedValue(result(7))
   const view = shallowMount(SearchView, {
-    global: { stubs: { ChannelCard: { props: ['channel'], template: '<div>posts={{channel.postCount}}</div>' } } },
+    global: { stubs: { PostCard: { props: ['post'], template: '<div>posts={{post.likeCount}}</div>' } } },
   })
   query.channelId = 'b'
   await flushPromises()

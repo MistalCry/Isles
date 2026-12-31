@@ -45,6 +45,7 @@ class SearchServiceTest {
     private SearchHistoryMapper searchHistoryMapper;
     private SearchLogMapper searchLogMapper;
     private PostService postService;
+    private ChannelAccessService accessService;
     private SearchService searchService;
 
     @BeforeEach
@@ -57,9 +58,10 @@ class SearchServiceTest {
         searchHistoryMapper = mock(SearchHistoryMapper.class);
         searchLogMapper = mock(SearchLogMapper.class);
         postService = mock(PostService.class);
+        accessService = mock(ChannelAccessService.class);
         searchService = new SearchService(channelMapper, postMapper, postMediaMapper, userMapper, boardMapper,
                 searchHistoryMapper, searchLogMapper, mock(SearchHotwordService.class),
-                mock(ChannelAccessService.class), postService);
+                accessService, postService);
         when(channelMapper.selectPublicVisibleIds()).thenReturn(List.of("ch-1"));
     }
 
@@ -230,6 +232,40 @@ class SearchServiceTest {
         assertThat(item.followUpReferences()).extracting(com.isles.post.dto.PostReferenceResponse::id)
                 .containsExactly("f1");
         verify(postService).referenceBundleFor(List.of("p1"), "u-2");
+    }
+
+    @Test
+    void should_search_only_within_channel_and_return_total() {
+        Post post = post("p1", null);
+        when(postMapper.searchInChannelByRelevance("ch-1", null, "%camping%", 0, 11))
+                .thenReturn(List.of(post));
+        when(postMapper.countSearchInChannel("ch-1", null, "%camping%")).thenReturn(9L);
+        when(postService.toResponses(List.of(post), "u-2")).thenReturn(List.of());
+
+        var page = searchService.channelSearch("ch-1", "camping", " ", null, null, 10, "u-2");
+
+        verify(accessService).requireVisibleChannel("ch-1", "u-2");
+        assertThat(page.total()).isEqualTo(9L);
+        assertThat(page.nextCursor()).isNull();
+    }
+
+    @Test
+    void should_reject_channel_search_when_channel_not_visible() {
+        when(accessService.requireVisibleChannel("ch-private", null))
+                .thenThrow(new com.isles.common.error.AppException(
+                        com.isles.common.error.ErrorCode.CHANNEL_NOT_FOUND));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> searchService.channelSearch("ch-private", "camping", null, null, null, 10, null))
+                .isInstanceOf(com.isles.common.error.AppException.class);
+        verify(postMapper, never()).searchInChannelByRelevance(any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void should_reject_unknown_sort_in_channel_search() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> searchService.channelSearch("ch-1", "camping", null, "members", null, 10, null))
+                .isInstanceOf(com.isles.common.error.AppException.class);
     }
 
     private Post post(String id, String coverUrl) {
