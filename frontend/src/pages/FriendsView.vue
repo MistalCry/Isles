@@ -249,7 +249,12 @@ onMounted(() => {
       v-else-if="currentList.length === 0"
       :title="activeTab === 'friends' ? t('friends.emptyFriends') : activeTab === 'blocked' ? t('friends.emptyBlocked') : t('friends.emptyRequests')"
       :description="t('friends.emptyHint')"
-    />
+    >
+      <!-- 空列表时不显示搜索/排序工具栏（无可筛内容），改为给下一步入口 -->
+      <template v-if="activeTab === 'friends'" #action>
+        <el-button type="primary" @click="router.push('/search')">{{ t('myChannels.discover') }}</el-button>
+      </template>
+    </EmptyState>
 
     <div v-else class="friends-list">
       <article
