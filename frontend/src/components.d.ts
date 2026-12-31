@@ -73,6 +73,7 @@ declare module 'vue' {
     ErrorState: typeof import('./components/ErrorState.vue')['default']
     HighlightText: typeof import('./components/HighlightText.vue')['default']
     ImageCropUpload: typeof import('./components/media/ImageCropUpload.vue')['default']
+    LanguageSwitcher: typeof import('./components/LanguageSwitcher.vue')['default']
     ListFooter: typeof import('./components/ListFooter.vue')['default']
     LoadingState: typeof import('./components/LoadingState.vue')['default']
     ManageSidebar: typeof import('./components/manage/ManageSidebar.vue')['default']
