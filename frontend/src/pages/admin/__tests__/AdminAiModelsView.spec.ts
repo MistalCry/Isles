@@ -159,6 +159,8 @@ describe('AdminAiModelsView 列表筛选与脏标记', () => {
     const statusSelect = wrapper
       .findAllComponents({ name: 'ElSelectStub' })
       .find((item) => item.text().includes('全部状态'))!
+    // 默认值是 'all' 而非空字符串，否则 EP 下拉会显示无标签的「请选择」
+    expect(statusSelect.props('modelValue')).toBe('all')
     statusSelect.vm.$emit('update:modelValue', 'enabled')
     await flushPromises()
     expect(wrapper.findAll('.model-card')).toHaveLength(0)

@@ -182,6 +182,15 @@ async function mountView() {
           props: ['label', 'value'],
           template: '<span class="el-option-stub" :data-value="String(value ?? \'\')"><slot>{{ label }}</slot></span>',
         },
+        // 真 el-dropdown 在 jsdom + teleport 桩下会递归更新爆栈；桩直接渲染菜单项为按钮
+        'el-dropdown': {
+          template: '<div class="el-dropdown-stub"><slot /><slot name="dropdown" /></div>',
+        },
+        'el-dropdown-menu': { template: '<div class="el-dropdown-menu-stub"><slot /></div>' },
+        'el-dropdown-item': {
+          props: ['divided', 'disabled'],
+          template: '<button type="button" class="el-dropdown-item-stub"><slot /></button>',
+        },
       },
     },
   })
@@ -254,6 +263,27 @@ beforeEach(() => {
   mocks.updateAdminAgent.mockResolvedValue(AGENT)
 })
 
+
+/** 行内次要操作（事件跟进/日志/删除）收在溢出菜单里：先点「更多」再点菜单项（菜单传送到 body） */
+async function clickRowAction(wrapper: Awaited<ReturnType<typeof mountView>>, label: string) {
+  const direct = wrapper.findAll('button').find((b) => b.text().trim() === label)
+  if (direct) {
+    await direct.trigger('click')
+    return
+  }
+  const more = wrapper.findAll('button').find((b) => b.attributes('aria-label') === '更多')
+  expect(more, '溢出菜单按钮').toBeTruthy()
+  await more!.trigger('click')
+  await flushPromises()
+  const item = [
+    ...wrapper.element.querySelectorAll('.el-dropdown-menu__item'),
+    ...document.querySelectorAll('.el-dropdown-menu__item'),
+  ].find((el) => el.textContent?.trim() === label)
+  expect(item, `菜单项 ${label}`).toBeTruthy()
+  ;(item as HTMLElement).click()
+  await flushPromises()
+}
+
 describe('AdminAgentsView', () => {
   it('列表渲染昵称、兴趣摘要、今日产出与失败率', async () => {
     const wrapper = await mountView()
@@ -295,7 +325,7 @@ describe('AdminAgentsView', () => {
       size: 20,
     })
     const wrapper = await mountView()
-    await wrapper.findAll('button').find((b) => b.text().trim() === '日志')!.trigger('click')
+    await clickRowAction(wrapper, '日志')
     await flushPromises()
     expect(wrapper.text()).toContain('已跳过')
     expect(wrapper.text()).toContain('总开关已关闭')
@@ -404,7 +434,7 @@ describe('AdminAgentsView', () => {
       size: 20,
     })
     const wrapper = await mountView()
-    await wrapper.findAll('button').find((b) => b.text().trim() === '日志')!.trigger('click')
+    await clickRowAction(wrapper, '日志')
     await flushPromises()
     const text = wrapper.text()
     expect(text).toContain('联网搜索')
@@ -588,7 +618,7 @@ describe('AdminAgentsView', () => {
     // 行内标识仍是 userId 后 6 位（没被替换成别的东西）
     expect(wrapper.text()).toContain('…000001')
 
-    await wrapper.findAll('button').find((b) => b.text().trim() === '日志')!.trigger('click')
+    await clickRowAction(wrapper, '日志')
     await flushPromises()
     expect(mocks.listAdminAgentRuns).toHaveBeenCalledWith(AGENT.userId, { page: 1, size: 30 })
   })
@@ -643,8 +673,7 @@ describe('AdminAgentsView', () => {
 
   it('打开日志抽屉后展示运行状态、token 与计划 JSON', async () => {
     const wrapper = await mountView()
-    const logBtn = wrapper.findAll('button').find((b) => b.text().trim() === '日志')
-    await logBtn!.trigger('click')
+    await clickRowAction(wrapper, '日志')
     await flushPromises()
     expect(mocks.listAdminAgentRuns).toHaveBeenCalledWith(AGENT.userId, { page: 1, size: 30 })
     const text = wrapper.text()
@@ -685,9 +714,7 @@ describe('AdminAgentsView', () => {
     mocks.listAdminAgentFollowUps.mockResolvedValue({ items: [FOLLOW_TASK], nextCursor: null })
     const wrapper = await mountView()
 
-    const followBtn = wrapper.findAll('button').find((b) => b.text().trim() === '事件跟进')
-    expect(followBtn).toBeTruthy()
-    await followBtn!.trigger('click')
+    await clickRowAction(wrapper, '事件跟进')
     await flushPromises()
 
     expect(mocks.listAdminAgentFollowUps).toHaveBeenCalledWith(AGENT.userId)
@@ -723,7 +750,7 @@ describe('AdminAgentsView', () => {
       .mockResolvedValueOnce({ items: [], nextCursor: null })
     const wrapper = await mountView()
 
-    await wrapper.findAll('button').find((b) => b.text().trim() === '事件跟进')!.trigger('click')
+    await clickRowAction(wrapper, '事件跟进')
     await flushPromises()
     expect(wrapper.text()).toContain('follow boom')
 

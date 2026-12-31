@@ -2,7 +2,7 @@
 import { useI18n } from 'vue-i18n'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
+import { Delete, MoreFilled, Plus, Refresh, Search, VideoPlay } from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import ImageCropUpload from '@/components/media/ImageCropUpload.vue'
@@ -819,7 +819,7 @@ onMounted(() => {
     <template v-else>
       <div class="admin-table-scroll">
         <el-table :data="data.items" class="admin-table" row-key="id">
-          <el-table-column :label="t('admin.agents.columnAgent')" min-width="200">
+          <el-table-column :label="t('admin.agents.columnAgent')" min-width="170">
             <template #default="{ row }">
               <div class="agent-cell">
                 <UserAvatar :src="row.avatarUrl" :name="row.displayName" :size="34" />
@@ -830,7 +830,7 @@ onMounted(() => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.agents.columnProfile')" min-width="220">
+          <el-table-column :label="t('admin.agents.columnProfile')" min-width="180">
             <template #default="{ row }">
               <p class="agent-profile-summary">{{ interestSummary(row as AgentUser) }}</p>
               <p class="cell-sub">
@@ -845,7 +845,7 @@ onMounted(() => {
               <p class="cell-sub">{{ activeHoursSummary(row as AgentUser) }}</p>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.agents.columnModel')" width="150">
+          <el-table-column :label="t('admin.agents.columnModel')" width="120">
             <template #default="{ row }">
               <span
                 class="agent-model"
@@ -855,20 +855,20 @@ onMounted(() => {
               >
             </template>
           </el-table-column>
-          <el-table-column :label="t('common.status')" width="100">
+          <el-table-column :label="t('common.status')" width="84">
             <template #default="{ row }">
               <el-tag size="small" :type="statusTagType(row.status)" effect="plain">{{
                 statusLabel(row.status)
               }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.agents.columnToday')" width="120">
+          <el-table-column :label="t('admin.agents.columnToday')" width="100">
             <template #default="{ row }">
               <p>{{ t('admin.agents.todayPosts', { n: row.todayPosts }) }}</p>
               <p class="cell-sub">{{ t('admin.agents.todayComments', { n: row.todayComments }) }}</p>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.agents.columnLastRun')" width="140">
+          <el-table-column :label="t('admin.agents.columnLastRun')" width="120">
             <template #default="{ row }">
               <span v-if="row.lastRunAt">{{ formatRelativeTime(row.lastRunAt) }}</span>
               <span v-else class="cell-sub">{{ t('admin.agents.neverRun') }}</span>
@@ -879,7 +879,7 @@ onMounted(() => {
               </p>
             </template>
           </el-table-column>
-          <el-table-column :label="t('admin.agents.columnFailure')" width="100">
+          <el-table-column :label="t('admin.agents.columnFailure')" width="88">
             <template #default="{ row }">
               <span :class="{ 'agent-failure--high': row.failureRate >= 0.3 }">{{
                 failureText(row as AgentUser)
@@ -887,12 +887,8 @@ onMounted(() => {
               <p class="cell-sub">{{ t('admin.agents.runsCount', { n: row.runCount }) }}</p>
             </template>
           </el-table-column>
-          <el-table-column :label="t('common.actions')" width="320" align="right" fixed="right">
+          <el-table-column :label="t('common.actions')" width="214" align="right" fixed="right">
             <template #default="{ row }">
-              <el-button text size="small" @click="openFollowUps(row as AgentUser)">{{
-                t('admin.agents.followUps')
-              }}</el-button>
-              <el-button text size="small" @click="openRuns(row as AgentUser)">{{ t('admin.agents.logs') }}</el-button>
               <el-button v-if="canManage" text size="small" @click="openEdit(row as AgentUser)">{{
                 t('common.edit')
               }}</el-button>
@@ -913,16 +909,28 @@ onMounted(() => {
                 @click="runNow(row as AgentUser)"
                 >{{ runningId === row.userId ? t('admin.agents.running') : t('admin.agents.runNow') }}</el-button
               >
-              <el-button
-                v-if="canManage"
-                text
-                size="small"
-                type="danger"
-                :icon="Delete"
-                @click="removeAgent(row as AgentUser)"
-              >
-                {{ t('common.delete') }}
-              </el-button>
+              <!-- 次要/危险操作收进溢出菜单，操作列不再挤占今日产出等数据列 -->
+              <el-dropdown trigger="click">
+                <el-button text size="small" :icon="MoreFilled" :aria-label="t('common.more')" />
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item @click="openFollowUps(row as AgentUser)">{{
+                      t('admin.agents.followUps')
+                    }}</el-dropdown-item>
+                    <el-dropdown-item @click="openRuns(row as AgentUser)">{{
+                      t('admin.agents.logs')
+                    }}</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canManage"
+                      divided
+                      class="agent-action-danger"
+                      @click="removeAgent(row as AgentUser)"
+                    >
+                      <el-icon><Delete /></el-icon>{{ t('common.delete') }}
+                    </el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </template>
           </el-table-column>
         </el-table>
@@ -1798,5 +1806,9 @@ onMounted(() => {
   height: 6px;
   background: var(--isles-accent, #d9682f);
   border-radius: 50%;
+}
+/* 下拉菜单传送到 body，scoped 样式够不到，用 :global 只染危险项 */
+:global(.el-dropdown-menu__item.agent-action-danger) {
+  color: var(--isles-danger);
 }
 </style>

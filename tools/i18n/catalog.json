@@ -5471,6 +5471,10 @@
     "活跃用户",
     "Active users"
   ],
+  "admin.trend.activeUsersTotal": [
+    "活跃用户（人次）",
+    "Active user-days"
+  ],
   "admin.trend.newUsers": [
     "新增用户",
     "New users"

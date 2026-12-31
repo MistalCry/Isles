@@ -1654,6 +1654,7 @@ admin: {
     title: "Activity trend",
     subtitle: "Recent sign-ups and activity",
     activeUsers: "Active users",
+    activeUsersTotal: "Active user-days",
     newUsers: "New users",
     newPosts: "New posts",
     newComments: "New comments",

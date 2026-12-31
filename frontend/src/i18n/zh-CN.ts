@@ -1654,6 +1654,7 @@ admin: {
     title: "活跃趋势",
     subtitle: "最近的新增与活跃情况",
     activeUsers: "活跃用户",
+    activeUsersTotal: "活跃用户（人次）",
     newUsers: "新增用户",
     newPosts: "新增帖子",
     newComments: "新增评论",

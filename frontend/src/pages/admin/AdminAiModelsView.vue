@@ -28,7 +28,7 @@ const loading = ref(false)
 const error = ref<string | null>(null)
 /** 列表筛选：关键词（展示名 / 模型 ID / 服务地址）+ 启用状态 */
 const searchKeyword = ref('')
-const statusFilter = ref<'' | 'enabled' | 'disabled'>('')
+const statusFilter = ref<'all' | 'enabled' | 'disabled'>('all')
 
 const filteredModels = computed(() => {
   const keyword = searchKeyword.value.trim().toLowerCase()
@@ -42,7 +42,7 @@ const filteredModels = computed(() => {
 
 function resetFilters(): void {
   searchKeyword.value = ''
-  statusFilter.value = ''
+  statusFilter.value = 'all'
 }
 
 const dialogVisible = ref(false)
@@ -311,8 +311,13 @@ onMounted(load)
           :prefix-icon="Search"
           :placeholder="t('admin.aiModels.searchPlaceholder')"
         />
-        <el-select v-model="statusFilter" class="model-toolbar__status">
-          <el-option :label="t('common.allStatus')" value="" />
+        <el-select
+          v-model="statusFilter"
+          class="model-toolbar__status"
+          :aria-label="t('common.status')"
+          :placeholder="t('common.allStatus')"
+        >
+          <el-option :label="t('common.allStatus')" value="all" />
           <el-option :label="t('admin.models.enabled')" value="enabled" />
           <el-option :label="t('admin.aiModels.disabled')" value="disabled" />
         </el-select>
