@@ -724,6 +724,7 @@ function pinnedTitle(post: Post): string {
         <SearchPanel
           scope="channel"
           :channel-id="channelId"
+          :channel-name="channel?.name ?? ''"
           :navigate-on-submit="false"
           @submit="handleChannelSearch"
         />

@@ -42,6 +42,7 @@ class AdminModerationServiceTest {
         row.setTargetType("POST");
         row.setChannelId("ch-1");
         row.setAuthorId("user-1");
+        row.setAuthorName("小岛民");
         row.setStatus(status);
         return row;
     }
@@ -90,6 +91,23 @@ class AdminModerationServiceTest {
 
         assertThat(response.status()).isEqualTo("HIDDEN");
         verify(contentMapper).updateModerationReason("post-1", "仍有违规");
+    }
+
+    @Test
+    void list_posts_and_reviews_carry_author_name() {
+        when(contentMapper.countPosts(any(), any(), any(), any())).thenReturn(1L);
+        when(contentMapper.selectPosts(any(), any(), any(), any(), eq(20), eq(0)))
+                .thenReturn(java.util.List.of(row("PUBLISHED")));
+        assertThat(service.listPosts(null, null, null, null, 1, 20).items().get(0).authorName())
+                .isEqualTo("小岛民");
+
+        AdminContentRow reviewRow = row("PENDING");
+        reviewRow.setReviewId("review-1");
+        when(contentMapper.countPostReviews("PENDING")).thenReturn(1L);
+        when(contentMapper.selectPostReviews("PENDING", 20, 0))
+                .thenReturn(java.util.List.of(reviewRow));
+        assertThat(service.listPostReviews(null, 1, 20).items().get(0).authorName())
+                .isEqualTo("小岛民");
     }
 
     @Test

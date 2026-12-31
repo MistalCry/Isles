@@ -431,4 +431,12 @@ describe('PostDetailView 编辑与引用', () => {
     expect(followUpGroup.findAll('.post-ref--follow-up')).toHaveLength(3)
     expect(followUpGroup.text()).toContain('第三次后续进展')
   })
+
+  it('作者看下架帖时评论区显示下架状态而非加载失败', async () => {
+    api.getPost.mockResolvedValue(makePost({ status: 'HIDDEN' } as Partial<Post>))
+    const wrapper = await mountDetail()
+    expect(wrapper.find('.post-detail__hidden-comments').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('加载失败')
+    expect(wrapper.findComponent({ name: 'CommentSection' }).exists()).toBe(false)
+  })
 })

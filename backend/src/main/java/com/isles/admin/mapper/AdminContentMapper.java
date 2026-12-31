@@ -18,9 +18,10 @@ public interface AdminContentMapper {
 
     @Select("""
             <script>
-            SELECT p.id, 'POST' AS targetType, p.channel_id AS channelId, p.author_id AS authorId,
+            SELECT p.id, 'POST' AS targetType, p.channel_id AS channelId, p.author_id AS authorId, COALESCE(NULLIF(u.nickname, ''), u.username) AS authorName,
                    p.title, LEFT(p.content, 200) AS contentPreview, p.status, p.created_at AS createdAt
             FROM posts p
+            LEFT JOIN users u ON u.id = p.author_id
             WHERE p.deleted_at IS NULL
             <if test="pattern != null">AND (p.title LIKE #{pattern} OR p.content LIKE #{pattern})</if>
             <if test="channelId != null">AND p.channel_id = #{channelId}</if>
@@ -54,10 +55,11 @@ public interface AdminContentMapper {
 
     @Select("""
             <script>
-            SELECT c.id, 'COMMENT' AS targetType, p.channel_id AS channelId, c.author_id AS authorId,
+            SELECT c.id, 'COMMENT' AS targetType, p.channel_id AS channelId, c.author_id AS authorId, COALESCE(NULLIF(u.nickname, ''), u.username) AS authorName,
                    NULL AS title, LEFT(c.content, 200) AS contentPreview, c.status, c.created_at AS createdAt
             FROM comments c
             JOIN posts p ON p.id = c.post_id
+            LEFT JOIN users u ON u.id = c.author_id
             WHERE c.deleted_at IS NULL
             <if test="pattern != null">AND c.content LIKE #{pattern}</if>
             <if test="channelId != null">AND p.channel_id = #{channelId}</if>
@@ -124,11 +126,12 @@ public interface AdminContentMapper {
     @Select("""
             <script>
             SELECT r.id AS reviewId, p.id, 'POST' AS targetType, p.channel_id AS channelId,
-                   p.author_id AS authorId, p.title, LEFT(p.content, 200) AS contentPreview,
+                   p.author_id AS authorId, COALESCE(NULLIF(u.nickname, ''), u.username) AS authorName, p.title, LEFT(p.content, 200) AS contentPreview,
                    p.moderation_reason AS moderationReason, r.status, p.created_at AS createdAt,
                    r.requested_at AS requestedAt
             FROM post_review_requests r
             JOIN posts p ON p.id = r.post_id
+            LEFT JOIN users u ON u.id = p.author_id
             WHERE p.deleted_at IS NULL
             <if test="status != null">AND r.status = #{status}</if>
             ORDER BY r.requested_at ASC, r.id ASC
@@ -163,16 +166,17 @@ public interface AdminContentMapper {
     int updateCommentStatus(@Param("id") String id, @Param("status") String status);
 
     @Select("""
-            SELECT p.id, 'POST' AS targetType, p.channel_id AS channelId, p.author_id AS authorId,
+            SELECT p.id, 'POST' AS targetType, p.channel_id AS channelId, p.author_id AS authorId, COALESCE(NULLIF(u.nickname, ''), u.username) AS authorName,
                    p.title, LEFT(p.content, 200) AS contentPreview, p.status, p.created_at AS createdAt
-            FROM posts p WHERE p.id = #{id} AND p.deleted_at IS NULL
+            FROM posts p LEFT JOIN users u ON u.id = p.author_id WHERE p.id = #{id} AND p.deleted_at IS NULL
             """)
     AdminContentRow selectPost(@Param("id") String id);
 
     @Select("""
-            SELECT c.id, 'COMMENT' AS targetType, p.channel_id AS channelId, c.author_id AS authorId,
+            SELECT c.id, 'COMMENT' AS targetType, p.channel_id AS channelId, c.author_id AS authorId, COALESCE(NULLIF(u.nickname, ''), u.username) AS authorName,
                    NULL AS title, LEFT(c.content, 200) AS contentPreview, c.status, c.created_at AS createdAt
             FROM comments c JOIN posts p ON p.id = c.post_id
+            LEFT JOIN users u ON u.id = c.author_id
             WHERE c.id = #{id} AND c.deleted_at IS NULL
             """)
     AdminContentRow selectComment(@Param("id") String id);

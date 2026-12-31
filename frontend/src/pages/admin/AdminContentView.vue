@@ -268,8 +268,11 @@ onMounted(load)
             <p class="cell-sub line-clamp-2">{{ row.contentPreview }}</p>
           </template>
         </el-table-column>
-        <el-table-column :label="t('admin.content.author')" width="150">
-          <template #default="{ row }">{{ row.authorId || '—' }}</template>
+        <el-table-column :label="t('admin.content.author')" width="170">
+          <template #default="{ row }">
+            <p class="content-title" :title="row.authorId || undefined">{{ row.authorName || row.authorId || '—' }}</p>
+            <p v-if="row.authorName && row.authorId" class="cell-sub author-id">{{ row.authorId }}</p>
+          </template>
         </el-table-column>
         <el-table-column :label="t('common.status')" width="110">
           <template #default="{ row }">
@@ -339,8 +342,11 @@ onMounted(load)
                 </p>
               </template>
             </el-table-column>
-            <el-table-column :label="t('admin.content.author')" width="150">
-              <template #default="{ row }">{{ row.authorId || '—' }}</template>
+            <el-table-column :label="t('admin.content.author')" width="170">
+              <template #default="{ row }">
+                <p class="content-title" :title="row.authorId || undefined">{{ row.authorName || row.authorId || '—' }}</p>
+                <p v-if="row.authorName && row.authorId" class="cell-sub author-id">{{ row.authorId }}</p>
+              </template>
             </el-table-column>
             <el-table-column :label="tx('admin.content.reviewRequestedAt', 'Requested at')" width="170">
               <template #default="{ row }">{{ formatDateTime(row.requestedAt) }}</template>
@@ -485,6 +491,11 @@ onMounted(load)
 .cell-sub {
   color: var(--isles-text-muted);
   font-size: var(--isles-font-xs);
+}
+
+.author-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
 }
 
 .admin-pager {

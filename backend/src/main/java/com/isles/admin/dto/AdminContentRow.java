@@ -18,6 +18,8 @@ public class AdminContentRow {
     private String targetType;
     private String channelId;
     private String authorId;
+    /** 作者展示名（昵称优先、用户名兜底），后台列表不再只露用户 ID。 */
+    private String authorName;
     private String title;
     private String contentPreview;
     private String status;

@@ -104,4 +104,23 @@ describe('SearchPanel 联想竞态', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain('红石的结果')
   })
+
+  it('频道范围提示显示频道名而非频道 ID，拿不到名称时不露 ID', async () => {
+    const named = mount(SearchPanel, {
+      props: { scope: 'channel', channelId: '01MB092BXDZNWKXA8S9P65DX2S', channelName: '红石频道' },
+      global: { stubs: { UserAvatar: SuggestionListStub } },
+    })
+    await flushPromises()
+    expect(named.text()).toContain('红石频道')
+    expect(named.text()).not.toContain('01MB092BXDZNWKXA8S9P65DX2S')
+    named.unmount()
+
+    const unnamed = mount(SearchPanel, {
+      props: { scope: 'channel', channelId: '01MB092BXDZNWKXA8S9P65DX2S' },
+      global: { stubs: { UserAvatar: SuggestionListStub } },
+    })
+    await flushPromises()
+    expect(unnamed.text()).not.toContain('01MB092BXDZNWKXA8S9P65DX2S')
+    unnamed.unmount()
+  })
 })

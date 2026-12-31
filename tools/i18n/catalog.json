@@ -7962,5 +7962,13 @@
   "admin.content.reviewRejectReasonPlaceholder": [
     "将展示给作者",
     "Shown to the author"
+  ],
+  "search.thisChannel": [
+    "本频道",
+    "this channel"
+  ],
+  "post.detail.hiddenComments": [
+    "帖子下架期间评论不可见。",
+    "Comments are not visible while this post is taken down."
   ]
 }

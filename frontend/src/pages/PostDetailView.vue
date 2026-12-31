@@ -631,7 +631,11 @@ function goBack(): void {
       </article>
 
       <section ref="commentsRef" class="post-detail__comments isles-card">
+        <p v-if="isHiddenOwn" class="post-detail__hidden-comments" role="status">
+          {{ tx('post.detail.hiddenComments', 'Comments are not visible while this post is taken down.') }}
+        </p>
         <CommentSection
+          v-else
           :post-id="post.id"
           :post-author-id="post.author.id"
           :channel-id="post.channelId"
@@ -1272,6 +1276,13 @@ function goBack(): void {
   .detail-action--static {
     margin-left: 0;
   }
+}
+
+.post-detail__hidden-comments {
+  margin: 0;
+  padding: var(--isles-space-4);
+  color: var(--isles-text-muted);
+  text-align: center;
 }
 
 .post-detail__hidden-banner {

@@ -198,6 +198,7 @@ post: {
     editTypeAdmin: "Admin edit",
     hiddenTitle: "This post was taken down",
     hiddenHint: "Edit it and request a second review.",
+    hiddenComments: "Comments are not visible while this post is taken down.",
   },
   editedAtShort: "Edited {time}",
   references: {
@@ -1104,6 +1105,7 @@ search: {
   loadMoreChannels: "Load more channels",
   loadMorePosts: "Load more posts",
   resultCount: "{n} results",
+  thisChannel: "this channel",
 },
 avatar: {
   island: "I",

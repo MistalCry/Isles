@@ -10,18 +10,23 @@ import { useRequestSeq } from '@/composables/useRequestSeq'
 import UserAvatar from './UserAvatar.vue'
 import type { HotKeyword, SearchSuggestion } from '@/types/models'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+function tx(key: string, fallback: string): string {
+  return te(key) ? t(key) : fallback
+}
 
 const props = withDefaults(
   defineProps<{
     scope?: 'global' | 'channel'
     channelId?: string
+    channelName?: string
     initialKeyword?: string
     navigateOnSubmit?: boolean
   }>(),
   {
     scope: 'global',
     channelId: '',
+    channelName: '',
     initialKeyword: '',
     navigateOnSubmit: true,
   },
@@ -138,7 +143,7 @@ async function clearHistory(): Promise<void> {
     </form>
 
     <p v-if="scope === 'channel'" class="search-panel__scope">
-      {{ t('search.scopeChannelHint', { name: channelId }) }}
+      {{ t('search.scopeChannelHint', { name: channelName || tx('search.thisChannel', 'this channel') }) }}
     </p>
 
     <div v-if="keyword.trim()" class="search-panel__suggest">

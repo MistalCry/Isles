@@ -212,6 +212,7 @@ export interface AdminContentItem {
   targetType: string
   channelId?: string | null
   authorId?: string | null
+  authorName?: string | null
   title?: string | null
   contentPreview?: string | null
   status: string
@@ -231,6 +232,7 @@ export interface AdminPostReviewItem {
   postId: string
   channelId?: string | null
   authorId?: string | null
+  authorName?: string | null
   title?: string | null
   contentPreview?: string | null
   moderationReason?: string | null

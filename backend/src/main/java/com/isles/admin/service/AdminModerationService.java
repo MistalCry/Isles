@@ -111,7 +111,7 @@ public class AdminModerationService {
                 (pageNo - 1) * pageSize);
         List<AdminModerationDtos.PostReviewItem> items = rows.stream()
                 .map(row -> new AdminModerationDtos.PostReviewItem(row.getReviewId(), row.getId(),
-                        row.getChannelId(), row.getAuthorId(), row.getTitle(), row.getContentPreview(),
+                        row.getChannelId(), row.getAuthorId(), row.getAuthorName(), row.getTitle(), row.getContentPreview(),
                         row.getModerationReason(), row.getStatus(), ClockTimes.toInstant(row.getRequestedAt())))
                 .toList();
         return new AdminModerationDtos.PostReviewPage(items, total, pageNo, pageSize);
@@ -228,7 +228,7 @@ public class AdminModerationService {
     private List<AdminModerationDtos.ContentItem> toItems(List<AdminContentRow> rows) {
         return rows.stream()
                 .map(row -> new AdminModerationDtos.ContentItem(row.getId(), row.getTargetType(), row.getChannelId(),
-                        row.getAuthorId(), row.getTitle(), row.getContentPreview(), row.getStatus(),
+                        row.getAuthorId(), row.getAuthorName(), row.getTitle(), row.getContentPreview(), row.getStatus(),
                         ClockTimes.toInstant(row.getCreatedAt())))
                 .toList();
     }

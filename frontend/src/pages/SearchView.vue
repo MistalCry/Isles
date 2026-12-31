@@ -18,7 +18,10 @@ import EmptyState from '@/components/EmptyState.vue'
 import ListFooter from '@/components/ListFooter.vue'
 import { useInfiniteScroll } from '@/composables/useInfiniteScroll'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+function tx(key: string, fallback: string): string {
+  return te(key) ? t(key) : fallback
+}
 
 type SearchTab = 'all' | 'channel' | 'post'
 
@@ -292,13 +295,14 @@ watch(
         :initial-keyword="keyword"
         :navigate-on-submit="false"
         :scope="scope"
-        :channel-id="channelId"
+         :channel-id="channelId"
+        :channel-name="channelName"
         @submit="handleSubmit"
       />
     </div>
 
     <p v-if="scope === 'channel'" class="muted search-page__scope-hint">
-      {{ t('search.scopeHint', { name: channelName || channelId }) }}
+      {{ t('search.scopeHint', { name: channelName || tx('search.thisChannel', 'this channel') }) }}
     </p>
 
     <template v-if="keyword">

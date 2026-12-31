@@ -198,6 +198,7 @@ post: {
     editTypeAdmin: "管理员编辑",
     hiddenTitle: "该帖已被下架",
     hiddenHint: "修改内容后可申请二次审核。",
+    hiddenComments: "帖子下架期间评论不可见。",
   },
   editedAtShort: "编辑于 {time}",
   references: {
@@ -1104,6 +1105,7 @@ search: {
   loadMoreChannels: "加载更多频道",
   loadMorePosts: "加载更多帖子",
   resultCount: "{n} 条结果",
+  thisChannel: "本频道",
 },
 avatar: {
   island: "岛",
