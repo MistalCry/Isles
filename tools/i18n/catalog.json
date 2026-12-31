@@ -7854,5 +7854,113 @@
   "ai.citationExternal": [
     "外部链接",
     "External link"
+  ],
+  "auth.layout.headline": [
+    "每座岛，都有自己的海。",
+    "Every island has its own sea."
+  ],
+  "auth.layout.subcopy": [
+    "频道、帖子与 AI 助手，在同一个群岛里相遇。",
+    "Channels, posts and your AI assistant meet in one archipelago."
+  ],
+  "ai.sourceUncited": [
+    "未引用",
+    "Not cited"
+  ],
+  "myPosts.reviewPending": [
+    "待复审",
+    "Under review"
+  ],
+  "myPosts.reviewRejected": [
+    "复审未通过",
+    "Review rejected"
+  ],
+  "myPosts.requestReview": [
+    "申请复审",
+    "Request review"
+  ],
+  "myPosts.reviewConfirm": [
+    "确定提交二次审核？审核通过前帖子保持下架。",
+    "Submit for a second review? The post stays down until approved."
+  ],
+  "myPosts.reviewSubmitted": [
+    "二次审核申请已提交",
+    "Review request submitted"
+  ],
+  "myPosts.reviewFailed": [
+    "申请提交失败",
+    "Failed to submit request"
+  ],
+  "myPosts.moderationReason": [
+    "原因",
+    "Reason"
+  ],
+  "myPosts.reviewEditFirst": [
+    "请先修改帖子内容后再申请复审。",
+    "Edit the post before requesting another review."
+  ],
+  "myPosts.reviewPendingHint": [
+    "二次审核申请处理中。",
+    "Your review request is being processed."
+  ],
+  "post.detail.hiddenTitle": [
+    "该帖已被下架",
+    "This post was taken down"
+  ],
+  "post.detail.hiddenHint": [
+    "修改内容后可申请二次审核。",
+    "Edit it and request a second review."
+  ],
+  "admin.content.tabReviews": [
+    "待复审",
+    "Pending reviews"
+  ],
+  "admin.content.reviewApprove": [
+    "通过",
+    "Approve"
+  ],
+  "admin.content.reviewReject": [
+    "驳回",
+    "Reject"
+  ],
+  "admin.content.reviewApproveConfirm": [
+    "确定通过并恢复该帖？",
+    "Approve and restore this post?"
+  ],
+  "admin.content.reviewApproved": [
+    "已通过并恢复",
+    "Approved and restored"
+  ],
+  "admin.content.reviewRejected": [
+    "已驳回，帖子保持下架",
+    "Rejected; post stays down"
+  ],
+  "admin.content.reviewEmpty": [
+    "暂无待复审申请",
+    "No pending review requests"
+  ],
+  "admin.content.reviewEmptyHint": [
+    "作者的二次审核申请会出现在这里。",
+    "Authors' review requests will appear here."
+  ],
+  "admin.content.reviewReason": [
+    "下架原因",
+    "Takedown reason"
+  ],
+  "admin.content.reviewRequestedAt": [
+    "申请时间",
+    "Requested at"
+  ],
+  "admin.content.reviewRejectTitle": [
+    "驳回复审申请",
+    "Reject review request"
+  ],
+  "admin.content.reviewRejectReason": [
+    "驳回原因",
+    "Rejection reason"
+  ],
+  "admin.content.reviewRejectReasonPlaceholder": [
+    "将展示给作者",
+    "Shown to the author"
   ]
 }
