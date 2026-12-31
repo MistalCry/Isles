@@ -84,9 +84,24 @@ const highlights = computed(() => [t('auth.layout.tagline1'), t('auth.layout.tag
   padding: clamp(20px, 4vh, 44px) clamp(20px, 4vw, 56px);
   color: var(--isles-text);
   background:
-    radial-gradient(560px 380px at 88% 8%, rgba(217, 104, 47, 0.14), transparent 70%),
-    radial-gradient(720px 520px at 6% 92%, rgba(20, 101, 122, 0.18), transparent 70%),
-    linear-gradient(155deg, #d9eaf0 0%, var(--isles-bg) 52%, #e7efe9 100%);
+    radial-gradient(rgba(20, 101, 122, 0.1) 1px, transparent 1.5px),
+    radial-gradient(620px 420px at 90% 4%, rgba(217, 104, 47, 0.3), transparent 70%),
+    radial-gradient(820px 560px at 2% 98%, rgba(20, 101, 122, 0.36), transparent 72%),
+    radial-gradient(680px 440px at 72% 108%, rgba(240, 199, 141, 0.42), transparent 72%),
+    linear-gradient(168deg, #93c6da 0%, #c3e0e9 34%, #dcecdf 62%, #a9cdc4 100%);
+  background-size:
+    22px 22px,
+    auto,
+    auto,
+    auto,
+    auto;
+}
+
+:global(html:not(.dark)) .auth-layout__card {
+  border-color: rgba(20, 101, 122, 0.22);
+  box-shadow:
+    0 28px 70px rgba(12, 63, 78, 0.28),
+    0 6px 18px rgba(12, 63, 78, 0.14);
 }
 
 .auth-layout__card {
