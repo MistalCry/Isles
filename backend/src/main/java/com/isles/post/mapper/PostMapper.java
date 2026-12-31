@@ -416,6 +416,19 @@ public interface PostMapper extends BaseMapper<Post> {
                                      @Param("offset") int offset,
                                      @Param("limit") int limit);
 
+    /** 频道内搜索总数（与 searchInChannel* 同口径）。 */
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM posts
+            WHERE channel_id = #{channelId} AND status = 'PUBLISHED' AND deleted_at IS NULL
+              AND (title LIKE #{pattern} OR content LIKE #{pattern})
+            <if test="boardId != null">AND board_id = #{boardId}</if>
+            </script>
+            """)
+    long countSearchInChannel(@Param("channelId") String channelId,
+                              @Param("boardId") String boardId,
+                              @Param("pattern") String pattern);
+
     /**
      * 推荐规则：候选频道在时间窗内的新增帖子数。
      */
@@ -470,7 +483,8 @@ public interface PostMapper extends BaseMapper<Post> {
                              content_format = #{contentFormat},
                              cover_url = #{coverUrl,jdbcType=VARCHAR}, edited_at = #{editedAt},
                              content_version = content_version + 1, updated_at = #{updatedAt}
-            WHERE id = #{id} AND author_id = #{authorId} AND status = 'PUBLISHED' AND deleted_at IS NULL
+            WHERE id = #{id} AND author_id = #{authorId} AND status IN ('PUBLISHED', 'HIDDEN')
+              AND deleted_at IS NULL
               AND content_version = #{contentVersion}
             """)
     int updateAuthorContent(Post post);

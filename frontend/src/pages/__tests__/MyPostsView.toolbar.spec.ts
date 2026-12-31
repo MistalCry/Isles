@@ -4,6 +4,7 @@ import type { Post } from '@/types/models'
 
 const mocks = vi.hoisted(() => ({
   getMyPosts: vi.fn(),
+  requestPostReview: vi.fn(),
   push: vi.fn(),
   replace: vi.fn(),
   query: {} as Record<string, string>,
@@ -16,6 +17,7 @@ const authState = vi.hoisted(() => ({
 
 vi.mock('@/api', () => ({
   usersApi: { getMyPosts: mocks.getMyPosts },
+  postsApi: { requestPostReview: mocks.requestPostReview },
 }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => authState }))
 vi.mock('@/stores/channel', async () => {
@@ -108,11 +110,11 @@ describe('MyPostsView 工具栏与分页', () => {
     expect(pager.attributes('data-layout')).toContain('sizes')
   })
 
-  it('已下架帖子有醒目标记且无查看/编辑入口，正常帖子保留', async () => {
+  it('已下架帖子有醒目标记、原因与编辑/申请复审入口，无查看入口', async () => {
     mocks.getMyPosts.mockResolvedValue({
       items: [
         makePost(),
-        makePost({ id: 'p2', title: '被下架的帖子', status: 'HIDDEN' }),
+        makePost({ id: 'p2', title: '被下架的帖子', status: 'HIDDEN', moderationReason: '含违规内容', canRequestReview: true }),
       ],
       total: 2,
     })
@@ -121,10 +123,16 @@ describe('MyPostsView 工具栏与分页', () => {
 
     expect(wrapper.text()).toContain('已下架')
     expect(wrapper.text()).toContain('仅你自己可见')
+    expect(wrapper.text()).toContain('含违规内容')
     const viewButtons = wrapper.findAll('button').filter((button) => button.text().trim() === '查看')
     const editButtons = wrapper.findAll('button').filter((button) => button.text().trim() === '编辑')
     expect(viewButtons).toHaveLength(1)
-    expect(editButtons).toHaveLength(1)
+    expect(editButtons).toHaveLength(2)
+    const reviewButtons = wrapper
+      .findAll('button')
+      .filter((button) => button.text().includes('申请复审'))
+    expect(reviewButtons).toHaveLength(1)
+    expect(reviewButtons[0].attributes('disabled')).toBeUndefined()
   })
 
   it('筛选无结果时空状态带清除筛选，点击后重置并同步 URL', async () => {

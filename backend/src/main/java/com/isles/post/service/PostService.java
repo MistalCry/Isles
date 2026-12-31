@@ -34,7 +34,9 @@ import com.isles.post.entity.Post;
 import com.isles.post.entity.PostEditHistory;
 import com.isles.post.entity.PostMedia;
 import com.isles.post.mapper.PostMapper;
+import com.isles.post.entity.PostReviewRequest;
 import com.isles.post.mapper.PostMediaMapper;
+import com.isles.post.mapper.PostReviewRequestMapper;
 import com.isles.user.entity.User;
 import com.isles.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
@@ -103,6 +105,7 @@ public class PostService {
     private final com.isles.platform.wordfilter.SensitiveWordService sensitiveWordService;
     private final PostReferenceService referenceService;
     private final PostEditHistoryService editHistoryService;
+    private final PostReviewRequestMapper reviewRequestMapper;
 
     /**
      * 发帖：校验成员身份、禁言状态、板块归属与媒体合法性；事务内写帖子、媒体与计数。
@@ -205,12 +208,23 @@ public class PostService {
      */
     @Transactional
     public PostResponse updatePost(String postId, UpdatePostRequest request, String userId) {
-        Post post = requirePublishedPost(postId);
-        accessService.requireVisibleChannel(post.getChannelId(), userId);
+        Post post = postMapper.selectById(postId);
+        boolean hidden = post != null && Post.Status.HIDDEN.name().equals(post.getStatus());
+        if (post == null || post.getDeletedAt() != null
+                || Post.Status.DELETED.name().equals(post.getStatus())
+                || (hidden && !userId.equals(post.getAuthorId()))) {
+            // 他人下架帖不泄露存在性，统一 404
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
         if (!post.getAuthorId().equals(userId)) {
             throw new AppException(ErrorCode.FORBIDDEN, "只能编辑自己的帖子");
         }
-        accessService.requireInteractionPermission(post.getChannelId(), userId, ChannelPermissions.POST_CREATE);
+        if (!hidden) {
+            accessService.requireVisibleChannel(post.getChannelId(), userId);
+            accessService.requireInteractionPermission(post.getChannelId(), userId, ChannelPermissions.POST_CREATE);
+        }
+        // 下架帖自救编辑（V26）：作者可改，状态保持 HIDDEN，不自动恢复；
+        // 不走频道互动权限（被禁言/退频道也不妨碍改好内容申请复审）
 
         int loadedVersion = post.getContentVersion() == null ? 0 : post.getContentVersion();
         Integer requestedVersion = request.contentVersion();
@@ -305,7 +319,8 @@ public class PostService {
         if (postMapper.updateAuthorContent(post) == 0) {
             Post current = postMapper.selectById(postId);
             if (current == null || current.getDeletedAt() != null
-                    || !Post.Status.PUBLISHED.name().equals(current.getStatus())) {
+                    || !(Post.Status.PUBLISHED.name().equals(current.getStatus())
+                    || Post.Status.HIDDEN.name().equals(current.getStatus()))) {
                 throw new AppException(ErrorCode.POST_NOT_FOUND);
             }
             throw new AppException(ErrorCode.CONFLICT, "帖子已被修改，请刷新后重试");
@@ -550,6 +565,13 @@ public class PostService {
      */
     @Transactional
     public PostResponse getPostDetail(String postId, String viewerId) {
+        Post raw = postMapper.selectById(postId);
+        if (raw != null && raw.getDeletedAt() == null
+                && Post.Status.HIDDEN.name().equals(raw.getStatus())
+                && viewerId != null && viewerId.equals(raw.getAuthorId())) {
+            // 作者查看自己被下架的帖子（V26 自救编辑入口）：不计浏览、不对他人开放
+            return toResponses(List.of(raw), viewerId).get(0);
+        }
         Post post = requirePublishedPost(postId);
         try {
             accessService.requireVisibleChannel(post.getChannelId(), viewerId);
@@ -645,6 +667,17 @@ public class PostService {
                 .stream()
                 .collect(Collectors.groupingBy(PostMedia::getPostId));
         Set<String> likedPostIds = interactionService.likedPostIds(postIds, viewerId);
+        // 复审状态仅作者本人可见：只为「查看者自己的下架帖」批量取最近一轮申请
+        List<String> ownHiddenIds = viewerId == null ? List.of() : posts.stream()
+                .filter(post -> viewerId.equals(post.getAuthorId())
+                        && Post.Status.HIDDEN.name().equals(post.getStatus()))
+                .map(Post::getId).toList();
+        List<PostReviewRequest> reviewRows = ownHiddenIds.isEmpty() ? List.of()
+                : reviewRequestMapper.selectLatestByPostIds(ownHiddenIds);
+        Map<String, PostReviewRequest> latestReviews = reviewRows == null ? Map.of()
+                : reviewRows.stream()
+                        .collect(Collectors.toMap(PostReviewRequest::getPostId, Function.identity(),
+                                (left, right) -> left));
 
         List<PostResponse> responses = new ArrayList<>(posts.size());
         for (Post post : posts) {
@@ -688,7 +721,12 @@ public class PostService {
                     ClockTimes.toInstant(post.getEditedAt()),
                     post.getContentVersion() == null ? 0 : post.getContentVersion(),
                     referenceBundle.manual().getOrDefault(post.getId(), List.of()),
-                    referenceBundle.followUp().getOrDefault(post.getId(), List.of())));
+                    referenceBundle.followUp().getOrDefault(post.getId(), List.of()),
+                    viewerId != null && viewerId.equals(post.getAuthorId())
+                            ? post.getModerationReason() : null,
+                    latestReviews.containsKey(post.getId())
+                            ? latestReviews.get(post.getId()).getStatus() : null,
+                    canRequestReview(post, viewerId, latestReviews.get(post.getId()))));
         }
         return responses;
     }
@@ -701,6 +739,25 @@ public class PostService {
     /** 供搜索等入口一次获取人工引用与系统后续帖引用（批量、不递归）。 */
     public PostReferenceService.ReferenceBundle referenceBundleFor(List<String> postIds, String viewerId) {
         return referenceService.loadAllForPosts(postIds, viewerId);
+    }
+
+    /** 作者当前是否可申请二次审核：下架中、无待审申请、驳回后已编辑过。 */
+    private boolean canRequestReview(Post post, String viewerId, PostReviewRequest latest) {
+        if (viewerId == null || !viewerId.equals(post.getAuthorId())
+                || !Post.Status.HIDDEN.name().equals(post.getStatus())) {
+            return false;
+        }
+        if (latest == null) {
+            return true;
+        }
+        if (PostReviewRequest.Status.PENDING.name().equals(latest.getStatus())) {
+            return false;
+        }
+        if (PostReviewRequest.Status.REJECTED.name().equals(latest.getStatus())) {
+            int version = post.getContentVersion() == null ? 0 : post.getContentVersion();
+            return latest.getContentVersion() == null || version > latest.getContentVersion();
+        }
+        return true;
     }
 
     private TopCommentResponse toTopComment(Comment comment, Map<String, User> authors,

@@ -50,6 +50,28 @@ public class AdminModerationController {
         return moderationService.restorePost(id, currentUserProvider.requireUserId());
     }
 
+    @GetMapping("/post-reviews")
+    @RequirePlatformPermission(PlatformPermission.CONTENT_READ)
+    public AdminModerationDtos.PostReviewPage postReviews(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return moderationService.listPostReviews(status, page, size);
+    }
+
+    @PostMapping("/post-reviews/{id}/approve")
+    @RequirePlatformPermission(PlatformPermission.CONTENT_TAKEDOWN)
+    public AdminModerationDtos.ContentActionResponse approvePostReview(@PathVariable String id) {
+        return moderationService.approvePostReview(id, currentUserProvider.requireUserId());
+    }
+
+    @PostMapping("/post-reviews/{id}/reject")
+    @RequirePlatformPermission(PlatformPermission.CONTENT_TAKEDOWN)
+    public AdminModerationDtos.ContentActionResponse rejectPostReview(
+            @PathVariable String id, @Valid @RequestBody AdminModerationDtos.ReviewRejectRequest request) {
+        return moderationService.rejectPostReview(id, request.reason(), currentUserProvider.requireUserId());
+    }
+
     @GetMapping("/comments")
     @RequirePlatformPermission(PlatformPermission.CONTENT_READ)
     public AdminModerationDtos.ContentPage comments(@RequestParam(required = false) String keyword,

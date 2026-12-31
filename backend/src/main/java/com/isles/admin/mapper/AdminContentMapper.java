@@ -96,6 +96,59 @@ public interface AdminContentMapper {
             """)
     int updatePostStatus(@Param("id") String id, @Param("status") String status);
 
+    /** 下架帖子并存原因（V26）：原因展示给作者，hidden_at 记下架时刻。 */
+    @Update("""
+            UPDATE posts SET status = 'HIDDEN', moderation_reason = #{reason,jdbcType=VARCHAR},
+                             hidden_at = CURRENT_TIMESTAMP(3), updated_at = CURRENT_TIMESTAMP(3)
+            WHERE id = #{id} AND deleted_at IS NULL
+            """)
+    int takedownPostWithReason(@Param("id") String id, @Param("reason") String reason);
+
+    /** 恢复帖子并清下架原因（V26）。 */
+    @Update("""
+            UPDATE posts SET status = 'PUBLISHED', moderation_reason = NULL, hidden_at = NULL,
+                             updated_at = CURRENT_TIMESTAMP(3)
+            WHERE id = #{id} AND deleted_at IS NULL
+            """)
+    int restorePostClearReason(@Param("id") String id);
+
+    /** 复审驳回：保持 HIDDEN，原因更新为驳回原因（V26）。 */
+    @Update("""
+            UPDATE posts SET moderation_reason = #{reason,jdbcType=VARCHAR},
+                             updated_at = CURRENT_TIMESTAMP(3)
+            WHERE id = #{id} AND status = 'HIDDEN' AND deleted_at IS NULL
+            """)
+    int updateModerationReason(@Param("id") String id, @Param("reason") String reason);
+
+    /** 二次审核队列（V26）：按申请时间升序，先申请先审。 */
+    @Select("""
+            <script>
+            SELECT r.id AS reviewId, p.id, 'POST' AS targetType, p.channel_id AS channelId,
+                   p.author_id AS authorId, p.title, LEFT(p.content, 200) AS contentPreview,
+                   p.moderation_reason AS moderationReason, r.status, p.created_at AS createdAt,
+                   r.requested_at AS requestedAt
+            FROM post_review_requests r
+            JOIN posts p ON p.id = r.post_id
+            WHERE p.deleted_at IS NULL
+            <if test="status != null">AND r.status = #{status}</if>
+            ORDER BY r.requested_at ASC, r.id ASC
+            LIMIT #{limit} OFFSET #{offset}
+            </script>
+            """)
+    java.util.List<AdminContentRow> selectPostReviews(@Param("status") String status,
+                                                      @Param("limit") int limit,
+                                                      @Param("offset") int offset);
+
+    @Select("""
+            <script>
+            SELECT COUNT(*) FROM post_review_requests r
+            JOIN posts p ON p.id = r.post_id
+            WHERE p.deleted_at IS NULL
+            <if test="status != null">AND r.status = #{status}</if>
+            </script>
+            """)
+    long countPostReviews(@Param("status") String status);
+
     /**
      * 评论状态变更。
      *

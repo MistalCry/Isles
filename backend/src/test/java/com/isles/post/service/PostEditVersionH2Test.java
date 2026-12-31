@@ -80,7 +80,8 @@ class PostEditVersionH2Test {
                   is_pinned BOOLEAN DEFAULT FALSE, is_essence BOOLEAN DEFAULT FALSE,
                   is_ai_generated BOOLEAN DEFAULT FALSE, pinned_at TIMESTAMP(3),
                   status VARCHAR(16), created_at TIMESTAMP(3), updated_at TIMESTAMP(3),
-                  edited_at TIMESTAMP(3), content_version INT DEFAULT 0, deleted_at TIMESTAMP(3))
+                  edited_at TIMESTAMP(3), content_version INT DEFAULT 0,
+                  moderation_reason VARCHAR(500), hidden_at TIMESTAMP(3), deleted_at TIMESTAMP(3))
                 """,
                 """
                 CREATE TABLE comments (
@@ -155,7 +156,8 @@ class PostEditVersionH2Test {
         postService = new PostService(mock(RateLimitService.class), postMapper, postMediaMapper,
                 commentMapper, channelMapper, boardMapper, userMapper, accessService, interactionService,
                 mock(ChannelViewService.class), mock(AuditLogService.class), mock(MentionService.class),
-                sensitiveWordService, referenceService, mock(PostEditHistoryService.class));
+                sensitiveWordService, referenceService, mock(PostEditHistoryService.class),
+                mock(com.isles.post.mapper.PostReviewRequestMapper.class));
     }
 
     @AfterEach

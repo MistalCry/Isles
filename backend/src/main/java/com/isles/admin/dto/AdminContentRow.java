@@ -22,4 +22,8 @@ public class AdminContentRow {
     private String contentPreview;
     private String status;
     private LocalDateTime createdAt;
+    /** 复审队列专用（V26）：申请 id / 下架原因 / 申请时间。 */
+    private String reviewId;
+    private String moderationReason;
+    private LocalDateTime requestedAt;
 }

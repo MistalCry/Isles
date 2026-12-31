@@ -651,6 +651,31 @@ paths:
                 items: {$ref: '#/components/schemas/PostEditHistory'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
+  /posts/{id}/review-request:
+    post:
+      tags: [post]
+      summary: 下架帖申请二次审核（仅作者）
+      description: 帖子须为 HIDDEN；已有待审申请返回 409，驳回后未编辑返回 422，他人帖子统一 404
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '201':
+          description: 复审申请
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: string}
+                  postId: {type: string}
+                  status: {type: string, enum: [PENDING, APPROVED, REJECTED, CANCELLED]}
+                  rejectReason: {type: string, nullable: true}
+                  requestedAt: {type: string, format: date-time}
+                  decidedAt: {type: string, format: date-time, nullable: true}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/BusinessRule'}
   /posts/{id}/like:
     post:
       tags: [post]
@@ -3142,6 +3167,73 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/BusinessRule'}
+  /admin/post-reviews:
+    get:
+      tags: [admin]
+      summary: 下架帖二次审核队列
+      description: 平台权限 CONTENT_READ；status 缺省 PENDING，按申请时间升序
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer, format: int32}}
+        - {name: size, in: query, schema: {type: integer, format: int32}}
+      responses:
+        '200':
+          description: 复审队列
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: {type: array, items: {type: object}}
+                  total: {type: integer, format: int64}
+                  page: {type: integer}
+                  size: {type: integer}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+  /admin/post-reviews/{id}/approve:
+    post:
+      tags: [admin]
+      summary: 复审通过并恢复帖子
+      description: 平台权限 CONTENT_TAKEDOWN
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: 恢复结果
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+  /admin/post-reviews/{id}/reject:
+    post:
+      tags: [admin]
+      summary: 复审驳回（保持下架）
+      description: 平台权限 CONTENT_TAKEDOWN；驳回原因必填并展示给作者
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, maxLength: 500}
+      responses:
+        '200':
+          description: 驳回结果
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ContentActionResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
   /admin/comments:
     get:
       tags: [admin]
@@ -4188,6 +4280,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Post' }
         nextCursor: { type: [string, 'null'] }
+        total: { type: integer, format: int64 }
     PostOffsetPage:
       type: object
       properties:

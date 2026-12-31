@@ -404,7 +404,7 @@ class AgentToolboxTest {
     private PostResponse post(String id, String title) {
         return new PostResponse(id, "ch-1", "露营岛", null, "board-1", "综合", "agent-1", "岛民小蓝", null,
                 title, "正文", "PLAIN", null, List.of(), 0, 0, 0, 0, 0, false, false, false,
-                "PUBLISHED", Instant.now(), null, true, true, null, 0, List.of(), List.of());
+                "PUBLISHED", Instant.now(), null, true, true, null, 0, List.of(), List.of(), null, null, false);
     }
 
     private CommentResponse comment(String id) {

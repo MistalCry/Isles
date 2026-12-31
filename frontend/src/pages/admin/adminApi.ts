@@ -225,6 +225,26 @@ export interface AdminContentPage {
   size: number
 }
 
+/** 下架帖二次审核队列行。 */
+export interface AdminPostReviewItem {
+  id: string
+  postId: string
+  channelId?: string | null
+  authorId?: string | null
+  title?: string | null
+  contentPreview?: string | null
+  moderationReason?: string | null
+  status: string
+  requestedAt?: string | null
+}
+
+export interface AdminPostReviewPage {
+  items: AdminPostReviewItem[]
+  total: number
+  page: number
+  size: number
+}
+
 // ---------------------------------------------------------------------------
 // 处罚
 // ---------------------------------------------------------------------------
@@ -596,6 +616,33 @@ export async function takedownAdminPost(id: string, reason: string): Promise<{ i
 
 export async function restoreAdminPost(id: string): Promise<{ id: string; status: string }> {
   const { data } = await http.post<{ id: string; status: string }>(`/admin/posts/${encodeURIComponent(id)}/restore`)
+  return data
+}
+
+export async function listAdminPostReviews(params: {
+  status?: string
+  page?: number
+  size?: number
+}): Promise<AdminPostReviewPage> {
+  const { data } = await http.get<AdminPostReviewPage>('/admin/post-reviews', { params })
+  return data
+}
+
+export async function approveAdminPostReview(id: string): Promise<{ id: string; status: string }> {
+  const { data } = await http.post<{ id: string; status: string }>(
+    `/admin/post-reviews/${encodeURIComponent(id)}/approve`,
+  )
+  return data
+}
+
+export async function rejectAdminPostReview(
+  id: string,
+  reason: string,
+): Promise<{ id: string; status: string }> {
+  const { data } = await http.post<{ id: string; status: string }>(
+    `/admin/post-reviews/${encodeURIComponent(id)}/reject`,
+    { reason },
+  )
   return data
 }
 

@@ -144,6 +144,12 @@ export interface Post {
   isAiGenerated?: boolean
   /** 帖子状态（PUBLISHED/HIDDEN）；仅「我的帖子」等作者视角需要区分下架。 */
   status?: string | null
+  /** 下架/复审驳回原因（仅作者可见）。 */
+  moderationReason?: string | null
+  /** 最近一轮二次审核状态：PENDING/APPROVED/REJECTED/CANCELLED（仅作者可见）。 */
+  reviewStatus?: string | null
+  /** 当前是否可申请二次审核（下架中、无待审、驳回后已编辑）。 */
+  canRequestReview?: boolean
 }
 
 /** 帖子引用摘要：后端内联返回，available=false 时前端只展示不可用提示。 */

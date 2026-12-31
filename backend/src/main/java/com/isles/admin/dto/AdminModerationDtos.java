@@ -39,4 +39,27 @@ public final class AdminModerationDtos {
 
     public record ContentActionResponse(String id, String targetType, String status) {
     }
+
+    /** 二次审核队列行（V26）：申请 + 帖子摘要 + 下架原因。 */
+    public record PostReviewItem(
+            String id,
+            String postId,
+            String channelId,
+            String authorId,
+            String title,
+            String contentPreview,
+            String moderationReason,
+            String status,
+            Instant requestedAt) {
+    }
+
+    public record PostReviewPage(List<PostReviewItem> items, long total, int page, int size) {
+    }
+
+    /** 复审驳回必须填写原因，展示给作者。 */
+    public record ReviewRejectRequest(
+            @NotBlank(message = "驳回原因不能为空")
+            @Size(max = 500, message = "原因最长 500 个字符")
+            String reason) {
+    }
 }

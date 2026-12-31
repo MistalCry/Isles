@@ -94,7 +94,8 @@ class PostServiceTest {
         postService = new PostService(mock(com.isles.common.ratelimit.RateLimitService.class), postMapper, postMediaMapper, commentMapper,
                 channelMapper, boardMapper, userMapper,
                 accessService, interactionService, channelViewService, auditLogService, mock(MentionService.class),
-                sensitiveWordService, referenceService, mock(PostEditHistoryService.class));
+                sensitiveWordService, referenceService, mock(PostEditHistoryService.class),
+                mock(com.isles.post.mapper.PostReviewRequestMapper.class));
     }
 
     @Test
@@ -750,6 +751,43 @@ class PostServiceTest {
                 LocalDateTime.now()))
                 .isInstanceOfSatisfying(AppException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
+
+    @Test
+    void author_can_edit_hidden_post_and_sees_reason() {
+        Post existing = post();
+        existing.setStatus(Post.Status.HIDDEN.name());
+        existing.setModerationReason("含违规内容");
+        existing.setContentVersion(2);
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        when(postMapper.updateAuthorContent(any(Post.class))).thenReturn(1);
+        mockResponseDependencies();
+
+        PostResponse response = postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest(null, "改好的内容", "PLAIN", null, null, null, null),
+                "user-1");
+
+        assertThat(response.status()).isEqualTo("HIDDEN");
+        assertThat(response.moderationReason()).isEqualTo("含违规内容");
+        assertThat(response.canRequestReview()).isTrue();
+        verify(accessService, never()).requireInteractionPermission(any(), any(), any());
+    }
+
+    @Test
+    void hidden_post_detail_only_visible_to_author() {
+        Post existing = post();
+        existing.setStatus(Post.Status.HIDDEN.name());
+        when(postMapper.selectById("post-1")).thenReturn(existing);
+        mockResponseDependencies();
+
+        assertThat(postService.getPostDetail("post-1", "user-1").status()).isEqualTo("HIDDEN");
+        assertThatThrownBy(() -> postService.getPostDetail("post-1", "user-2"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.POST_NOT_FOUND));
+        assertThatThrownBy(() -> postService.updatePost("post-1",
+                new com.isles.post.dto.UpdatePostRequest(null, "x", "PLAIN", null, null, null, null), "user-2"))
+                .isInstanceOfSatisfying(AppException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.POST_NOT_FOUND));
     }
 
     private void mockResponseDependencies() {

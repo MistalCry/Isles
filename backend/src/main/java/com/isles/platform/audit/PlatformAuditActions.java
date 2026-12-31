@@ -24,6 +24,8 @@ public final class PlatformAuditActions {
 
     public static final String CONTENT_TAKEDOWN = "platform.content.takedown";
     public static final String CONTENT_RESTORE = "platform.content.restore";
+    public static final String CONTENT_REVIEW_APPROVE = "platform.content.review_approve";
+    public static final String CONTENT_REVIEW_REJECT = "platform.content.review_reject";
 
     public static final String REPORT_HANDLE = "platform.report.handle";
 

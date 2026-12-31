@@ -10,8 +10,10 @@ import com.isles.post.dto.CreatePostRequest;
 import com.isles.post.dto.PostEditHistoryResponse;
 import com.isles.post.dto.UpdatePostRequest;
 import com.isles.post.dto.PostResponse;
+import com.isles.post.dto.PostReviewResponse;
 import com.isles.post.dto.ShareResponse;
 import com.isles.post.service.PostEditHistoryService;
+import com.isles.post.service.PostReviewService;
 import com.isles.post.service.PostService;
 
 import java.util.List;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class PostController {
 
     private final PostService postService;
+    private final PostReviewService postReviewService;
     private final PostEditHistoryService editHistoryService;
     private final InteractionService interactionService;
     private final CurrentUserProvider currentUserProvider;
@@ -88,6 +91,16 @@ public class PostController {
     @GetMapping("/posts/{id}/edit-history")
     public List<PostEditHistoryResponse> listEditHistory(@PathVariable String id) {
         return editHistoryService.listHistory(id, currentUserProvider.requireUserId());
+    }
+
+    /**
+     * 下架帖申请二次审核（V26）：仅作者本人、帖子须为 HIDDEN；
+     * 已有待审申请返回 409，驳回后未编辑返回 422。
+     */
+    @PostMapping("/posts/{id}/review-request")
+    @ResponseStatus(HttpStatus.CREATED)
+    public PostReviewResponse requestReview(@PathVariable String id) {
+        return postReviewService.requestReview(id, currentUserProvider.requireUserId());
     }
 
     @PostMapping("/posts/{id}/like")

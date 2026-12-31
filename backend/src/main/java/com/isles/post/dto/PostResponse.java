@@ -50,7 +50,13 @@ public record PostResponse(
         /** 作者手动引用（V22）：不可见引用只返回 id + available=false。 */
         List<PostReferenceResponse> references,
         /** 系统追加的后续帖引用（V23）：时间倒序，独立于人工引用，不可见仅 id+available=false。 */
-        List<PostReferenceResponse> followUpReferences) {
+        List<PostReferenceResponse> followUpReferences,
+        /** 下架/驳回原因（V26）：仅作者本人可见，其他人恒为 null。 */
+        String moderationReason,
+        /** 最近一轮二次审核状态（V26）：PENDING/APPROVED/REJECTED/CANCELLED，仅作者可见。 */
+        String reviewStatus,
+        /** 作者当前是否可申请二次审核（V26）：下架中、无待审、驳回后已编辑。 */
+        boolean canRequestReview) {
 
     public PostResponse {
         references = references == null ? List.of() : List.copyOf(references);

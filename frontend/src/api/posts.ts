@@ -54,6 +54,21 @@ export async function getEditHistory(id: string): Promise<PostEditHistoryEntry[]
   }
 }
 
+/** 下架帖申请二次审核（仅作者）：返回申请记录。 */
+export interface PostReviewRequest {
+  id: string
+  postId: string
+  status: string
+  rejectReason?: string | null
+  requestedAt?: string | null
+  decidedAt?: string | null
+}
+
+export async function requestPostReview(id: string): Promise<PostReviewRequest> {
+  const { data } = await http.post<PostReviewRequest>(`/posts/${encodeURIComponent(id)}/review-request`)
+  return data
+}
+
 /** 分享计数为后台统计行为，失败不打断用户复制链接。 */
 export async function countPostShare(id: string): Promise<void> {
   await http.post(`/posts/${encodeURIComponent(id)}/share`, undefined, { silent: true })

@@ -11,6 +11,8 @@ import com.isles.notification.entity.Notification;
 import com.isles.notification.service.NotificationService;
 import com.isles.platform.audit.PlatformAuditActions;
 import com.isles.platform.audit.PlatformAuditService;
+import com.isles.post.entity.PostReviewRequest;
+import com.isles.post.mapper.PostReviewRequestMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,6 +40,7 @@ public class AdminModerationService {
     private final AdminContentMapper contentMapper;
     private final NotificationService notificationService;
     private final PlatformAuditService auditService;
+    private final PostReviewRequestMapper reviewMapper;
 
     public AdminModerationDtos.ContentPage listPosts(String keyword, String channelId, String authorId,
                                                      String status, Integer page, Integer size) {
@@ -73,7 +76,7 @@ public class AdminModerationService {
             throw new AppException(ErrorCode.POST_NOT_FOUND);
         }
         boolean alreadyHidden = "HIDDEN".equalsIgnoreCase(row.getStatus());
-        contentMapper.updatePostStatus(postId, "HIDDEN");
+        contentMapper.takedownPostWithReason(postId, reason);
         if (!alreadyHidden) {
             notifyAuthor(row, "帖子已被平台下架", reason, postId, null);
             audit(operatorId, PlatformAuditActions.CONTENT_TAKEDOWN, "POST", postId, row, reason);
@@ -88,12 +91,78 @@ public class AdminModerationService {
             throw new AppException(ErrorCode.POST_NOT_FOUND);
         }
         boolean alreadyPublished = "PUBLISHED".equalsIgnoreCase(row.getStatus());
-        contentMapper.updatePostStatus(postId, "PUBLISHED");
+        contentMapper.restorePostClearReason(postId);
+        // 直接恢复使待审申请失效，避免队列里留无意义条目
+        reviewMapper.cancelPendingByPostId(postId, ClockTimes.nowUtc(), operatorId);
         if (!alreadyPublished) {
             notifyAuthor(row, "帖子已恢复", "平台复核后已恢复展示", postId, null);
             audit(operatorId, PlatformAuditActions.CONTENT_RESTORE, "POST", postId, row, null);
         }
         return new AdminModerationDtos.ContentActionResponse(postId, "POST", "PUBLISHED");
+    }
+
+    /** 二次审核队列（V26）：缺省只看待审。 */
+    public AdminModerationDtos.PostReviewPage listPostReviews(String status, Integer page, Integer size) {
+        int pageNo = normalizePage(page);
+        int pageSize = normalizeSize(size);
+        String statusFilter = status == null || status.isBlank() ? "PENDING" : status.trim().toUpperCase();
+        long total = contentMapper.countPostReviews(statusFilter);
+        List<AdminContentRow> rows = contentMapper.selectPostReviews(statusFilter, pageSize,
+                (pageNo - 1) * pageSize);
+        List<AdminModerationDtos.PostReviewItem> items = rows.stream()
+                .map(row -> new AdminModerationDtos.PostReviewItem(row.getReviewId(), row.getId(),
+                        row.getChannelId(), row.getAuthorId(), row.getTitle(), row.getContentPreview(),
+                        row.getModerationReason(), row.getStatus(), ClockTimes.toInstant(row.getRequestedAt())))
+                .toList();
+        return new AdminModerationDtos.PostReviewPage(items, total, pageNo, pageSize);
+    }
+
+    /** 复审通过（V26）：帖子恢复展示，清下架原因，通知作者。 */
+    @Transactional
+    public AdminModerationDtos.ContentActionResponse approvePostReview(String reviewId, String operatorId) {
+        PostReviewRequest request = requirePendingReview(reviewId);
+        AdminContentRow row = contentMapper.selectPost(request.getPostId());
+        if (row == null) {
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (reviewMapper.decide(reviewId, PostReviewRequest.Status.APPROVED.name(), null,
+                ClockTimes.nowUtc(), operatorId) == 0) {
+            throw new AppException(ErrorCode.CONFLICT, "该申请已处理");
+        }
+        contentMapper.restorePostClearReason(request.getPostId());
+        notifyAuthor(row, "帖子已通过二次审核", "修改后的内容已恢复展示", request.getPostId(), null);
+        audit(operatorId, PlatformAuditActions.CONTENT_REVIEW_APPROVE, "POST", request.getPostId(), row, null);
+        return new AdminModerationDtos.ContentActionResponse(request.getPostId(), "POST", "PUBLISHED");
+    }
+
+    /** 复审驳回（V26）：保持下架，驳回原因存帖子并通知作者，作者改后再申请。 */
+    @Transactional
+    public AdminModerationDtos.ContentActionResponse rejectPostReview(String reviewId, String reason,
+                                                                      String operatorId) {
+        PostReviewRequest request = requirePendingReview(reviewId);
+        AdminContentRow row = contentMapper.selectPost(request.getPostId());
+        if (row == null) {
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (reviewMapper.decide(reviewId, PostReviewRequest.Status.REJECTED.name(), reason,
+                ClockTimes.nowUtc(), operatorId) == 0) {
+            throw new AppException(ErrorCode.CONFLICT, "该申请已处理");
+        }
+        contentMapper.updateModerationReason(request.getPostId(), reason);
+        notifyAuthor(row, "二次审核未通过", reason, request.getPostId(), null);
+        audit(operatorId, PlatformAuditActions.CONTENT_REVIEW_REJECT, "POST", request.getPostId(), row, reason);
+        return new AdminModerationDtos.ContentActionResponse(request.getPostId(), "POST", "HIDDEN");
+    }
+
+    private PostReviewRequest requirePendingReview(String reviewId) {
+        PostReviewRequest request = reviewMapper.selectById(reviewId);
+        if (request == null) {
+            throw new AppException(ErrorCode.POST_NOT_FOUND);
+        }
+        if (!PostReviewRequest.Status.PENDING.name().equals(request.getStatus())) {
+            throw new AppException(ErrorCode.CONFLICT, "该申请已处理");
+        }
+        return request;
     }
 
     @Transactional

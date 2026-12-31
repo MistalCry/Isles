@@ -30,7 +30,10 @@ import ErrorState from '@/components/ErrorState.vue'
 import PostReferences from '@/components/PostReferences.vue'
 import PostReferencePicker from '@/components/PostReferencePicker.vue'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
+function tx(key: string, fallback: string): string {
+  return te(key) ? t(key) : fallback
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -140,6 +143,24 @@ async function loadMembership(channelId: string): Promise<void> {
 
 const canComment = computed(() => joined.value !== false)
 const isAuthor = computed(() => Boolean(post.value && auth.currentUser?.id === post.value.author.id))
+const isHiddenOwn = computed(
+  () => isAuthor.value && (post.value?.status ?? '').toUpperCase() === 'HIDDEN',
+)
+const reviewSubmitting = ref(false)
+
+async function requestReview(): Promise<void> {
+  if (!post.value || reviewSubmitting.value) return
+  reviewSubmitting.value = true
+  try {
+    await postsApi.requestPostReview(post.value.id)
+    ElMessage.success(tx('myPosts.reviewSubmitted', 'Review request submitted'))
+    post.value = await postsApi.getPost(post.value.id)
+  } catch (cause) {
+    ElMessage.error(resolveErrorMessage(cause, tx('myPosts.reviewFailed', 'Failed to submit review request')))
+  } finally {
+    reviewSubmitting.value = false
+  }
+}
 const isRichText = computed(() => post.value?.contentFormat === 'HTML')
 /** 编辑历史仅作者本人或平台管理员可看（后端同样校验，前端只控制入口显隐） */
 const canViewEditHistory = computed(() => isAuthor.value || adminAccess.isAdmin.value)
@@ -472,6 +493,30 @@ function goBack(): void {
     </ErrorState>
 
     <template v-else-if="post">
+      <div v-if="isHiddenOwn" class="post-detail__hidden-banner" role="alert">
+        <div class="post-detail__hidden-text">
+          <strong>{{ tx('post.detail.hiddenTitle', 'This post is hidden') }}</strong>
+          <span v-if="post.moderationReason">
+            {{ tx('myPosts.moderationReason', 'Reason') }}：{{ post.moderationReason }}
+          </span>
+          <span v-if="post.reviewStatus === 'PENDING'">
+            {{ tx('myPosts.reviewPendingHint', 'A review request is pending.') }}
+          </span>
+          <span v-else-if="post.reviewStatus === 'REJECTED' && !post.canRequestReview">
+            {{ tx('myPosts.reviewEditFirst', 'Edit the post before requesting another review.') }}
+          </span>
+          <span v-else>{{ tx('post.detail.hiddenHint', 'Edit it, then request a second review.') }}</span>
+        </div>
+        <el-button
+          type="primary"
+          size="small"
+          :loading="reviewSubmitting"
+          :disabled="!post.canRequestReview"
+          @click="requestReview"
+        >
+          {{ tx('myPosts.requestReview', 'Request review') }}
+        </el-button>
+      </div>
       <article class="post-detail isles-card">
         <header class="post-detail__head">
           <div class="post-detail__author-wrap">
@@ -1227,5 +1272,28 @@ function goBack(): void {
   .detail-action--static {
     margin-left: 0;
   }
+}
+
+.post-detail__hidden-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--isles-space-3);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--isles-space-3) var(--isles-space-4);
+  margin-bottom: var(--isles-space-3);
+  color: var(--isles-text);
+  background: var(--isles-warning-soft);
+  border: 1px solid var(--isles-warning-border);
+  border-radius: var(--isles-radius-lg);
+}
+
+.post-detail__hidden-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--isles-font-sm);
+  overflow-wrap: anywhere;
 }
 </style>

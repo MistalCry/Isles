@@ -1087,7 +1087,7 @@ class AgentFollowUpServiceH2Test {
                                       String content) {
         return new PostResponse(id, channelId, "测试频道", null, boardId, "板块", authorId, "测试代理", null,
                 title, content, "PLAIN", null, List.of(), 0, 0, 0, 0, 0, false, false, false, "PUBLISHED",
-                Instant.now(), null, true, true, null, 0, List.of(), List.of());
+                Instant.now(), null, true, true, null, 0, List.of(), List.of(), null, null, false);
     }
 
     private static List<String> ddl() {
@@ -1108,7 +1108,8 @@ class AgentFollowUpServiceH2Test {
                   is_pinned BOOLEAN DEFAULT FALSE, is_essence BOOLEAN DEFAULT FALSE,
                   is_ai_generated BOOLEAN DEFAULT FALSE, pinned_at TIMESTAMP(3),
                   status VARCHAR(16), created_at TIMESTAMP(3), updated_at TIMESTAMP(3),
-                  edited_at TIMESTAMP(3), content_version INT DEFAULT 0, deleted_at TIMESTAMP(3))
+                  edited_at TIMESTAMP(3), content_version INT DEFAULT 0,
+                  moderation_reason VARCHAR(500), hidden_at TIMESTAMP(3), deleted_at TIMESTAMP(3))
                 """,
                 """
                 CREATE TABLE agent_runs (

@@ -37,8 +37,8 @@ class DatabaseSnapshotSyncTest {
                 .doesNotContain("`edited_at`").doesNotContain("`content_version`");
 
         assertThat(readme).contains("V1–V24").contains("57 张");
-        assertThat(readme).contains("V1..V24");
-        assertThat(readme).contains("从 V25 起");
+        assertThat(readme).contains("V1..V26");
+        assertThat(readme).contains("从 V27 起");
     }
 
     private String read(String fileName) throws IOException {

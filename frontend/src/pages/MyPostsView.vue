@@ -5,7 +5,7 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound, Delete, EditPen, MoreFilled, Search, Star, View } from '@element-plus/icons-vue'
-import { usersApi } from '@/api'
+import { postsApi, usersApi } from '@/api'
 import { http, resolveErrorMessage } from '@/api/client'
 import { useRequestSeq } from '@/composables/useRequestSeq'
 import { useAuthStore } from '@/stores/auth'
@@ -70,6 +70,7 @@ const status = ref(initialStatus())
 const channelId = ref(queryString('channel'))
 const sort = ref<MyPostSort>(initialSort())
 const deletingId = ref<string | null>(null)
+const reviewingId = ref<string | null>(null)
 /** 列表请求序号（分页/筛选快速切换时防串页） */
 const loadSeq = useRequestSeq()
 let keywordTimer: ReturnType<typeof setTimeout> | null = null
@@ -205,6 +206,34 @@ async function deletePost(post: Post): Promise<void> {
   }
 }
 
+function reviewTag(post: Post): { label: string; type: 'warning' | 'danger' | 'info' } | null {
+  if (post.reviewStatus === 'PENDING')
+    return { label: tx('myPosts.reviewPending', 'Review pending'), type: 'warning' }
+  if (post.reviewStatus === 'REJECTED')
+    return { label: tx('myPosts.reviewRejected', 'Review rejected'), type: 'danger' }
+  return null
+}
+
+/** 申请二次审核：下架帖改好后提交，管理员通过才恢复展示。 */
+async function requestReview(post: Post): Promise<void> {
+  const confirmed = await ElMessageBox.confirm(
+    tx('myPosts.reviewConfirm', 'Submit this post for a second review? It stays hidden until approved.'),
+    tx('myPosts.requestReview', 'Request review'),
+    { type: 'info', confirmButtonText: tx('myPosts.requestReview', 'Request review'), cancelButtonText: t('common.cancel') },
+  ).catch(() => false)
+  if (!confirmed) return
+  reviewingId.value = post.id
+  try {
+    await postsApi.requestPostReview(post.id)
+    ElMessage.success(tx('myPosts.reviewSubmitted', 'Review request submitted'))
+    void load()
+  } catch (cause) {
+    ElMessage.error(resolveErrorMessage(cause, tx('myPosts.reviewFailed', 'Failed to submit review request')))
+  } finally {
+    reviewingId.value = null
+  }
+}
+
 /** 卡片溢出菜单：删除是危险操作，不常驻红色按钮，收进 ··· 里 */
 function onPostCommand(post: Post, command: string | number | object): void {
   if (command === 'delete') void deletePost(post)
@@ -306,7 +335,19 @@ onBeforeUnmount(() => {
           <p v-if="post.title" class="my-posts__excerpt">{{ excerpt(post.content, 90) }}</p>
           <p v-if="isHidden(post)" class="my-posts__hidden-hint">
             <el-tag type="warning" size="small">{{ t('admin.content.statusHidden') }}</el-tag>
+            <el-tag v-if="reviewTag(post)" :type="reviewTag(post)!.type" size="small">
+              {{ reviewTag(post)!.label }}
+            </el-tag>
             <span>{{ tx('myPosts.hiddenHint', 'This post was taken down and is only visible to you.') }}</span>
+          </p>
+          <p v-if="isHidden(post) && post.moderationReason" class="my-posts__moderation-reason">
+            {{ tx('myPosts.moderationReason', 'Reason') }}：{{ post.moderationReason }}
+          </p>
+          <p
+            v-if="isHidden(post) && post.reviewStatus === 'REJECTED' && !post.canRequestReview"
+            class="my-posts__moderation-reason"
+          >
+            {{ tx('myPosts.reviewEditFirst', 'Edit the post before requesting another review.') }}
           </p>
           <div class="my-posts__meta">
             <span v-if="post.channel" class="my-posts__channel">{{ post.channel.name }}</span>
@@ -333,6 +374,19 @@ onBeforeUnmount(() => {
           <template v-if="!isHidden(post)">
             <el-button text size="small" @click="openPost(post)">{{ t('myPosts.view') }}</el-button>
             <el-button text size="small" :icon="EditPen" @click="editPost(post)">{{ t('common.edit') }}</el-button>
+          </template>
+          <template v-else>
+            <el-button text size="small" :icon="EditPen" @click="editPost(post)">{{ t('common.edit') }}</el-button>
+            <el-button
+              text
+              size="small"
+              type="primary"
+              :loading="reviewingId === post.id"
+              :disabled="!post.canRequestReview"
+              @click="requestReview(post)"
+            >
+              {{ tx('myPosts.requestReview', 'Request review') }}
+            </el-button>
           </template>
           <el-dropdown trigger="click" @command="(command) => onPostCommand(post, command)">
             <el-button
@@ -452,6 +506,13 @@ onBeforeUnmount(() => {
   margin-top: var(--isles-space-2);
   color: var(--isles-text-secondary);
   font-size: var(--isles-font-xs);
+}
+
+.my-posts__moderation-reason {
+  margin-top: var(--isles-space-1);
+  color: var(--isles-danger, var(--isles-text-secondary));
+  font-size: var(--isles-font-xs);
+  overflow-wrap: anywhere;
 }
 
 .my-posts__meta {

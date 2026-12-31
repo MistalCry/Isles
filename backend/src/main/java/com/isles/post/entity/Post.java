@@ -54,6 +54,10 @@ public class Post {
     private LocalDateTime editedAt;
     /** 作者内容版本号（V22）：编辑时乐观并发校验，避免覆盖人工编辑。 */
     private Integer contentVersion;
+    /** 最近一次下架/复审驳回原因（V26），展示给作者；恢复后清空。 */
+    private String moderationReason;
+    /** 最近一次下架时间（V26）；恢复后清空。 */
+    private LocalDateTime hiddenAt;
     private LocalDateTime deletedAt;
 
     public enum ContentFormat {
