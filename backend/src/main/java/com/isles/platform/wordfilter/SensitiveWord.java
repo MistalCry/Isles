@@ -12,7 +12,7 @@ import java.time.LocalDateTime;
  * 敏感词（表 {@code sensitive_words}，docs/11 §4.1）。
  *
  * <p>{@code action} 语义：{@code REVIEW} 记录不阻断（V7 默认）、{@code MASK} 打码、{@code BLOCK} 拒绝发布。
- * 当前版本只执行 REVIEW，其余取值作为配置预留，避免误杀。
+ * 三种动作均已执行；{@code BLOCK} 模式下校验故障时 fail-closed 拒绝发布。
  */
 @Getter
 @Setter

@@ -13,7 +13,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 
 > 状态：**已核对 REST 路由覆盖范围，字段和业务语义仍需分项回归**（M1 核心闭环 + M2 管理与运营 + M3 智能与增长）。
 > 机器可读契约见 [`backend/src/main/resources/openapi/isles-api.yaml`](../backend/src/main/resources/openapi/isles-api.yaml)，
-> 本文说明接口设计与约定。当前 222 个 HTTP 操作的方法和路径由 OpenApiCoverageTest 对照控制器检查。若字段、行为或权限有出入，需结合需求与运行结果同时校正代码和契约。
+> 本文说明接口设计与约定。HTTP 操作的方法和路径以 OpenApiCoverageTest 对照控制器检查为准（2026-12-31 为 229 个，不在本文写死）。若字段、行为或权限有出入，需结合需求与运行结果同时校正代码和契约。
 > 接口变更必须先改 OpenAPI 与本文，再改代码（规范 §7）。
 
 ## 1. 全局约定
@@ -119,7 +119,11 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | GET | `/channels/{id}/posts` | 频道帖子流：`tab=latest\|hot\|essence`、`boardId`、游标；`latest` 与 `essence` 排除置顶，使用单独的置顶接口 | 🔓 |
 | GET | `/channels/{id}/posts/pinned` | 频道置顶帖：`pinned_at DESC`，最多 20 条（`limit` 可调小）；下架但保留置顶的帖子占名额，历史超量可取消 | 🔓 |
 | POST | `/channels/{id}/posts` | 发帖（10 次/分钟/用户） | 成员（受禁言限制） |
-| GET | `/posts/{id}` | 帖子详情（浏览量 +1） | 🔓 |
+| GET | `/posts/{id}` | 帖子详情（浏览量 +1）；作者可看自己被下架的帖子（不计浏览），他人统一 404 | 🔓 |
+| PATCH | `/posts/{id}` | 编辑帖子（多次编辑；下架帖作者可编辑自救，编辑后仍保持下架） | 作者 |
+| GET | `/posts/{id}/edit-history` | 编辑历史快照（编辑前版本，最新在前） | 作者 / 平台管理员 |
+| POST | `/posts/{id}/review-request` | 下架帖申请二次审核（已有待审 409；驳回后须先编辑再申请，否则 422） | 作者 |
+| GET | `/users/me/posts` | 我的帖子：`status`/`keyword`/`channelId`/`sort` 筛选排序 + 分页，含自己被下架的帖子 | 登录 |
 | DELETE | `/posts/{id}` | 删除帖子（作者或管理员） | 作者 / `post.delete` |
 | POST / DELETE | `/posts/{id}/like` | 点赞 / 取消 | 登录 |
 | POST | `/posts/{id}/share` | 分享计数 | 登录 |
@@ -323,6 +327,9 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | GET | `/admin/posts` | 全站帖子检索（`keyword`/`channelId`/`authorId`/`status`） | `CONTENT_READ` |
 | POST | `/admin/posts/{id}/takedown` | 下架（body 必填 `reason`） | `CONTENT_TAKEDOWN` |
 | POST | `/admin/posts/{id}/restore` | 恢复展示 | `CONTENT_TAKEDOWN` |
+| GET | `/admin/post-reviews` | 待复审队列（缺省 `PENDING`，先申请先审） | `CONTENT_READ` |
+| POST | `/admin/post-reviews/{id}/approve` | 复审通过，帖子恢复展示 | `CONTENT_TAKEDOWN` |
+| POST | `/admin/post-reviews/{id}/reject` | 复审驳回（body 填原因，展示给作者） | `CONTENT_TAKEDOWN` |
 | GET | `/admin/comments` | 全站评论检索 | `CONTENT_READ` |
 | POST | `/admin/comments/{id}/takedown` / `restore` | 评论下架 / 恢复 | `CONTENT_TAKEDOWN` |
 | GET | `/admin/reports` | 举报列表（`status`/`targetType`/`keyword`） | `REPORT_READ` |
@@ -451,6 +458,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 | POST | `/admin/agents/{id}/resume` | 恢复 |
 | POST | `/admin/agents/{id}/run-now` | 手动触发一次（测试必需；忽略活跃时段与概率，其余闸门照旧） |
 | GET | `/admin/agents/{id}/runs` | 运行日志分页（`page`/`size`，可回放 `planJson` / `toolCallsJson`） |
+| GET | `/admin/agents/{id}/follow-ups` | 该代理的热点事件跟进任务列表（状态/到期/下次检查/进展次数） |
 
 **请求体（创建/修改共用）**
 
@@ -556,7 +564,7 @@ related: [REQ-03, ARC-02, DB-06, ADR-0005]
 > 但同样带结构化字段（`count`/`results`/`chars`/`url`/`postIds`），前端不必再从 summary 文本里抠。
 > 内容标记：代理产出的帖子/评论 `is_ai_generated=1`，账号 `is_agent=1`。
 
-### 2.13 健康检查
+### 2.16 健康检查
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
@@ -726,14 +734,7 @@ Retry-After: 37
 | `ActivityView` | `id`、`channelId`、`title`、`description`、`startAt`、`endAt`、`location`、`capacity`、`status`（`DRAFT`/`PUBLISHED`/`CANCELLED`）、`goingCount`、`signedUp`、`createdAt` |
 | `TaskLogResponse` | `id`、`channelId`、`taskType`、`frequencyKey`、`status`、`resultText`、`postId`、`commentId`、`errorMessage`、`startedAt`、`finishedAt`、`createdAt`、`modelConfigId`、`model`（后两个为本次任务实际使用的模型；未配置模型时为 `null`，配置被删除后 `modelConfigId` 为 `null` 但 `model` 保留快照） |
 | `SelectableModelResponse` | `id`、`name`、`model`、`visionEnabled`、`reasoningEnabled`、`isDefault`（频道可选模型，不含 Base URL/密钥） |
-| `AssistantSettingsResponse` | 原有字段 + `modelConfigId`（空=跟随平台默认）；`updatedAt` 之后追加，前端按字段名读取 |
-| `AssistantSettingsResponse` | `channelId`、`assistantUserId`、`nickname`、`avatarUrl`、`coverUrl`、`bio`、`persona`、`enabled`、六个任务开关、`dailySummaryHour`、三个每日频率 |
-| `AgentView` | `id`、`userId`、`username`、`displayName`、`bio`、`interests[]`、`tone`、`activeHours[][]`、`postsPerDay`、`commentsPerDay`、`channels[]`、`toolsEnabled[]`、`status`、`lastRunAt`、`todayPosts`、`todayComments`、`lastRunStatus` |
-| `RunView` | `id`、`startedAt`、`finishedAt`、`outputType`（`POST`/`COMMENT`/`LIKE`/`NONE`）、`outputId`、`status`、`error`、`tokensIn`、`tokensOut`、`planJson`、`toolCallsJson` |
-| `AppView` | `id`、`channelId`、`appType`（`VOICE_ROOM`/`LIVE_ROOM`/`CUSTOM`）、`name`、`iconUrl`、`description`、`sortOrder`、`enabled`、`createdAt` |
-| `RoomView` | `id`、`channelId`、`appId`、`hostId`、`hostNickname`、`title`、`status`（`OPEN`/`CLOSED`）、`maxSeats`、`seats[]`（`seatIndex`/`userId`/`nickname`/`avatarUrl`/`muted`/`joinedAt`）、`createdAt`、`closedAt` |
-| `ActivityView` | `id`、`channelId`、`title`、`description`、`startAt`、`endAt`、`location`、`capacity`、`status`（`DRAFT`/`PUBLISHED`/`CANCELLED`）、`goingCount`、`signedUp`、`createdAt` |
-| `TaskLogResponse` | `id`、`channelId`、`taskType`、`frequencyKey`、`status`、`resultText`、`postId`、`commentId`、`errorMessage`、`startedAt`、`finishedAt`、`createdAt` |
+| `AssistantSettingsResponse` | `channelId`、`assistantUserId`、`nickname`、`avatarUrl`、`coverUrl`、`bio`、`persona`、`enabled`、六个任务开关、`dailySummaryHour`、三个每日频率、`modelConfigId`（空=跟随平台默认） |
 | `PageResult<T>` | `items`、`nextCursor` |
 | `OffsetPage<T>` | `items`、`total` |
 
