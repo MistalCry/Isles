@@ -97,7 +97,7 @@ const highlights = computed(() => [t('auth.layout.tagline1'), t('auth.layout.tag
     auto;
 }
 
-:global(html:not(.dark)) .auth-layout__card {
+:global(html:not(.dark) .auth-layout__card) {
   border-color: rgba(20, 101, 122, 0.22);
   box-shadow:
     0 28px 70px rgba(12, 63, 78, 0.28),
@@ -283,14 +283,14 @@ const highlights = computed(() => [t('auth.layout.tagline1'), t('auth.layout.tag
   }
 }
 
-:global(html.dark) .auth-layout {
+:global(html.dark .auth-layout) {
   background:
     radial-gradient(560px 380px at 88% 8%, rgba(217, 104, 47, 0.12), transparent 70%),
     radial-gradient(720px 520px at 6% 92%, rgba(20, 101, 122, 0.28), transparent 70%),
     linear-gradient(155deg, #0d1d26 0%, var(--isles-bg) 52%, #0a1712 100%);
 }
 
-:global(html.dark) .auth-layout__brand {
+:global(html.dark .auth-layout__brand) {
   background:
     radial-gradient(circle at 82% 12%, rgba(217, 104, 47, 0.42) 0 54px, transparent 55px),
     linear-gradient(150deg, #123f4e 0%, #0d3342 52%, #071e28 100%);
